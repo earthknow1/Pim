@@ -7,6 +7,7 @@
 เลือกโมเดลด้วย `PIM_GROK_MODEL` ได้ โดยค่าเริ่มต้นส่ง `--model default` ให้ Grok Cloud.
 สคริปต์ส่งเฉพาะเมื่อ working tree สะอาดและ HEAD ตรงกับ branch บน origin จากนั้นรอรายงานของ agent ประมาณ 30 นาที.
 ถ้าหยุดรอ งานบน cloud อาจยังรันอยู่ ให้ใช้ `sh scripts/test-cloud.sh --results bc-ID` เพื่ออ่านผลต่อ.
+Grok ใช้ `PIM_TEST_SMALL_DISPLAY=1` เพื่อรันทุกชุดแม้พื้นที่จอสูงไม่ถึง 900 จุด ให้ตรวจ layout จอใหญ่จาก GitHub Actions แยกด้วย.
 ผลจาก Grok เป็นรายงานของ agent ให้ตรวจจำนวนเทสต์และรายการที่ข้ามเทียบกับ CI.
 บน Mac สำหรับเทสต์โดยเฉพาะ ใช้ `PIM_ISOLATED_MAC=1 sh scripts/test-isolated.sh` ซึ่งเปลี่ยนความละเอียดจอและภาษาคีย์บอร์ด แล้วรัน diagnostics และ native interactions เพิ่มจากชุดหลัก.
 ชุดหลักใช้ `sh scripts/test.sh` โดยสคริปต์รันหน้าต่าง Settings ในโปรเซสแยกจาก Swift tests อื่นเพราะเมนู native อาจหยุด run loop ของเทสต์ async ถัดไป.

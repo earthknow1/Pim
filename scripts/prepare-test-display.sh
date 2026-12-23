@@ -27,4 +27,8 @@ for source in TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISIn
 swift -e 'import AppKit
 let frames = NSScreen.screens.map { $0.visibleFrame }
 fputs("Test display: \(frames)\n", stderr)
-if (frames.first?.height ?? 0) < 900 { exit(1) }'
+guard let frame = frames.first else { exit(1) }
+if frame.height < 900 {
+  guard ProcessInfo.processInfo.environment["PIM_TEST_SMALL_DISPLAY"] == "1" else { exit(1) }
+  fputs("Small display run. Verify large-window layout separately in CI.\n", stderr)
+}'
