@@ -3,6 +3,8 @@
 คำสั่ง build, test และ native smoke ที่ใช้ประจำอยู่ในหัวข้อ "Build และตรวจสอบ" ของ `docs/reference.md`.
 รัน `sh scripts/test-local.sh` บนเครื่องทำงานเพื่อตรวจ Python, Rust, C ABI และบน Mac จะตรวจ UI rules กับ Swift formatting เพิ่มโดยไม่เปิดหน้าต่าง.
 ใช้ GitHub Actions สำหรับ CI หรือรัน `sh scripts/test-cloud.sh` เมื่อมี Grok CLI ที่ล็อกอินและตั้งค่า macOS environment ให้ repo แล้ว.
+ถ้า Grok ขอให้ยืนยันความเชื่อถือโฟลเดอร์ ให้ตรวจ checkout ก่อนใช้ `grok --trust` ในโฟลเดอร์นั้น.
+เลือกโมเดลด้วย `PIM_GROK_MODEL` ได้ โดยค่าเริ่มต้นส่ง `--model default` ให้ Grok Cloud.
 สคริปต์ส่งเฉพาะเมื่อ working tree สะอาดและ HEAD ตรงกับ branch บน origin จากนั้นรอรายงานของ agent ประมาณ 30 นาที.
 ถ้าหยุดรอ งานบน cloud อาจยังรันอยู่ ให้ใช้ `sh scripts/test-cloud.sh --results bc-ID` เพื่ออ่านผลต่อ.
 ผลจาก Grok เป็นรายงานของ agent ให้ตรวจจำนวนเทสต์และรายการที่ข้ามเทียบกับ CI.

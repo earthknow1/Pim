@@ -206,7 +206,8 @@ swift test --no-parallel --filter evaluateOnDeviceText
 
 ## Build และตรวจสอบ
 
-ทำตาม [ขั้นตอน build](../README.md#build-จาก-source) แล้วใช้ `TA_REQUIRE_MODELS=1 sh scripts/test.sh` เพื่อตรวจ Rust, C ABI และ Swift พร้อมไฟล์โมเดลจริง.
+ทำตาม [ขั้นตอน build](../README.md#build-จาก-source) แล้วใช้ `sh scripts/test-local.sh` บนเครื่องทำงาน.
+ใช้ [GitHub Actions หรือ Grok Cloud](../scripts/README.md) เพื่อทดสอบ Swift และหน้าต่างจริงบน macOS แยก เพราะชุดเต็มอาจเปลี่ยนโฟกัสและภาษาคีย์บอร์ด.
 ใช้ `sh scripts/release.sh --verify` เพื่อตรวจแอปที่ติดตั้งกับ HEAD รวมถึง Accessibility และ event tap.
 ดู [การตรวจหน้าต่าง AI และโมเดลในเครื่อง](verification/ai-panels-and-local-models.md) สำหรับกรณีขนาดมาตรฐานและปุ่มขยาย การตรวจคำแปล และคืนพื้นที่.
 ดู [ขั้นตอน native smoke](../scripts/README.md#selection) และ [กรณีตรวจการพิมพ์](verification/typing-reliability.md) ก่อนทดสอบกับแอปปลายทาง.
