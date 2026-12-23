@@ -1,0 +1,6 @@
+.build/
+target/
+dist/
+.DS_Store
+.scratch/
+.omc/

@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Offline tests for the diagnostics policy. No repository writes or Swift build."""
+
+import json
+import runpy
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+
+checker = runpy.run_path(Path(__file__).with_name("check-diagnostics.py"))
+check_change = checker["check_change"]
+history_errors = checker["history_errors"]
+execution_errors = checker["execution_errors"]
+PLAN = "docs/diagnostics/recognize-region.json"
+SOURCE = "Sources/TypingAssistant/QuickInput.swift"
+TEST = "Tests/TypingAssistantCoreTests/OCRRecoveryTests.swift"
+FILES = {SOURCE: "M", TEST: "A", PLAN: "A"}
+DESIGN = {
+    "source": SOURCE,
+    "boundary": "Trace region selection through local recognition.",
+    "success": "Record recognized before handing text to translation.",
+    "failure": "Report the Vision category and numeric code.",
+    "cancellation": "Escape ends pending recognition once.",
+    "metadata": ["stage", "status", "ocrFallback"],
+    "privacy": "Do not retain pixels, selected text or error descriptions.",
+    "test": TEST + "#cancelRegion",
+    "verification": "Expect a single cancelled event even after a late callback.",
+}
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def errors(self, design=DESIGN, paths=FILES, subject="feat: recognize region", old=""):
+        def read(rev, path):
+            if path == TEST:
+                return old if rev == "base" else "@Test func cancelRegion() {}"
+            self.assertEqual(path, PLAN)
+            return json.dumps(design)
+
+        with patch.dict(check_change.__globals__, changes=lambda *_: paths, read=read):
+            return list(check_change("base", "head", subject))
+
+    def test_recognizes_feature_scopes_breaking_changes_and_unclassified_app_code(self):
+        for subject in ("feat: OCR", "feat(ocr)!: retry", "Feature: OCR", "add a new command"):
+            with self.subTest(subject=subject):
+                self.assertTrue(self.errors(paths={SOURCE: "M"}, subject=subject))
+        self.assertFalse(self.errors(paths={SOURCE: "M"}, subject="fix: correct a typo"))
+        self.assertFalse(self.errors(paths={"README.md": "M"}, subject="docs: describe OCR"))
+
+    def test_minor_and_major_bumps_catch_mislabeled_features(self):
+        for version, expected in [((0, 9), False), ((0, 10), True), ((1, 0), True)]:
+            with self.subTest(version=version), patch.dict(
+                check_change.__globals__, version=lambda rev: (0, 9) if rev == "base" else version
+            ):
+                paths = {SOURCE: "M", checker["VERSION"]: "M"}
+                self.assertEqual(bool(self.errors(paths=paths, subject="fix: OCR")), expected)
+
+    def test_valid_feature_or_explicit_silence(self):
+        self.assertEqual(self.errors(), [])
+        silent = {k: v for k, v in DESIGN.items() if k not in ("success", "failure", "cancellation")}
+        silent.update(
+            noLogReason="Drawing a crop overlay has no independent command outcome.",
+            metadata=[],
+            verification="Assert that moving the crop edge emits no events.",
+        )
+        self.assertEqual(self.errors(silent), [])
+        self.assertTrue(self.errors(dict(silent, noLogReason="N/A")))
+        self.assertTrue(self.errors(dict(silent, metadata=["stage", "status"])))
+        self.assertTrue(self.errors(dict(silent, success=DESIGN["success"])))
+
+    def test_rejects_missing_fields_placeholders_and_unsafe_metadata(self):
+        for key in DESIGN:
+            with self.subTest(missing=key):
+                self.assertTrue(self.errors({k: v for k, v in DESIGN.items() if k != key}))
+        for invalid in (
+            {"failure": "TODO decide on handling error cases"}, {"privacy": DESIGN["success"]},
+            {"metadata": ["stage", "status", "recognizedText"]}, {"metadata": "stage,status"},
+            {"metadata": ["stage"]}, {"metadata": ["stage", "status", {}]}, {"extra": "text"},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertTrue(self.errors(dict(DESIGN, **invalid)))
+        self.assertTrue(self.errors([]))
+
+    def test_old_plans_unchanged_sources_or_unrelated_test_cases_are_insufficient(self):
+        for path, status in ((PLAN, "M"), (PLAN, "D"), (SOURCE, "D"), (TEST, "D")):
+            with self.subTest(path=path, status=status):
+                self.assertTrue(self.errors(paths={**FILES, path: status}))
+        self.assertTrue(self.errors(dict(DESIGN, test=TEST + "#otherTest")))
+        self.assertTrue(self.errors(dict(DESIGN, source="Sources/Unrelated.swift")))
+        self.assertTrue(self.errors(paths={**FILES, TEST: "M"}, old="func cancelRegion() {}"))
+        self.assertTrue(self.errors({}, subject="fix: malformed plan"))
+        self.assertEqual(self.errors(paths={PLAN: "M"}, subject="docs: clarify OCR"), [])
+
+    def test_push_checks_each_commit_including_policy_adoption_and_new_branches(self):
+        for base in ("old", "0" * 40):
+            with self.subTest(base=base):
+                def git(*args):
+                    if "--diff-filter=A" in args:
+                        return "legacy\n"
+                    if args[0] == "log":
+                        self.assertIn("^legacy", args)
+                        self.assertEqual("^old" in args, base == "old")
+                        return "first\0legacy\0feat: missing\nsecond\0first\0feat: planned\n"
+                    if args[0] == "diff":
+                        if "legacy" in args:
+                            return f"M\0{SOURCE}\0"
+                        return f"M\0{SOURCE}\0A\0{TEST}\0A\0{PLAN}\0"
+                    if args == ("show", f"second:{PLAN}"):
+                        return json.dumps(DESIGN)
+                    self.assertEqual(args, ("show", f"second:{TEST}"))
+                    return "@Test func cancelRegion() {}"
+
+                with patch.dict(history_errors.__globals__, git=git):
+                    errors = list(history_errors(base, "second", ""))
+                self.assertEqual(len(errors), 1)
+                self.assertTrue(errors[0].startswith("first: feature needs"))
+
+    def test_feature_pr_title_checks_the_net_change_from_the_merge_base(self):
+        def git(*args):
+            if args[0] == "merge-base":
+                return "common\n"
+            if "--diff-filter=A" in args:
+                return "policy\n"
+            return "tip\0common\0fix: smaller steps\n"
+
+        def changes(base, head):
+            self.assertEqual((base, head), ("common", "tip"))
+            return {SOURCE: "M"}
+
+        with patch.dict(history_errors.__globals__, git=git, changes=changes):
+            self.assertEqual(list(history_errors("main", "tip", "fix: cleanup")), [])
+            errors = list(history_errors("main", "tip", "feat: OCR"))
+            self.assertEqual(len(errors), 1)
+            self.assertTrue(errors[0].startswith("feature PR: feature needs"))
+
+
+class DiagnosticsExecutionTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        path = self.root / PLAN
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(DESIGN), encoding="utf-8")
+        patcher = patch.dict(execution_errors.__globals__, ROOT=self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def report(self, *outcomes, source=TEST, finished=True, name="swift", path_key="_filePath"):
+        identity = "TypingAssistantCoreTests.cancelRegion()/OCRRecoveryTests.swift:1:2"
+        records = [
+            {
+                "kind": "test",
+                "payload": {
+                    "kind": "function",
+                    "id": identity,
+                    "name": "cancelRegion()",
+                    "sourceLocation": {
+                        path_key: (
+                            f"TypingAssistantCoreTests/{Path(source).name}"
+                            if path_key == "fileID"
+                            else str(self.root / source)
+                        )
+                    },
+                },
+            },
+            *(
+                {"kind": "event", "payload": {"kind": outcome, "testID": identity}}
+                for outcome in outcomes
+            ),
+        ]
+        if finished:
+            records.append({"kind": "event", "payload": {"kind": "runEnded"}})
+        path = self.root / (name + ".jsonl")
+        path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+        return path
+
+    def test_consumes_results_from_both_standard_swift_processes(self):
+        main = self.report("testStarted", "testEnded", source=TEST.replace("OCR", "Other"))
+        settings = self.report("testStarted", "testEnded", name="settings", path_key="filePath")
+        self.assertEqual(list(execution_errors([main, settings])), [])
+
+    def test_requires_completed_execution_of_the_referenced_case(self):
+        for outcomes in (
+            (),
+            ("testSkipped",),
+            ("testStarted",),
+            ("testStarted", "testCancelled", "testEnded"),
+            ("testStarted", "testCaseCancelled", "testEnded"),
+        ):
+            with self.subTest(outcomes=outcomes):
+                report = self.report(*outcomes)
+                self.assertEqual(
+                    list(execution_errors([report])),
+                    [f"{PLAN}: {DESIGN['test']} did not complete in standard CI"],
+                )
+
+    def test_cases_with_the_same_name_in_other_files_cannot_satisfy_the_plan(self):
+        report = self.report("testStarted", "testEnded", source=TEST.replace("OCR", "Other"))
+        self.assertEqual(len(list(execution_errors([report]))), 1)
+
+    def test_accepts_file_id_only_if_the_source_file_is_unambiguous(self):
+        source = self.root / TEST
+        source.parent.mkdir(parents=True)
+        source.touch()
+        report = self.report("testStarted", "testEnded", path_key="fileID")
+        self.assertEqual(list(execution_errors([report])), [])
+        duplicate = source.parent / "Other" / source.name
+        duplicate.parent.mkdir()
+        duplicate.touch()
+        self.assertEqual(len(list(execution_errors([report]))), 1)
+
+    def test_rejects_incomplete_and_missing_reports(self):
+        report = self.report("testStarted", "testEnded", finished=False)
+        with self.assertRaisesRegex(ValueError, "run did not finish"):
+            list(execution_errors([report]))
+        with self.assertRaises(FileNotFoundError):
+            list(execution_errors([self.root / "absent.jsonl"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

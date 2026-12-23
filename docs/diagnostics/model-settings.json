@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Settings/SettingsModel.swift",
+  "boundary": "Open the model settings, inspect Apple services independently, request a language pack explicitly, or change a task model and its language exceptions.",
+  "noLogReason": "These local preferences and availability probes do not process a user command. Settings displays readiness and preparation failures inline, discards stale checks, and rechecks after cancellation. Actual commands already trace the chosen model.",
+  "metadata": [],
+  "privacy": "Keep language support, installed assets, settings, search terms, system errors and all user content out of diagnostic events and exports.",
+  "test": "Tests/TypingAssistantCoreTests/SettingsAppearanceTests.swift#modelSettingsSeparateActionsAndPreserveLanguageChoices",
+  "verification": "Use a temporary ChindaMT installation and injected Apple service states. Assert separate translation and rewrite rows, change a task while preserving an explicit exception across mode changes, and verify that no diagnostic events are emitted."
+}

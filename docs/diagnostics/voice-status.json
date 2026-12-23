@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Voice/VoiceController.swift",
+  "boundary": "The menu bar follows a Pim dictation request from acceptance through microphone input and finalization until the session ends. Shortcut guidance is local to Settings.",
+  "noLogReason": "The existing voice trace identifies the selected engine, decoder readiness and terminal outcome. Displaying the microphone state and checking shortcut overlap must not add events, even when recording fails or a late callback arrives.",
+  "metadata": [],
+  "privacy": "Keep microphone samples, transcripts, shortcut assignments, system preferences, names of other apps and accessibility text out of daily logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/VoiceCaptureTests.swift#voiceStatusTracksCaptureAndFinishing",
+  "verification": "Drive the controller with synthetic input in a test field. Check the displayed phase and session engine through stop or cancellation, then verify the UI transitions emit no additional diagnostic events."
+}

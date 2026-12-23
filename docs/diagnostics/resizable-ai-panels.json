@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/AIFloatingWindows.swift",
+  "boundary": "Open the floating result panel at standard size for each new command and reopen, open or reset full Quick Actions to standard when it starts reading or generating from a non-working phase, and switch full panels between standard and expanded sizes from their header button instead of edge dragging while preserving phase choices and reading position.",
+  "noLogReason": "Window geometry, button toggling and scroll restoration are local presentation state. The visible frame is the outcome and changing it does not start a command or emit events.",
+  "metadata": [],
+  "privacy": "Keep window coordinates, pointer movement, display information and rendered text out of diagnostics and exports.",
+  "test": "Tests/TypingAssistantCoreTests/FloatingPanelTests.swift#resultPanelStartsNewCommandAtStandardSizeWithoutProgressNotices",
+  "verification": "Run the standard CI behavioral test with progress notices absent: open an expanded result, show a new command's result without progress, and verify standard width and the Expand label; expand during progress, verify failure preserves expansion, and verify a direct new-command result resets to standard. Also run the result and Quick Actions tests covering working-to-ready persistence, reading-position preservation, bounds and corner drags."
+}

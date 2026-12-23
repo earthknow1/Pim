@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Tutorial.swift",
+  "boundary": "Pim opens the practice window on first launch or from its menu and navigates between lessons.",
+  "noLogReason": "Window navigation and lesson progress are visible locally. Explicit service requests have their own tutorial-live diagnostic plan.",
+  "metadata": [],
+  "privacy": "Do not log practice text, lesson progress or shortcut choices during navigation.",
+  "test": "Tests/TypingAssistantCoreTests/TutorialTests.swift#tutorialPracticeStaysLocal",
+  "verification": "Exercise the practice actions, completion, navigation and replay with synthetic data and verify that no command events are recorded."
+}

@@ -1,0 +1,25 @@
+id	source	check
+th-en-13	วันนี้ไม่ต้องส่งแล้วครับ รอผมยืนยันพรุ่งนี้ก่อน	Do not send today and wait until the speaker confirms tomorrow.
+th-en-14	ช่วยดูว่าทำไมระบบถึงขึ้นว่า “หมดเวลา” ทั้งที่เพิ่งเข้าสู่ระบบได้ไหมครับ	Request investigation of a timeout right after login, not an answer.
+th-en-15	ถ้ายังแก้ไม่ทันคืนนี้ ฝากแจ้งทีมก่อน 09:45 พรุ่งนี้ด้วยนะ	Condition of missing tonight's fix and notify before 09:45 tomorrow.
+th-en-16	ลองรัน `git status` อีกที ถ้ายังเหมือนเดิมให้แนบผลจาก `git status` มาด้วย	Keep both code spans and the condition.
+th-en-17	ที่บอกว่าลดได้ครึ่งหนึ่ง หมายถึงเวลา ไม่ใช่งบประมาณ	Half refers to time and explicitly excludes budget.
+th-en-18	ลูกค้าอยากรู้ว่าเราเปิดให้ทดลองได้เมื่อไหร่ แต่ยังไม่ได้ตกลงว่าจะซื้อ	Ask when a trial starts without claiming a purchase.
+en-th-13	No need to send it today. Please wait for my confirmation tomorrow.	Do not send today and wait for speaker to confirm tomorrow.
+en-th-14	Could you check why it says “timed out” right after I sign in?	Request investigation of a timeout right after login.
+en-th-15	If the fix isn't ready tonight, please tell the team before 09:45 tomorrow.	Keep condition and tomorrow's strict deadline.
+en-th-16	Run `git status` again. If nothing changes, attach the output of `git status`.	Keep both code spans and the condition.
+en-th-17	When I said we could cut it in half, I meant the time, not the budget.	Half refers to time and explicitly excludes budget.
+en-th-18	The client wants to know when the trial can start but hasn't agreed to buy anything.	Keep trial and absence of commitment.
+rw-th-13	วันนี้ยังไม่ต้องส่งนะคับ พรุ่งนี้รอผมคอนเฟิร์มก่อน	Fix spelling and preserve the male speaker and tomorrow's confirmation.
+rw-th-14	รบกวนช่วยดูให้หน่อยได้มั้ยคะ พึ่งเข้าระบบแต่ขึ้นว่าหมดเวลาแล้ว	Correct spelling, keep the female voice and request about a timeout.
+rw-th-15	ถ้าคืนนี้แก้ไม่ทันไงก็ช่วยแจ้งทีมก่อน 09:45 พรุ่งนี้หน่อยนะ	Polish the condition and preserve the deadline.
+rw-th-16	ลองรัน `git status` อีกทีดิ ถ้าเหมือนเดิมก็แนบผล `git status` มาด้วย	Polish the request without dropping the second code span.
+rw-th-17	ที่บอกลดได้ครึ่งนึงนี่หมายถึงเวลานะ ไม่ใช่ลดงบ	Clarify half the time without changing the budget.
+rw-th-18	ลูกค้าถามว่าเริ่มทดลองได้ตอนไหน เค้ายังไม่ได้ตกลงซื้อนะครับ	Keep both trial and no agreement to purchase, and male voice.
+rw-en-13	dont send today pls wait till i confirm tomorrow	Make the request polite and preserve the timing.
+rw-en-14	can u check why it say timed out right after i login	Fix grammar and keep the question.
+rw-en-15	if the fix isnt ready tonight let the team know before 09:45 tomorrow pls	Polish the condition and preserve the deadline.
+rw-en-16	run `git status` again if nothings changed attach what `git status` prints	Keep both code spans and the condition.
+rw-en-17	when i said we can halve it i mean the time not the budget	Fix grammar, retain the time and budget distinction.
+rw-en-18	the client wanna know when trial can start they havent agreed to buy tho	Keep both trial and no agreement to purchase.

@@ -1,0 +1,15 @@
+{
+  "source": "Sources/TypingAssistant/CommandSession.swift",
+  "boundary": "From a Translate or Rewrite that failed on selected text, through its failure card, to Try Again, Edit Input or closing the card.",
+  "success": "Try Again starts its own generation trace with a new traceID and ends as resultReady, or replaced when Rewrite may write immediately. Later Copy and Replace events stay linked to that trace.",
+  "failure": "Each attempt records its own provider, validation or language status once. Showing the card adds no event because the failed attempt already has one.",
+  "cancellation": "Escape or Close during Try Again ends that trace as cancelled and ignores a late reply. Closing the card without trying again emits nothing.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app",
+    "method", "status", "milliseconds", "source", "target", "model", "error",
+    "fallbackFromError", "helperExitCode"
+  ],
+  "privacy": "Keep the retained source text, the answer, the message shown on the card and raw provider errors out of daily files and exports.",
+  "test": "Tests/TypingAssistantCoreTests/CommandSessionTests.swift#failedCommandCanBeTriedAgainInTheSameCard",
+  "verification": "Fail both commands twice with a simulated provider, with status messages on and off, then succeed. Check one event per attempt, three distinct traces, no source text in the encoded events, and that Replace and Undo still work on the original selection."
+}

@@ -1,0 +1,14 @@
+{
+  "source": "Sources/TypingAssistant/QuickInput.swift",
+  "boundary": "Start when Quick Actions receives a screenshot or pasted image. Finish the OCR stage when it returns a draft, reports a read error or the user cancels it.",
+  "success": "Keep the existing recognized event and OCR duration. A screenshot continues to generation on the same trace. The delayed reading caption is local UI state and emits no periodic events.",
+  "failure": "A Vision error may retry once via PimOCR. Preserve the first failure category and code in ocrFallback and end with the final OCR outcome before any translation.",
+  "cancellation": "Escape or replacement ends the pending OCR trace once as cancelled and requests cancellation of the active Vision request. Ignore late results and skip recovery after cancellation. A new command has a separate trace.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app",
+    "status", "milliseconds", "error", "ocrFallback", "helperExitCode"
+  ],
+  "privacy": "Exclude image data, crop geometry, recognized text, clipboard contents, helper output, file paths and raw system errors from both daily logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/OCRRecoveryTests.swift#cancellingSlowOCRStopsVisionAndAllowsTheNextScreenshot",
+  "verification": "In standard CI hold a synthetic Vision request open until it receives cancel, check the delayed caption, dismiss and immediately translate a second image. Verify only the next command reaches generation and only one cancelled event is recorded for the first trace."
+}

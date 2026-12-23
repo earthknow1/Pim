@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Voice/VoicePreferences.swift",
+  "boundary": "Read the independent model-name setting for a Pim voice session. The compact menu icon has a fixed width. An optional label follows the current engine and closes at idle.",
+  "noLogReason": "Showing a name is a local presentation choice. Reuse the existing voice trace without adding events for rendering, toggling a preference, refreshing an icon or hiding a label.",
+  "metadata": [],
+  "privacy": "Keep the display preference, microphone audio, hypotheses, screen geometry, shortcut settings and surrounding text out of diagnostics and exports.",
+  "test": "Tests/TypingAssistantCoreTests/VoiceSettingsTests.swift#voiceEngineLabelIsOptInAcrossLaunches",
+  "verification": "Start clean and with pre-existing Voice settings. Check that the label stays hidden by default, follows the selected engine after opting in, disappears when disabled and stays disabled on relaunch without changing the voice selection."
+}

@@ -1,0 +1,31 @@
+name: Pim diagnostics
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  push:
+    branches: ['**']
+permissions:
+  contents: read
+
+jobs:
+  diagnostics:
+    name: Feature diagnostics
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check local text model benchmarks
+        run: |
+          python3 scripts/test-check-model-benchmarks.py
+          python3 scripts/check-model-benchmarks.py
+      - name: Test diagnostics policy
+        run: python3 scripts/test-check-diagnostics.py
+      - name: Check each feature commit and the PR title
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 scripts/check-diagnostics.py --base "$BASE" --head "$HEAD_SHA" --pr-title="$PR_TITLE"

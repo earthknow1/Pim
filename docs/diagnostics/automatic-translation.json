@@ -1,0 +1,11 @@
+{
+  "source": "Sources/TypingAssistant/Diagnostics.swift",
+  "boundary": "Begin optional model preparation after opening the region selector. Follow the original command through OCR, route selection, the first validated preview and the final result or write.",
+  "success": "Time the screenshot preload separately. Log the first published translation passage once with the generation clock and effective model. Keep the original trace open for final validation and delivery, even when only one passage is needed.",
+  "failure": "Record a failed preload independently of OCR. On a fast route failure keep only the fallback status on the final command. Record model verification, helper failure and invalid translation at their respective stages.",
+  "cancellation": "Cancel a pending preload when its selection is abandoned or the configuration changes. Stop an interrupted helper exchange, discard incomplete previews and ignore first-passage callbacks after the terminal outcome.",
+  "metadata": ["time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app", "method", "status", "milliseconds", "source", "target", "model", "fallbackFromError", "helperExitCode", "error"],
+  "privacy": "Use fixed route identifiers and outcomes only. Never include images, OCR text, clipboard data, file names, user text, prompts, translations, glossary entries or raw system or helper errors in events or exports.",
+  "test": "Tests/TypingAssistantCoreTests/AutomaticTranslationTests.swift#translationTraceTimesOnlyTheFirstValidatedPreview",
+  "verification": "Publish multiple synthetic passages and finish the command. Check the shared trace ID, model, timing, one preview and one result. Cancel before a late publish and verify the synthetic strings never enter the serialized events."
+}

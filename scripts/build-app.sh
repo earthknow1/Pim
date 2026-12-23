@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+sign_identity=${CODE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/"Apple Development:/ { print $2; exit }')}
+# Ad-hoc signatures change with every build, so macOS stops trusting the app for Accessibility.
+if { [ -z "$sign_identity" ] || [ "$sign_identity" = - ]; } && [ "${ALLOW_ADHOC_SIGNING:-}" != 1 ]; then
+  echo "error: refusing ad-hoc signing; install an Apple Development certificate, set CODE_SIGN_IDENTITY, or set ALLOW_ADHOC_SIGNING=1" >&2
+  exit 1
+fi
+# A checkout without `git lfs pull` holds pointer files instead of the models.
+find Sources/TypingAssistantCore/Resources -type f -exec sh -c '
+  for file do
+    case "$(head -c 40 "$file")" in
+      "version https://git-lfs.github.com/spec"*)
+        echo "error: Git LFS pointer instead of content: $file; run git lfs pull" >&2
+        exit 1
+        ;;
+    esac
+  done' sh {} +
+build=$(git rev-list --count HEAD)
+commit=$(sh scripts/source-identity.sh)
+sdk_version=$(xcrun --show-sdk-version)
+sh scripts/build-rust.sh release
+# SwiftPM's swiftbuild engine defaults the executable's SDK version to the 14.0 deployment
+# target, forcing macOS 26+ into legacy macOS 15 compatibility rendering without Liquid Glass.
+swift build -c release \
+  -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$sdk_version"
+binary_dir=$(swift build -c release --show-bin-path)
+app_dir="$PWD/dist/Pim.app"
+mkdir -p "$app_dir/Contents/MacOS"
+mkdir -p "$app_dir/Contents/Resources"
+cp "$binary_dir/TypingAssistant" "$app_dir/Contents/MacOS/TypingAssistant"
+if ! xcrun vtool -show-build "$app_dir/Contents/MacOS/TypingAssistant" | awk -v sdk="$sdk_version" '$1 == "sdk" && $2 == sdk { found = 1 } END { exit !found }'; then
+  echo "error: expected LC_BUILD_VERSION sdk $sdk_version in $app_dir/Contents/MacOS/TypingAssistant" >&2
+  exit 1
+fi
+cp Resources/Info.plist "$app_dir/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$app_dir/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :TACommitHash string $commit" "$app_dir/Contents/Info.plist"
+ditto "$binary_dir/TypingAssistant_TypingAssistantCore.bundle" "$app_dir/Contents/Resources/TypingAssistant_TypingAssistantCore.bundle"
+swift scripts/generate-icon.swift .build/AppIcon.iconset
+iconutil -c icns .build/AppIcon.iconset -o "$app_dir/Contents/Resources/AppIcon.icns"
+sh scripts/build-local-model.sh "$app_dir"
+sh scripts/build-voice.sh "$app_dir" "${sign_identity:--}"
+cp "$binary_dir/PimOCR" "$app_dir/Contents/Helpers/PimOCR"
+codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant.OCR \
+  "$app_dir/Contents/Helpers/PimOCR"
+codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant.LocalModel \
+  "$app_dir/Contents/Helpers/TypingAssistantModel"
+codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant "$app_dir"
+codesign --verify --strict --deep "$app_dir"
+if [ -z "${CODE_SIGN_IDENTITY:-}" ] && [ "${sign_identity:--}" != - ]; then
+  signature=$(codesign -dvv "$app_dir" 2>&1)
+  if ! printf '%s\n' "$signature" | grep -q '^Authority=Apple Development:'; then
+    echo "error: the app signature does not use an Apple Development authority" >&2
+    exit 1
+  fi
+fi
+printf '%s\n' "$app_dir"

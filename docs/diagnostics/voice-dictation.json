@@ -1,0 +1,13 @@
+{
+  "source": "Sources/TypingAssistant/Voice/VoiceSession.swift",
+  "boundary": "Start a trace when the configured dictation shortcut requests capture. End after the last verified write in the original field or when capture stops without writing.",
+  "success": "Record the selected local engine, readiness, first verified insertion and final outcome with one trace ID. Measure elapsed time without logging each partial hypothesis.",
+  "failure": "Distinguish a blocked field, permission or model failure, silence and an unverified write. Never retry a write that may already have reached the editor.",
+  "cancellation": "On Escape stop recognition and preserve the visible draft. Start a fresh segment after a same-field deletion or caret move. A focus change, typing, Return or interruption stops capture without rewriting a changed draft. Ignore late callbacks from an ended session.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "stage", "action", "status", "model", "milliseconds"
+  ],
+  "privacy": "Only fixed engine and outcome codes may enter diagnostics. Exclude audio, transcripts, nearby text, selection ranges, keyboard bindings, microphone identifiers, paths and raw errors from daily logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/VoiceSessionTests.swift#voiceCancellationIgnoresLateResults",
+  "verification": "Use an isolated text field and synthetic speech events. Cancel after a live write and deliver a delayed final. Check the visible draft is retained, only one terminal outcome is recorded and the serialized events omit the private sample."
+}

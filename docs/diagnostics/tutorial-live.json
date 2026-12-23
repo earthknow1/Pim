@@ -1,0 +1,11 @@
+{
+  "source": "Sources/TypingAssistant/TutorialLive.swift",
+  "boundary": "A deliberate translation or dictation in the practice window runs the configured on-device service and writes only to the tutorial editor.",
+  "success": "Record resultReady when a current translation completes or recognized after a nonempty final transcript. Keep the voice engine code and first audio milestone.",
+  "failure": "Record blocked or noText for unavailable inputs, the command status for translation failures and the fixed speech error for dictation failures.",
+  "cancellation": "Invalidate the active trace before cancelling speech or translation on close, navigation, edits or explicit cancellation. Stop speech when the window resigns key and reject stale callbacks.",
+  "metadata": ["stage", "action", "status", "model", "traceID", "milliseconds", "time", "version", "build", "commit"],
+  "privacy": "Never log draft text, translation output, transcripts, audio, input device names, keyboard events or underlying error descriptions.",
+  "test": "Tests/TypingAssistantCoreTests/TutorialLiveTests.swift#tutorialLiveUsesCurrentInputAndRejectsLateResults",
+  "verification": "Inject translation and speech into a practice session, verify custom inputs, incremental output, completion and interruption, reject delayed responses and check the diagnostic outcomes."
+}

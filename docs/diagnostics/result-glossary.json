@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/AIFloatingWindows.swift",
+  "boundary": "The local context menu of a completed translation lets the user keep a selected name in the existing personal glossary after confirming the spelling.",
+  "noLogReason": "Keeping a spelling only changes a private user preference. It must not start AI, duplicate delivery metrics or record the selected term.",
+  "metadata": [],
+  "privacy": "The spelling is saved only in the personal glossary after confirmation. No selected text, menu title or glossary operation enters command diagnostics.",
+  "test": "Tests/TypingAssistantCoreTests/PersonalGlossaryTests.swift#resultGlossaryRequiresConfirmationAndKeepsSelectionPrivate",
+  "verification": "Open the contextual menu for a selected synthetic name, confirm it once, and check that no command event, pasteboard write or duplicate entry is produced."
+}

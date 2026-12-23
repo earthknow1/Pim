@@ -1,0 +1,113 @@
+import AppKit
+import TypingAssistantCore
+
+/// Last resort for explicit layout fixes when the field hides its insertion point.
+/// Backspace cannot be verified and never creates an Undo record.
+@MainActor final class RetypeController {
+  private let enabled: @MainActor () -> Bool
+  private let hasPendingInput: @MainActor () -> Bool
+  private let environment: ReplacementEnvironment
+  private var run = TypingRun()
+  private(set) var runPID: pid_t?
+
+  init(
+    enabled: @escaping @MainActor () -> Bool,
+    hasPendingInput: @escaping @MainActor () -> Bool,
+    environment: ReplacementEnvironment = .init()
+  ) {
+    self.enabled = enabled
+    self.hasPendingInput = hasPendingInput
+    self.environment = environment
+  }
+
+  var hasRun: Bool { !run.text.isEmpty }
+
+  /// Runs off the tap callback via async dispatch, so it reads nothing from the target app.
+  func typed(_ text: String, layout: KeyboardLayout) {
+    guard enabled(), let pid = environment.externalPID() else {
+      invalidate()
+      return
+    }
+    if runPID != pid { run.clear() }
+    runPID = pid
+    run.append(text, layout: layout)
+  }
+
+  func invalidate() {
+    run.clear()
+    runPID = nil
+  }
+
+  func perform(
+    _ command: Command, switchKeyboard: Bool = true, mayBegin: () -> Bool = { true }
+  ) async -> CommandStatus {
+    guard command == .layout else { return .noInsertionPoint }
+    let source = run.text
+    guard let layout = run.layout, !source.isEmpty,
+      let converted = Keyboard.convert(source, from: layout), converted != source
+    else { return .nothingToConvert }
+    guard let pid = runPID, pid == environment.frontmostPID(), enabled(),
+      !environment.secureInputEnabled()
+    else {
+      invalidate()
+      return .stale
+    }
+    guard Self.countable(source) else { return .noInsertionPoint }
+    // Shift is the default trigger and our private-state events carry no modifiers.
+    let held: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    while !environment.modifiers().intersection(held).isEmpty {
+      guard !Task.isCancelled else { return .cancelled }
+      // A held shortcut gets a notice instead of silence.
+      guard ContinuousClock.now < deadline else { return .failed }
+      do { try await Task.sleep(for: .milliseconds(10)) } catch { return .cancelled }
+    }
+    guard let eventSource = CGEventSource(stateID: .privateState) else { return .failed }
+    // A tap event may be waiting for main while mayBegin checks focus and Copy.
+    guard mayBegin(), run.text == source, runPID == pid, canContinue(in: pid) else { return .stale }
+    invalidate()
+    for _ in 0..<source.count {
+      guard await key(51, pid: pid, source: eventSource) else { return .unverified }
+    }
+    for character in converted {
+      guard await key(0, text: String(character), pid: pid, source: eventSource) else {
+        return .unverified
+      }
+    }
+    if switchKeyboard { _ = environment.selectKeyboard(layout.opposite.rawValue) }
+    return .replaced
+  }
+
+  /// Terminals disagree on what one Backspace removes from a base letter with marks.
+  static func countable(_ text: String) -> Bool {
+    // Include a base outside the run so a leading mark cannot hide a deletion of that base.
+    !text.isEmpty && ("ก" + text).count == text.unicodeScalars.count + 1
+  }
+
+  func isCurrentApp(_ pid: pid_t) -> Bool {
+    enabled() && environment.externalPID() == pid
+  }
+
+  private func canContinue(in pid: pid_t) -> Bool {
+    isCurrentApp(pid) && !Task.isCancelled && !hasPendingInput()
+  }
+
+  /// WezTerm was seen handling keys posted back to back out of order, so each event gets a gap.
+  private func key(_ code: CGKeyCode, text: String? = nil, pid: pid_t, source: CGEventSource) async
+    -> Bool
+  {
+    for down in [true, false] {
+      guard
+        let event = KeyboardReplacement.makeEvent(code, keyDown: down, source: source, text: text)
+      else { return false }
+      environment.post(event, pid)
+      // Not `Task.sleep`: a cancelled command must keep its gaps too.
+      let gap = down ? 0.0015 : 0.0035
+      await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        DispatchQueue.main.asyncAfter(deadline: .now() + gap) { done.resume() }
+      }
+    }
+    // Check for interruption only after sending the matching key-up.
+    return canContinue(in: pid)
+  }
+}

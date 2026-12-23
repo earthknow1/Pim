@@ -1,0 +1,14 @@
+{
+  "source": "Sources/TypingAssistant/CommandSession.swift",
+  "boundary": "From a second press of the Translate or Rewrite shortcut while its answer is open, to replacing the original selection, copying the answer, or running the command again.",
+  "success": "Reuse the button events: a replacement stage ending as replaced, or a copy stage ending as copied, both linked to the answer's traceID. A changed selection starts a normal selection trace instead.",
+  "failure": "A refused or unverified write records its command status on the replacement stage, and a busy or failed clipboard records busy or copyFailed. The notice and card behave as they do for the button.",
+  "cancellation": "Escape during the source check or the modifier wait ends the pending work without a write. A press that comes before the answer could be seen, or during an ongoing replacement, is absorbed and emits nothing.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app",
+    "method", "status", "milliseconds", "source", "target", "model"
+  ],
+  "privacy": "Compare the retained source with the current selection in memory only. Keep both texts, the answer, the element identity and the pressed shortcut out of daily files and exports.",
+  "test": "Tests/TypingAssistantCoreTests/CommandSessionTests.swift#repeatingTheShortcutReplacesTheOriginalSelectionWithUndo",
+  "verification": "Repeat the shortcut on writable, read-only, moved, reselected and empty selections with a simulated provider. Check one generation per answer, the linked statuses, Undo to the original, and that ordinary keys still reach the source app through InputMonitor."
+}

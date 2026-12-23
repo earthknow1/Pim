@@ -1,0 +1,11 @@
+{
+  "source": "Sources/TypingAssistant/LocalModelRunner.swift",
+  "boundary": "Follow the existing command trace from route selection through verified ChindaMT generation, rewrite validation and delivery. Selecting a mode only changes preferences and emits no standalone event.",
+  "success": "Reuse the selected GGUF model identifier and rewrite action in the command result, including requests handled by an already loaded session.",
+  "failure": "Keep model verification, helper and validation failures on their existing command stages. Record only fixed status values when a reply is unusable.",
+  "cancellation": "Abort the outstanding exchange on cancellation and ignore late replies. Changing mode releases idle sessions without cancelling a command in progress.",
+  "metadata": ["traceID", "stage", "action", "status", "source", "model", "milliseconds", "error"],
+  "privacy": "Never record prompts, tone instructions, input, replies, local paths, raw errors or clipboard content in diagnostic records.",
+  "test": "Tests/TypingAssistantCoreTests/AutomaticTranslationTests.swift#recommendedRewriteTracesChindaSessionWithoutContent",
+  "verification": "Run synthetic Thai and English rewrites in Recommended with a verified fixture and a fake helper. Check the rewrite routes, effective model, result events and absence of drafts and replies in the encoded command trace."
+}

@@ -1,0 +1,120 @@
+name: Rust engine and macOS integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check local issue tracker
+        if: runner.os != 'macOS'
+        run: |
+          python3 scripts/test-check-issues.py
+          python3 scripts/check-issues.py
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Rust tests and C ABI
+        if: runner.os != 'macOS'
+        env:
+          TA_REQUIRE_MODELS: '1'
+        run: sh scripts/test-rust.sh
+      - name: Prepare input sources and display for existing AppKit tests
+        if: runner.os == 'macOS'
+        run: |
+          swift -e 'import AppKit
+          import Carbon
+          let display = CGMainDisplayID()
+          let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode] ?? []
+          if let mode = modes.filter({ $0.width >= 1280 && $0.height >= 1024 }).min(by: {
+            $0.width * $0.height < $1.width * $1.height
+          }) {
+            // Keep the fixture after this Swift process exits, for the runner login session.
+            var configuration: CGDisplayConfigRef?
+            precondition(CGBeginDisplayConfiguration(&configuration) == .success)
+            precondition(CGConfigureDisplayWithDisplayMode(configuration, display, mode, nil) == .success)
+            precondition(CGCompleteDisplayConfiguration(configuration, .forSession) == .success)
+            print("Display mode: \(mode.width)x\(mode.height)")
+          }
+          print("Available display modes: \(modes.map { "\($0.width)x\($0.height)" })")
+          for source in TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource] {
+            guard let property = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { continue }
+            let id = Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
+            if id == "com.apple.keylayout.ABC" || id == "com.apple.keylayout.Thai" { TISEnableInputSource(source) }
+            if id == "com.apple.keylayout.ABC" { precondition(TISSelectInputSource(source) == noErr) }
+          }'
+          swift -e 'import AppKit
+          let frames = NSScreen.screens.map { $0.visibleFrame }
+          fputs("Test display: \(frames)\n", stderr)
+          if (frames.first?.height ?? 0) < 900 { exit(1) }'
+      - name: Swift integration, Voice regressions, Settings layout and UI rules
+        id: swift_tests
+        if: runner.os == 'macOS'
+        env:
+          TA_REQUIRE_MODELS: '1'
+          TA_SWIFT_TEST_RESULTS: ${{ runner.temp }}/pim-ci
+        run: sh scripts/test.sh
+      - name: Verify diagnostics cases completed in standard CI
+        if: runner.os == 'macOS'
+        env:
+          SWIFT_TEST_RESULTS: ${{ runner.temp }}/pim-ci
+        run: |
+          python3 scripts/check-diagnostics.py --swift-results \
+            "$SWIFT_TEST_RESULTS/swift.jsonl" "$SWIFT_TEST_RESULTS/settings.jsonl"
+      - name: Compare the unmodified base suite if integration fails
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift_tests.outcome == 'failure' && github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/typing-assistant-base" "$BASE_SHA"
+          cd "$RUNNER_TEMP/typing-assistant-base"
+          sh scripts/test.sh
+      - name: Native picker, panel and scroll interactions
+        if: runner.os == 'macOS'
+        run: |
+          TA_QUICK_NATIVE=1 swift test --no-parallel --skip-build --filter nativePickersKeepTheSelection
+          TA_AI_RESULT_SMOKE=1 swift test --no-parallel --skip-build --filter nativeLongResultScrolls
+      - name: Swift formatting and script typechecks
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          swift format lint --strict --recursive Package.swift Sources Tests scripts/check-ui.swift scripts/generate-icon.swift scripts/native-smoke.swift scripts/capture-settings.swift
+          swiftc -typecheck scripts/native-smoke.swift
+          swiftc -typecheck scripts/capture-settings.swift
+      - name: Release version and tag
+        if: runner.os == 'macOS'
+        run: sh scripts/test-release-version.sh
+      - name: Rust-only incremental build regression
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: python3 scripts/test-rust-build.py
+      - name: Release app link and packaging
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        env:
+          ALLOW_ADHOC_SIGNING: '1'
+        run: sh scripts/build-app.sh
+      - name: Check packaged Voice permissions and run the native MLX worker without weights
+        if: runner.os == 'macOS'
+        run: |
+          contents=dist/Pim.app/Contents
+          for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
+            description=$(plutil -extract "$key" raw -o - "$contents/Info.plist")
+            test -n "$description"
+          done
+          if [ "$(uname -m)" = arm64 ]; then
+            test -s "$contents/Frameworks/mlx.metallib"
+            "$contents/Helpers/PimLomasub" --self-test
+          fi
+      - name: Verify packaged OCR recovery with synthetic text
+        if: runner.os == 'macOS'
+        run: |
+          export TA_OCR_HELPER="$PWD/dist/Pim.app/Contents/Helpers/PimOCR"
+          test -x "$TA_OCR_HELPER"
+          swift test --no-parallel --skip-build --filter ocrRecoveryRunsTheRealWorker

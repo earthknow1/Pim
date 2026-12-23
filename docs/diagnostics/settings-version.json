@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Settings/SettingsView.swift",
+  "boundary": "Clicking the Settings sidebar version writes the release and build to the local pasteboard synchronously.",
+  "noLogReason": "Copying public bundle metadata is a local UI action whose result can be checked directly by pasting into a text field.",
+  "metadata": [],
+  "privacy": "Never read previous clipboard contents or include copied strings in diagnostics or exports.",
+  "test": "Tests/TypingAssistantCoreTests/AppVersionTests.swift#versionCopiesReleaseAndBuild",
+  "verification": "Copy synthetic bundle metadata to an isolated pasteboard and check the exact release and build without the commit hash."
+}

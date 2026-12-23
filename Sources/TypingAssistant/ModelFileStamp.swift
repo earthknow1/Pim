@@ -1,0 +1,135 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+/// A fresh filesystem identity. The change time also detects edits that preserve mtime.
+struct ModelFileStamp: Equatable, Sendable {
+  let device: dev_t
+  let inode: ino_t
+  let mode: mode_t
+  let bytes: Int64
+  let seconds: Int
+  let nanoseconds: Int
+
+  var isFile: Bool { mode & S_IFMT == S_IFREG }
+  var isDirectory: Bool { mode & S_IFMT == S_IFDIR }
+
+  init?(_ url: URL) {
+    var info = stat()
+    guard lstat(url.path, &info) == 0 else { return nil }
+    self.init(info)
+  }
+
+  private init(_ info: stat) {
+    device = info.st_dev
+    inode = info.st_ino
+    mode = info.st_mode
+    bytes = info.st_size
+    seconds = info.st_ctimespec.tv_sec
+    nanoseconds = info.st_ctimespec.tv_nsec
+  }
+
+  func matches(_ descriptor: Int32) -> Bool {
+    var info = stat()
+    return fstat(descriptor, &info) == 0 && Self(info) == self
+  }
+
+  static func safeDirectory(_ url: URL) -> Bool {
+    guard Self(url)?.isDirectory == true, let resolved = realpath(url.path, nil) else {
+      return false
+    }
+    defer { free(resolved) }
+    // macOS exposes these system directories through aliases under /private.
+    let path = url.standardizedFileURL.path
+    let systemAlias = ["/var", "/tmp", "/etc"].contains { path == $0 || path.hasPrefix($0 + "/") }
+    return String(cString: resolved) == (systemAlias ? "/private" + path : path)
+  }
+
+  static func createDirectory(_ url: URL) throws {
+    var existing = url
+    while Self(existing) == nil, existing.path != "/" {
+      existing.deleteLastPathComponent()
+    }
+    guard safeDirectory(existing) else { throw CocoaError(.fileWriteInvalidFileName) }
+    try FileManager.default.createDirectory(
+      at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    guard safeDirectory(url) else { throw CocoaError(.fileWriteInvalidFileName) }
+  }
+
+  static func stagingURL(for destination: URL) -> URL {
+    destination.deletingLastPathComponent().appending(
+      path: "Preserved-\(UUID())-\(destination.lastPathComponent)")
+  }
+
+  /// Stage on the destination volume so a verified replacement can be swapped atomically.
+  @MainActor static func installDownload(
+    _ download: URL, to destination: URL, preserving existing: Self?,
+    verify: (URL, Self) async throws -> Void
+  ) async throws -> Self {
+    let directory = destination.deletingLastPathComponent()
+    guard safeDirectory(directory), Self(destination) == existing else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    try Task.checkCancellation()
+    let staged = stagingURL(for: destination)
+    try FileManager.default.moveItem(at: download, to: staged)
+    guard let stamp = Self(staged) else { throw CocoaError(.fileReadNoSuchFile) }
+    do {
+      try await verify(staged, stamp)
+      try Task.checkCancellation()
+      try stamp.publish(staged, to: destination, preserving: existing)
+    } catch {
+      if safeDirectory(directory), Self(staged) == stamp {
+        try? FileManager.default.removeItem(at: staged)
+      }
+      throw error
+    }
+    guard let installed = Self(destination), installed.device == stamp.device,
+      installed.inode == stamp.inode, installed.bytes == stamp.bytes
+    else { throw CocoaError(.fileReadCorruptFile) }
+    return installed
+  }
+
+  /// Publish without clobbering a new occupant. When recovering an existing item,
+  /// one rename installs the verified item and keeps the old one at the staging URL.
+  func publish(_ staging: URL, to destination: URL, preserving existing: Self?) throws {
+    guard Self.safeDirectory(destination.deletingLastPathComponent()),
+      Self(staging) == self, Self(destination) == existing
+    else { throw CocoaError(.fileWriteInvalidFileName) }
+    let flags = existing == nil ? RENAME_EXCL : RENAME_SWAP
+    guard renamex_np(staging.path, destination.path, UInt32(flags)) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+  }
+
+  func verify(
+    _ url: URL, sha256: String, header: Data? = nil, failure: any Error & Sendable
+  ) async throws {
+    let work = Task.detached(priority: .utility) {
+      guard isFile else { throw failure }
+      let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+      guard descriptor >= 0 else { throw failure }
+      let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+      defer { try? file.close() }
+      guard matches(descriptor) else { throw failure }
+      if let header {
+        guard try file.read(upToCount: header.count) == header else { throw failure }
+        try file.seek(toOffset: 0)
+      }
+      var hash = SHA256()
+      while let data = try file.read(upToCount: 1_048_576), !data.isEmpty {
+        try Task.checkCancellation()
+        hash.update(data: data)
+      }
+      let actual = hash.finalize().map { String(format: "%02x", $0) }.joined()
+      guard actual == sha256, matches(descriptor) else {
+        throw failure
+      }
+    }
+    try await withTaskCancellationHandler {
+      try await work.value
+    } onCancel: {
+      work.cancel()
+    }
+  }
+}

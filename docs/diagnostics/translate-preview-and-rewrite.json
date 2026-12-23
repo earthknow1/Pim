@@ -1,0 +1,15 @@
+{
+  "source": "Sources/TypingAssistant/CommandSession.swift",
+  "boundary": "From a verified preview to rewrite with the request tone or a one-off choice, explicit copy or revalidated replacement of the original selection.",
+  "success": "Trace generation and validation as a rewrite linked to the translation. Emit resultReady only for a verified rewrite; track explicit copy and replacement on their existing stages.",
+  "failure": "Record the bounded rewrite provider or validation status and keep the verified preview available for recovery.",
+  "cancellation": "End the rewrite trace as cancelled, return to the translation, and ignore late replies from cancelled or superseded work.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app",
+    "method", "status", "milliseconds", "source", "target", "model", "error",
+    "fallbackFromError", "helperExitCode"
+  ],
+  "privacy": "Exclude selection text, draft, images, translations, rewrite, comparison, prompt, clipboard, reading position and raw provider errors.",
+  "test": "Tests/TypingAssistantCoreTests/CommandSessionTests.swift#translatePreviewsEvenWithImmediateReplacementConfigured",
+  "verification": "Execute Translate with an editable selection and an immediate rule. Observe the verified preview without a write, then explicitly Replace and Undo to the untranslated original. Use simulated provider responses so CI needs no model."
+}

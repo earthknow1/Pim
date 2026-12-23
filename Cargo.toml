@@ -1,0 +1,19 @@
+[package]
+name = "typing-assistant-core"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "Local Thai/English layout engine for the Pim macOS app"
+
+[lib]
+path = "rust/src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[[test]]
+name = "core"
+path = "rust/tests/core.rs"
+
+[profile.release]
+lto = true
+codegen-units = 1

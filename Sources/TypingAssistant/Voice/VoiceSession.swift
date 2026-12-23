@@ -1,0 +1,287 @@
+import CoreMedia
+import Foundation
+import TypingAssistantCore
+
+enum VoiceSpeechEvent: Sendable, Equatable {
+  case ready
+  case partial(String)
+  case final(String)
+  case failure(VoiceSpeechError)
+  case silence
+
+  var isCaptureFailure: Bool {
+    guard case .failure(let error) = self else { return false }
+    return error != .recognitionFailed
+  }
+}
+
+enum VoiceSpeechError: String, Error, Sendable {
+  case microphonePermission, speechPermission, microphoneUnavailable, languageUnavailable
+  case modelUnavailable, recognitionFailed
+}
+
+@MainActor final class VoiceSession {
+  private let field: any TextAccess
+  private let record: CommandTrace.Recorder
+  private var owned: TextSnapshot?
+  private var trace: CommandTrace?
+  private var writing = false
+  private var queued: VoiceSpeechEvent?
+  private(set) var failure: VoiceSpeechError?
+  private var following: UUID?
+  private var recordedPreview = false
+  private var recordedReady = false
+  private var undoDeadline: ContinuousClock.Instant?
+  private let undoDuration: Duration
+  private var expiry: Task<Void, Never>?
+
+  private let mayWrite: () -> Bool
+  private let latestEdit: () -> CMTime?
+  private var deliveredEdit: CMTime?
+  private var editPending: Bool { latestEdit() != deliveredEdit }
+  var isActive: Bool { trace != nil }
+
+  init(
+    field: any TextAccess, record: @escaping CommandTrace.Recorder = { _ in },
+    mayWrite: @escaping () -> Bool = { true }, latestEdit: @escaping () -> CMTime? = { nil },
+    undoDuration: Duration = .seconds(60)
+  ) {
+    self.undoDuration = undoDuration
+    self.mayWrite = mayWrite
+    self.latestEdit = latestEdit
+    self.field = field
+    self.record = record
+  }
+
+  var preview: TextSnapshot? {
+    guard isActive, !writing, let owned, !owned.text.isEmpty else { return nil }
+    return owned
+  }
+
+  func validateContext() {
+    if let following {
+      if insertion(in: following) == nil { interrupt() }
+    } else if let owned {
+      // A write can temporarily change the selection, never the target field.
+      let valid =
+        writing || editPending
+        ? field.context?.origin == owned.context.origin : field.matches(owned)
+      if !valid { interrupt() }
+    }
+  }
+
+  private func insertion(in origin: UUID? = nil) -> TextSnapshot? {
+    guard let context = field.context, origin == nil || context.origin == origin,
+      context.selection.length == 0, field.read(context.selection, in: context.origin) == ""
+    else { return nil }
+    return TextSnapshot(context: context, range: context.selection, text: "")
+  }
+
+  func followCaret() {
+    guard isActive else { return }
+    // The event tap sees the key before the editor has applied it. Resolve the new
+    // insertion point when speech arrives, always within the original field.
+    deliveredEdit = latestEdit()
+    following = owned?.context.origin ?? following
+    owned = nil
+    if queued?.isCaptureFailure != true { queued = nil }
+    validateContext()
+  }
+
+  func validateFinalEdit() async {
+    // With capture closed there is no next segment to follow to another caret.
+    guard owned != nil else {
+      interrupt()
+      return
+    }
+    deliveredEdit = latestEdit()
+    validateContext()
+    await drain()
+  }
+
+  func interrupt(_ status: CommandStatus = .stale) {
+    queued = nil
+    following = nil
+    trace?.finish(status)
+    trace = nil
+    invalidateUndo()
+  }
+
+  func begin(engine: VoiceEngine) -> UUID? {
+    guard trace == nil else { return nil }
+    failure = nil
+    invalidateUndo()
+    let trace = CommandTrace(stage: .replacement, record: record)
+    trace.event.action = "voice"
+    trace.event.model = engine.rawValue
+    guard let insertion = insertion() else {
+      trace.end(.blocked)
+      return nil
+    }
+    self.trace = trace
+    deliveredEdit = latestEdit()
+    recordedPreview = false
+    recordedReady = false
+    following = nil
+    owned = insertion
+    return trace.event.traceID
+  }
+
+  func receive(_ event: VoiceSpeechEvent, for id: UUID) async {
+    guard trace?.event.traceID == id else { return }
+    if !event.isCaptureFailure || !editPending {
+      if case .final = queued { return }
+      if case .failure = queued { return }
+    }
+    queued = event
+    await drain()
+  }
+
+  private func drain() async {
+    guard !writing else { return }
+    writing = true
+    // A live edit discards the old segment. A finishing edit can still verify it.
+    while let update = queued, !editPending || update.isCaptureFailure {
+      queued = nil
+      await apply(update)
+    }
+    writing = false
+  }
+
+  private func apply(_ event: VoiceSpeechEvent) async {
+    guard let trace else { return }
+    switch event {
+    case .failure(let problem):
+      failure = problem
+      trace.endVoice(problem)
+      self.trace = nil
+      owned = nil
+      following = nil
+    case .ready:
+      if !recordedReady { trace.milestone(.capture, .ready) }
+      recordedReady = true
+    case .partial(let raw), .final(let raw):
+      if let following {
+        owned = insertion(in: following)
+        self.following = nil
+      }
+      guard let owned, mayWrite(), field.matches(owned) else {
+        interrupt()
+        return
+      }
+      if let text = Self.cleaned(raw), !owned.text.utf16.elementsEqual(text.utf16) {
+        var common = 0
+        for (a, b) in zip(owned.text, text) {
+          guard a.utf16.elementsEqual(b.utf16) else { break }
+          common += a.utf16.count
+        }
+        let range = NSRange(
+          location: owned.range.location + common, length: owned.range.length - common)
+        let suffix = TextSnapshot(
+          context: owned.context, range: range,
+          text: (owned.text as NSString).substring(from: common))
+        let write = await field.replace(
+          suffix, with: (text as NSString).substring(from: common), caret: .endOfResult,
+          mayBegin: {
+            self.trace === trace && self.following == nil && !self.editPending && self.mayWrite()
+          })
+        if case .unverified = write {
+          if (self.owned?.context.origin ?? following) == owned.context.origin {
+            interrupt(.unverified)
+          }
+          return
+        }
+        guard self.trace === trace else {
+          // A new gesture can begin before the cancelled write publishes its caret.
+          if case .written(let result) = write, self.owned?.context == owned.context {
+            self.owned = TextSnapshot(
+              context: result.context, range: result.context.selection, text: "")
+          }
+          return
+        }
+        guard following == nil else { return }
+        guard case .written(let result) = write else {
+          if editPending {
+            if queued == nil { queued = event }
+            return
+          }
+          self.trace = nil
+          self.owned = nil
+          trace.end(.blocked)
+          return
+        }
+        let full = NSRange(location: owned.range.location, length: common + result.range.length)
+        self.owned = TextSnapshot(
+          context: result.context, range: full,
+          text: (owned.text as NSString).substring(to: common) + result.text)
+        if !recordedPreview { trace.milestone(.preview, .inserted) }
+        recordedPreview = true
+      }
+      if case .final = event {
+        if editPending {
+          queued = event
+          return
+        }
+        self.trace = nil
+        if self.owned?.text.isEmpty == false {
+          let deadline = ContinuousClock.now.advanced(by: undoDuration)
+          undoDeadline = deadline
+          expiry = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            self?.invalidateUndo()
+          }
+          trace.finish(.replaced)
+        } else {
+          trace.end(.noText)
+        }
+      }
+    case .silence: break
+    }
+  }
+
+  // A quoted example or a real Thai verb is more important than dropping every hesitation.
+  private static func cleaned(_ raw: String) -> String? {
+    guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    guard raw.contains("เอ่อ"), !raw.contains(where: { "\"“”'‘’".contains($0) }) else { return raw }
+    return raw.replacingOccurrences(
+      of: #"(?<!\S)(?<!น้ำ )(?<!น้ำตา )(?<!คำว่า )(?<!พูดว่า )เอ่อ+(?! (?:ล้น|ท่วม|ขึ้น|คลอ|ออก|ระเหย))(?: |$)"#,
+      with: "", options: .regularExpression)
+  }
+
+  func invalidateUndo() {
+    expiry?.cancel()
+    expiry = nil
+    undoDeadline = nil
+    if trace == nil { owned = nil }
+  }
+
+  var canUndo: Bool {
+    guard let undoDeadline, ContinuousClock.now < undoDeadline else { return false }
+    // A claimed utterance still owns duplicate shortcuts until the deletion finishes.
+    guard let owned else { return true }
+    return field.matches(owned)
+  }
+
+  func undo() async -> Bool {
+    guard let owned else { return canUndo }
+    guard canUndo, let deadline = undoDeadline else {
+      invalidateUndo()
+      return false
+    }
+    self.owned = nil
+    let result = await field.replace(
+      owned, with: "", caret: .endOfResult,
+      mayBegin: { self.undoDeadline == deadline && ContinuousClock.now < deadline })
+    if undoDeadline == deadline {
+      if case .notStarted = result, ContinuousClock.now < deadline, field.matches(owned) {
+        self.owned = owned
+      } else {
+        invalidateUndo()
+      }
+    }
+    if case .written = result { return true }
+    return false
+  }
+
+  func cancel() { interrupt(.cancelled) }
+}

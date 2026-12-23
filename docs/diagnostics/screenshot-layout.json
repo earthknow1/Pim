@@ -1,0 +1,11 @@
+{
+  "source": "Sources/TypingAssistant/QuickInput.swift",
+  "boundary": "From recognition of a selected screen region through layout reconstruction, translation and validation of the complete answer in Quick Actions.",
+  "success": "Use the existing screenshot trace to link recognized to the first validated preview, if present, and resultReady with the actual model. Grouping and cell repair do not create separate commands.",
+  "failure": "Record translationMismatch at validation when cell boundaries, required literals or translations cannot be verified. Record a failed grouped attempt in fallbackFromError when retrying with narrower context. Keep provider failures at their own stage.",
+  "cancellation": "Check cancellation before further inference and discard pending previews. A cancelled or superseded screenshot must not emit a later result or start another repair.",
+  "metadata": ["time", "version", "build", "commit", "traceID", "origin", "stage", "status", "action", "app", "method", "model", "source", "target", "milliseconds", "fallbackFromError", "ocrFallback", "helperExitCode", "error"],
+  "privacy": "Use bounded status codes and existing timing fields only. Never log pixels, positions, cell contents, source or translated text, clipboard data, paths, model prompts or raw provider errors.",
+  "test": "Tests/TypingAssistantCoreTests/ScreenshotLayoutTests.swift#screenshotRepairsOnlyDamagedLabels",
+  "verification": "Return a damaged label in a simulated grouped response. Check that only the affected label is retried, the first failure stays on the trace and no invalid draft reaches the preview."
+}

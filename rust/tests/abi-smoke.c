@@ -1,0 +1,71 @@
+#include "TypingAssistantRust.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static TAView view(const char *s) {
+    return (TAView){ (const uint8_t *)s, strlen(s) };
+}
+
+int main(void) {
+    const TAKeyMapping map[] = {
+        {'l', {0x0e2a}, 1}, {';', {0x0e27}, 1}, {'y', {0x0e31}, 1},
+        {'f', {0x0e14}, 1}, {'u', {0x0e35}, 1}, {' ', {' '}, 1},
+        {'.', {0x0e43}, 1},
+    };
+    // Stress allocation ownership and verify the C/Rust struct layout on each platform.
+    for (int i = 0; i < 1000; ++i) {
+        TAResult result = ta_convert(view("l;ylfu"), map, 6, 0);
+        assert(result.flags == 1);
+        assert(result.text.length == strlen("สวัสดี"));
+        assert(memcmp(result.text.data, "สวัสดี", result.text.length) == 0);
+        ta_bytes_free(result.text);
+    }
+    const uint8_t nul_input[] = {'l', 0, 'l'};
+    const uint8_t nul_expected[] = {0xe0, 0xb8, 0xaa, 0, 0xe0, 0xb8, 0xaa};
+    TAResult with_nul = ta_convert((TAView){nul_input, sizeof nul_input}, map, 6, 0);
+    assert(with_nul.flags == 1 && with_nul.text.length == sizeof nul_expected);
+    assert(memcmp(with_nul.text.data, nul_expected, sizeof nul_expected) == 0);
+    ta_bytes_free(with_nul.text);
+    TAResult result = ta_insertion_range(view("🙂 l;ylfu "), 0);
+    assert(result.flags == 1 && result.location == 3 && result.length == 7);
+    ta_bytes_free(result.text);
+    result = ta_run_append(view("l;ylfu"), 1, view(" "), 1);
+    assert(result.flags == 1 && result.layout == 1 && result.text.length == 7);
+    ta_bytes_free(result.text);
+    const uint8_t invalid[] = {0xff};
+    result = ta_convert((TAView){invalid, 1}, map, 6, 0);
+    assert(result.flags == 0);
+    ta_bytes_free(result.text);
+    result = ta_convert((TAView){NULL, 1}, map, 6, 0);
+    assert(result.flags == 0);
+    result = ta_convert(view("l"), NULL, 1, 0);
+    assert(result.flags == 0);
+    TAKeyMapping invalid_map = {'l', {0x0e2a}, 9};
+    result = ta_convert(view("l"), &invalid_map, 1, 0);
+    assert(result.flags == 0);
+    invalid_map = (TAKeyMapping){'l', {0xd800}, 1};
+    result = ta_convert(view("l"), &invalid_map, 1, 0);
+    assert(result.flags == 0);
+    TAEngine *engine = ta_engine_new((TAView){NULL, 0}, (TAView){NULL, 0}, view("hello\n"));
+    assert(engine != NULL && ta_engine_available(engine) == 0);
+    TAOptions options = {0, 0, 1, 0, 3.0, 2.0, 1.0};
+    result = ta_conversion_span(engine, view("prefix l;ylfu"), map, 6, NULL, 0, options);
+    assert(result.flags == 1 && result.location == 7 && result.length == 6);
+    ta_bytes_free(result.text);
+    options.active_layout = 1;
+    result = ta_conversion_span(engine, view("."), map, 7, NULL, 0, options);
+    assert(result.flags == 1 && result.location == 0 && result.length == 1);
+    ta_bytes_free(result.text);
+    options.active_layout = 2;
+    result = ta_conversion_span(engine, view("."), map, 7, NULL, 0, options);
+    assert(result.flags == 0);
+    ta_bytes_free(result.text);
+    result = ta_repair_mixed(engine, view("l;ylfu ครับ"), map, 7, NULL, 0, options);
+    assert(result.flags == 0);
+    ta_bytes_free(result.text);
+    ta_engine_free(engine);
+    ta_engine_free(NULL);
+    puts("C ABI smoke passed");
+    return 0;
+}

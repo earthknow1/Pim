@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Settings/SettingsModel.swift",
+  "boundary": "Resolve the startup model preference once, update Custom assignments, and show the local readiness of Apple translation and rewriting in Settings.",
+  "noLogReason": "Settings changes and availability checks need no command record. The next command already records its effective model, and an interrupted screenshot preload retains its own existing outcome.",
+  "metadata": [],
+  "privacy": "Read only the prior version from local metadata when preferences are ambiguous. Never emit preferences, installed languages, diagnostic contents, paths, or user input.",
+  "test": "Tests/TypingAssistantCoreTests/SettingsAppearanceTests.swift#appleTranslationAndRewriteReportIndependentAvailability",
+  "verification": "Simulate standard translation without Foundation Models and fast translation in one direction. Check the Thai and English readiness labels independently and verify that refreshing Settings emits no command events."
+}

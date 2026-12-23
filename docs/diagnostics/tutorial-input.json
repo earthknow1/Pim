@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/TutorialInput.swift",
+  "boundary": "The focused practice window handles key presses and releases, edits a private draft and converts typed text inside the tutorial.",
+  "noLogReason": "The editor shows changes and depressed keys directly. Recording practice interactions or creating system command traces would expose private typing without improving diagnosis.",
+  "metadata": [],
+  "privacy": "Never log private drafts, selections, timing or key events. Only intentional service requests enter the tutorial-live boundary.",
+  "test": "Tests/TypingAssistantCoreTests/TutorialInputTests.swift#tutorialPhysicalKeysFollowPressAndRelease",
+  "verification": "Check modifier edges, repeats, release, focus reset and conversion of a custom draft without generating diagnostic events."
+}

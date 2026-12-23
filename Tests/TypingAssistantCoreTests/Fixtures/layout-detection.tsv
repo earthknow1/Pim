@@ -1,0 +1,62 @@
+# Mode, input, and optional replacement, separated by tabs. Tests append one Space.
+both	l;ylfu 8iy[	สวัสดี ครับ
+auto	้ำสสน	hello
+both	ไม่ทำงานอีกีหำพ	user
+auto	อีกดรสำ	file
+auto	ะ้ำ ดรสำ	the file
+auto	อีกหะฟพะ	start
+auto	เราะ้ฟะ	that
+auto	อีกาืนไ	know
+auto	แสฟีกำ	claude
+auto	ฉสฟีกำ	Claude
+auto	wmp	ไทย
+auto	fu	ดี
+auto	.o	ใน
+auto	iv	รอ
+auto	sk	หา
+both	dyo	กัน
+both	wx	ไป
+both	itme
+both	hello
+auto	ok
+both	Xq7zk
+both	okr
+both	kpi
+both	api
+both	sql
+both	npm
+both	url
+both	AI
+both	SQL
+both	PR
+both	claude
+both	go
+auto	จอห์น
+both	ผมชื่อจอห์น
+auto	เควิน
+auto	แคทรีน
+auto	มัสก์
+auto	ปุณณ์
+auto	ก้องภพ
+auto	ทำ
+auto	รอ
+auto	ดีมาก
+auto	ทำให้มันดู แนทยฟแะ	compact
+both	ะ้ำ	the
+auto	นา
+suggest	ไม่ทำงานอีก
+suggest	ผมไปนา
+suggest	a
+suggest	I
+suggest	x
+suggest	an
+suggest	we
+both	/goal
+both	$scrutinize
+both	@file
+both	camelCase
+both	MAX_SIZE
+both	0123456789abcdef
+both	sk-l;ylfu
+both	ghp_l;ylfu
+both	12:30

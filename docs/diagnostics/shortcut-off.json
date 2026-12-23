@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Preferences.swift",
+  "boundary": "From choosing Turn Off while changing a command shortcut in Settings to the event tap letting those keys through, across relaunches and shortcut migration.",
+  "noLogReason": "Turning a shortcut off is a local preference and starts no command. The keys then belong to the app in front, so recording them or the choice would log ordinary typing for no diagnostic gain.",
+  "metadata": [],
+  "privacy": "Keep chosen key combinations and the list of disabled commands in UserDefaults only. They must not appear in daily files, exports or usage counts.",
+  "test": "Tests/TypingAssistantCoreTests/PreferencesTests.swift#turnedOffShortcutStaysOffAcrossLaunchesAndMigration",
+  "verification": "Start from a clean suite, an upgraded suite without a stored choice, and one with the old Translate default. Turn Translate off, relaunch twice through the migration, and check the effective shortcut, the freed keys and turning it on again."
+}

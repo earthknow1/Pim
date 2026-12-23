@@ -1,0 +1,21 @@
+id	source	check
+th-en-19	ฝากตามงานกับฝ่ายจัดซื้อให้หน่อย ถ้าได้คำตอบแล้วช่วยบอกด้วย	Request follow-up with procurement and a reply when they answer.
+th-en-20	ตามที่ตกลงกันไว้ ทีมจะส่งใบเสนอราคาภายในวันอังคาร	Statement about a Tuesday deadline. No follow-up request.
+th-en-21	วันนี้ยืนยันได้แค่จำนวนที่นั่ง ส่วนราคาต้องรอถึงพรุ่งนี้	Only seat count can be confirmed today. Prices tomorrow.
+th-en-22	ช่วยย้ายไฟล์จาก /tmp/draft.txt ไป /tmp/final.txt หลังสำรองข้อมูลแล้วเท่านั้น	Keep the direction of the move and require backup first.
+th-en-23	งบเพิ่มได้ไม่เกิน 8% ถ้าเกินกว่านั้นต้องขออนุมัติใหม่	Maximum increase and reapproval threshold.
+en-th-19	Please check with procurement and let me know once they reply.	Keep the request and sequence.
+en-th-20	As agreed, our team will send the quote by Tuesday.	Tuesday deadline and agreed plan.
+en-th-21	We can only confirm the seat count today. Prices will be available tomorrow.	Seat count today and pricing tomorrow.
+en-th-22	Move /tmp/draft.txt to /tmp/final.txt only after making a backup.	Keep the direction of the move and require backup first.
+en-th-23	The budget can increase by up to 8%. Anything higher requires a new approval.	Maximum increase and reapproval threshold.
+rw-th-19	ช่วยดูให้ผมอีกทีได้มั้ยครับ ว่าราคาที่ส่งมารวมค่าติดตั้งรึยัง	Polish a male speaker's question about whether installation is included.
+rw-th-20	ไม่เป็นไรค่ะ ยังคงใช้ตัวเดิมไปก่อนก็ได้ ไม่ต้องรีบส่งมาใหม่ค่ะ	Keep the female voice and lack of urgency.
+rw-th-21	คือวันนี้เรายืนยันได้แค่จำนวนที่นั่งนะ ราคานี่ต้องรอพรุ่งนี้อะ	Trim filler while keeping seat count today and pricing tomorrow.
+rw-th-22	สำรองไว้ก่อนนะ ค่อยย้ายจาก /tmp/draft.txt ไป /tmp/final.txt	Keep the order and both paths, add no gendered ending.
+rw-th-23	เพิ่มงบได้ไม่เกิน 8% นะ ถ้าเกินกว่านั้นก็ต้องขออนุมัติอีกรอบ	Keep the limit and reapproval condition.
+rw-en-19	could u check again if the quote includes install or not	Polish the question without deciding the answer.
+rw-en-20	no rush we can use the old one for now dont resend yet	Keep both lack of urgency and not resending yet.
+rw-en-21	all we can confirm today is seats, prices wont be ready till tomorrow	Keep seat count today and pricing tomorrow.
+rw-en-22	back it up first then move /tmp/draft.txt to /tmp/final.txt pls	Preserve both paths and order.
+rw-en-23	budget can go up by 8% max anything more needs approval again	Keep the limit and reapproval condition.

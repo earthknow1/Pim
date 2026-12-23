@@ -1,0 +1,14 @@
+{
+  "source": "Sources/TypingAssistant/CaptureText.swift",
+  "boundary": "Capture Text to Clipboard starts at the menu or shortcut. Follow a single selected area from permission through local OCR to the plain text write. Translation remains a separate action.",
+  "success": "Link permissionGranted, selected, captured, recognized and copied with the same traceID, screenshot origin and captureText action. Keep the first recovery code on the OCR event. Do not start model preparation or translation.",
+  "failure": "End the failing stage with a structured code for a blocked command, denied permission, invalid selection, failed capture, unreadable or empty image, changed or busy clipboard, or failed write. Report success only after the write succeeds.",
+  "cancellation": "Escape, an abandoned selection or a superseding command ends active work once. A late image or OCR result must not write the clipboard, change feedback or complete another trace.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app",
+    "status", "milliseconds", "error", "ocrFallback", "helperExitCode"
+  ],
+  "privacy": "Exclude pixels, recognized strings, spelling marks, lengths, clipboard contents, pointer movements, coordinates, file paths, helper output and error descriptions from logs and exports. Never display the captured text in feedback.",
+  "test": "Tests/TypingAssistantCoreTests/CaptureTextTests.swift#captureTextCopiesOnlySourceAndTracesTheWrite",
+  "verification": "Use an isolated pasteboard and synthetic multilingual lines. Read back the plain text and line breaks, verify the correlated OCR and copy outcomes, and reject private content or model events in the encoded records. Cover cancellation and failed writes separately."
+}

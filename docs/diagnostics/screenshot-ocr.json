@@ -1,0 +1,15 @@
+{
+  "source": "Sources/TypingAssistant/QuickInput.swift",
+  "boundary": "Start at the screenshot command before permission and region selection. Follow the capture through OCR, translation and explicit Copy. Distinguish pasted images, typed input and selections by origin.",
+  "success": "Link permissionGranted, selected, captured, recognized and resultReady by traceID. Record the first Vision failure in ocrFallback even when PimOCR recovers the same crop. Copy is a separate outcome.",
+  "failure": "Record denial, invalid region, capture failure, empty OCR and unreadable input at the failing stage. Keep only a known category and integer code for errors or a helper exit code. Do not start translation after OCR failure.",
+  "cancellation": "Escape or a superseding request ends the active stage once as cancelled. Ignore late callbacks and skip OCR recovery after cancellation.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app",
+    "method", "status", "milliseconds", "source", "target", "model", "error",
+    "ocrFallback", "fallbackFromError", "helperExitCode"
+  ],
+  "privacy": "Keep only the bundle ID, language identifiers and structured codes alongside timing and command metadata. Exclude pixels, crop coordinates, text, translations, clipboard data, paths, arbitrary error domains, descriptions and helper output from daily files and exports.",
+  "test": "Tests/TypingAssistantCoreTests/DiagnosticLogTests.swift#diagnosticsKeepOCRRecoveryAndFailureCodesWithoutPrivateInput",
+  "verification": "Inject Vision failure and verify one local retry on the same raster. Check that successful recovery preserves the first failure, cancellation has no later success, and raw and exported JSONL contain no fixture content."
+}

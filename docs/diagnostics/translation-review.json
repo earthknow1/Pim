@@ -1,0 +1,11 @@
+{
+  "source": "Sources/TypingAssistant/CommandSession.swift",
+  "boundary": "Keep the original translation direction throughout a combined command, the review decision, the comparison and any explicit replacement.",
+  "success": "Use the existing resultReady outcome while waiting for confirmation. Record replacement only if the original selection remains writable and the user accepts the result.",
+  "failure": "Keep generation and validation errors on their existing stages. Do not deliver a partial combined answer or write when the original destination is stale.",
+  "cancellation": "Dismissing the comparison drops the pending destination and never triggers a replacement. Late replies retain existing cancellation handling.",
+  "metadata": ["traceID", "action", "stage", "source", "target", "model", "status", "milliseconds"],
+  "privacy": "Never record matched words, names, input or output. The review reason is shown only in the result window.",
+  "test": "Tests/TypingAssistantCoreTests/CommandSessionTests.swift#mixedTranslationWaitsForReviewBeforeWriting",
+  "verification": "Supply a missing instruction in a mixed-language answer. Assert the original selection survives, the trace ends at resultReady without private text, and only explicit approval writes the answer."
+}

@@ -1,0 +1,859 @@
+use typing_assistant_core::layout::{
+    append_run, convert, insertion_range, Candidate, ConversionSpan, DetectionOptions, Engine,
+    Layout, Mapping, Reading, TextRange, Thresholds,
+};
+use typing_assistant_core::model::{shape, CharacterModel};
+
+fn utf16_range(location: usize, length: usize) -> TextRange {
+    TextRange { location, length }
+}
+
+fn maps() -> (Mapping, Mapping) {
+    // Test fixture for physical Kedmanee keys; production always obtains mappings from Carbon.
+    let english = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./ ";
+    let thai = "-ๅ/_ภถุึคตจขชๆไำพะัีรนยบลฃฟหกดเ้่าสวงผปแอิืทมใฝ ";
+    assert_eq!(english.chars().count(), thai.chars().count());
+    let pairs: Vec<_> = english.chars().zip(thai.chars()).collect();
+    let mut forward: Mapping = pairs.iter().map(|&(a, b)| (a, b.to_string())).collect();
+    let mut reverse: Mapping = pairs.iter().map(|&(a, b)| (b, a.to_string())).collect();
+    for (a, b) in "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?"
+        .chars()
+        .zip("%+๑๒๓๔ู฿๕๖๗๘๙๐\"ฎฑธํ๊ณฯญฐ,ฅฤฆฏโฌ็๋ษศซ.()ฉฮฺ์?ฒฬฦ".chars())
+    {
+        forward.insert(a, b.to_string());
+        reverse.insert(b, a.to_string());
+    }
+    (forward, reverse)
+}
+
+fn u32s(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = u32>) {
+    for value in values {
+        bytes.extend(value.to_le_bytes());
+    }
+}
+fn floats(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = f32>) {
+    u32s(bytes, values.into_iter().map(f32::to_bits));
+}
+
+fn model(alphabet: &[char], probabilities: &[f32], uniform: f32, folds_case: bool) -> Vec<u8> {
+    let mut bytes = b"TALM".to_vec();
+    u32s(&mut bytes, [3, 1, alphabet.len() as u32, folds_case as u32]);
+    floats(&mut bytes, [uniform]);
+    u32s(&mut bytes, alphabet.iter().map(|&c| c as u32));
+    u32s(&mut bytes, [1]);
+    floats(&mut bytes, [-2.0]);
+    u32s(&mut bytes, [0, alphabet.len() as u32 + 1]);
+    u32s(&mut bytes, 0..=alphabet.len() as u32);
+    floats(
+        &mut bytes,
+        std::iter::once(-0.5).chain(probabilities.iter().copied()),
+    );
+    u32s(&mut bytes, [0]);
+    bytes
+}
+
+fn synthetic_engine() -> Engine {
+    let english: Vec<_> = ('!'..='~').filter(|c| !c.is_ascii_uppercase()).collect();
+    let thai: Vec<_> = ('\u{e01}'..='\u{e5b}').collect();
+    let english_probs: Vec<_> = english
+        .iter()
+        .map(|c| {
+            if *c == 'd' {
+                -20.0
+            } else if "l;yf8[".contains(*c) {
+                -3.0
+            } else {
+                -0.1
+            }
+        })
+        .collect();
+    let thai_probs: Vec<_> = thai
+        .iter()
+        .map(|c| {
+            if "สวัสดีครับก".contains(*c) {
+                -0.5
+            } else {
+                -10.0
+            }
+        })
+        .collect();
+    Engine::new(
+        &model(&english, &english_probs, -20.0, true),
+        &model(&thai, &thai_probs, -20.0, false),
+        "hello\nhelp\nworld\n",
+    )
+}
+
+fn options() -> DetectionOptions {
+    DetectionOptions {
+        on_space: true,
+        ..DetectionOptions::default()
+    }
+}
+
+#[test]
+fn physical_conversion_roundtrips_thai_marks() {
+    let (english, thai) = maps();
+    for (source, expected) in [
+        ("l;ylfu", "สวัสดี"),
+        ("py'.=h'ko0ib'w,jwfhg]p", "ยังใช้งานจริงไม่ได้เลย"),
+    ] {
+        assert_eq!(convert(source, &english, false).as_deref(), Some(expected));
+        assert_eq!(convert(expected, &thai, false).as_deref(), Some(source));
+    }
+    assert_eq!(convert("้ำสสน", &thai, false).as_deref(), Some("hello"));
+}
+
+#[test]
+fn mixed_language_selection_is_rejected() {
+    let (english, thai) = maps();
+    for text in ["helloครับ", "l;ylfu กขค", "สวัสดี hello"] {
+        assert_eq!(convert(text, &english, false), None);
+        assert_eq!(convert(text, &thai, false), None);
+    }
+}
+
+#[test]
+fn unmapped_unicode_and_embedded_nul_are_preserved() {
+    let (english, _) = maps();
+    assert_eq!(
+        convert("👩🏽‍💻l;ylfu\0\n", &english, false).as_deref(),
+        Some("👩🏽‍💻สวัสดี\0\n")
+    );
+    assert_eq!(convert("🙂", &english, false), None);
+    assert_eq!(convert("", &english, false), None);
+}
+
+#[test]
+fn literal_preference_preserves_standalone_values_only() {
+    let (english, _) = maps();
+    assert_eq!(
+        convert("l;ylfu 12 09:30 1,250.50", &english, true).as_deref(),
+        Some("สวัสดี 12 09:30 1,250.50")
+    );
+    assert_ne!(
+        convert("l;ylfu123", &english, true).as_deref(),
+        Some("สวัสดี123")
+    );
+    assert_ne!(
+        convert("l;ylfu 12", &english, false).as_deref(),
+        Some("สวัสดี 12")
+    );
+    assert_ne!(convert("12.", &english, true).as_deref(), Some("12."));
+}
+
+#[test]
+fn list_markers_and_unicode_whitespace_match_selection_contract() {
+    let (english, _) = maps();
+    for marker in ['\u{200b}', '\u{feff}'] {
+        let input = format!("l;ylfu 12{marker}09:30{marker}- l;ylfu");
+        let expected = format!("สวัสดี 12{marker}09:30{marker}- สวัสดี");
+        assert_eq!(convert(&input, &english, true), Some(expected.clone()));
+        assert_ne!(convert(&input, &english, false), Some(expected));
+        let attached = format!("wmp12{marker}");
+        assert_eq!(
+            convert(&attached, &english, true),
+            convert(&attached, &english, false)
+        );
+    }
+    assert_eq!(
+        convert("\u{a0}-\u{a0}l;ylfu\n+\u{a0}l;ylfu", &english, true).as_deref(),
+        Some("\u{a0}-\u{a0}สวัสดี\n+\u{a0}สวัสดี")
+    );
+    assert_eq!(
+        convert("  - l;ylfu\n\t* l;ylfu\r+ l;ylfu", &english, true).as_deref(),
+        Some("  - สวัสดี\n\t* สวัสดี\r+ สวัสดี")
+    );
+    assert_eq!(
+        convert("l;ylfu\u{a0}12\u{2003}09:30", &english, true).as_deref(),
+        Some("สวัสดี\u{a0}12\u{2003}09:30")
+    );
+}
+
+#[test]
+fn selection_size_supported_by_the_host_is_not_truncated() {
+    let (english, _) = maps();
+    let text = "l".repeat(32768);
+    assert_eq!(convert(&text, &english, false), Some("ส".repeat(32768)));
+}
+
+#[test]
+fn insertion_range_counts_utf16_and_stops_at_script_changes() {
+    for (input, location, length) in [
+        ("🙂 l;ylfu ", 3, 7),
+        ("helloสวัสดี", 5, 6),
+        ("👩🏽‍💻l;ylfu", 7, 6),
+        ("ก่อน\nl;ylfu", 5, 6),
+    ] {
+        assert_eq!(
+            insertion_range(input, false),
+            Some(utf16_range(location, length)),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn insertion_range_rejects_truncated_words_and_non_text_boundaries() {
+    for text in ["", "12:30 ", "🙂", "l;ylfu  ", "l;ylfu\t", "l;ylfu\n"] {
+        assert_eq!(insertion_range(text, false), None, "{text:?}");
+    }
+    assert_eq!(insertion_range("l;ylfu", true), None);
+    assert_eq!(
+        insertion_range("partial l;ylfu", true),
+        Some(utf16_range(8, 6))
+    );
+}
+
+#[test]
+fn typing_capture_keeps_one_space_and_resets_on_new_word() {
+    let (text, layout) = append_run("", None, "l;ylfu ", Layout::English);
+    assert_eq!((&*text, layout), ("l;ylfu ", Some(Layout::English)));
+    assert_eq!(
+        append_run(&text, layout, " ", Layout::English),
+        ("".into(), None)
+    );
+    assert_eq!(
+        append_run(&text, layout, "hello", Layout::English),
+        ("hello".into(), Some(Layout::English))
+    );
+}
+
+#[test]
+fn typing_capture_resets_on_layout_change_and_controls() {
+    for input in ["\n", "\t", "\0", "\u{200b}", "\u{202e}", "\u{feff}"] {
+        assert_eq!(
+            append_run("abc", Some(Layout::English), input, Layout::English),
+            ("".into(), None)
+        );
+    }
+    assert_eq!(
+        append_run("abc", Some(Layout::English), "สวัสดี", Layout::Thai),
+        ("สวัสดี".into(), Some(Layout::Thai))
+    );
+}
+
+#[test]
+fn talm_score_keeps_length_conditioning_case_folding_and_unknown_symbols() {
+    let bytes = model(&['a', 'b'], &[-1.0, -2.0], -9.0, true);
+    let parsed = CharacterModel::parse(&bytes).unwrap();
+    assert_eq!(parsed.score(&['A', 'b']), -1.5);
+    assert_eq!(parsed.score(&['a', 'x']), -8.5);
+    let scores = parsed.scores(&['a', 'b'], true);
+    assert_eq!(scores.letters, [-1.0, -2.0]);
+    assert_eq!(scores.ends, [-0.5, -0.5, -0.5]);
+}
+
+#[test]
+fn case_shapes_keep_ascii_letters_independent_of_punctuation() {
+    for (text, expected) in [
+        ("lower", 0),
+        ("123", 0),
+        ("Hello", 1),
+        ("A", 1),
+        ("SQL", 2),
+        ("iPhone", 3),
+        ("sNo", 3),
+        ("1A-b", 1),
+    ] {
+        assert_eq!(shape(&text.chars().collect::<Vec<_>>()), expected);
+    }
+}
+
+#[test]
+fn model_score_applies_the_original_four_case_priors() {
+    let original = model(&['a', 'b'], &[-1.0, -2.0], -9.0, true);
+    let mut bytes = original[..40].to_vec();
+    u32s(&mut bytes, [4]);
+    floats(&mut bytes, [-1.0, -2.0, -3.0, -4.0]);
+    bytes.extend_from_slice(&original[44..]);
+    let parsed = CharacterModel::parse(&bytes).unwrap();
+    for (text, expected) in [("ab", -2.5), ("Ab", -3.5), ("AB", -4.5), ("aB", -5.5)] {
+        assert_eq!(parsed.score(&text.chars().collect::<Vec<_>>()), expected);
+    }
+}
+
+#[test]
+fn sparse_four_gram_backoffs_keep_float32_accumulation() {
+    let mut bytes = b"TALM".to_vec();
+    u32s(&mut bytes, [3, 4, 2, 1]);
+    floats(&mut bytes, [-9.0]);
+    u32s(&mut bytes, ['a' as u32, 'b' as u32, 1]);
+    floats(&mut bytes, [-2.0]);
+    u32s(&mut bytes, [0]);
+    for (keys, probabilities, contexts, backoffs) in [
+        (vec![0, 1, 2], vec![-0.5, -1.0, -2.0], vec![], vec![]),
+        (vec![0x0102], vec![-0.25], vec![1, 2], vec![-0.125, -0.25]),
+        (vec![0x010201], vec![-0.0625], vec![0x0102], vec![-0.01]),
+        (
+            vec![0x01020102],
+            vec![-0.03125],
+            vec![0x010201],
+            vec![-0.005],
+        ),
+    ] {
+        u32s(&mut bytes, [keys.len() as u32]);
+        u32s(&mut bytes, keys);
+        floats(&mut bytes, probabilities);
+        u32s(&mut bytes, [contexts.len() as u32]);
+        u32s(&mut bytes, contexts);
+        floats(&mut bytes, backoffs);
+    }
+    let parsed = CharacterModel::parse(&bytes).unwrap();
+    let scores = parsed.scores(&['a', 'b', 'a', 'b'], false);
+    assert_eq!(scores.letters, [-1.0, -0.25, -0.0625, -0.03125]);
+    assert_eq!(scores.ends[0], (-0.01f32 - 0.25 - 0.5) as f64);
+}
+
+#[test]
+fn malformed_models_are_rejected_without_panicking() {
+    let valid = model(&['a', 'b'], &[-1.0, -2.0], -9.0, true);
+    for length in 0..valid.len() {
+        assert!(CharacterModel::parse(&valid[..length]).is_none());
+    }
+    let mut trailing = valid.clone();
+    trailing.push(0);
+    assert!(CharacterModel::parse(&trailing).is_none());
+    assert!(CharacterModel::parse(&model(&['a', 'a'], &[-1.0, -2.0], -9.0, true)).is_none());
+    assert!(CharacterModel::parse(&model(&['a'], &[f32::NAN], -9.0, true)).is_none());
+    assert!(CharacterModel::parse(b"version https://git-lfs.github.com/spec/v1\n").is_none());
+    for offset in [8, 12, 32, 40] {
+        let mut bytes = valid.clone();
+        bytes[offset..offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(CharacterModel::parse(&bytes).is_none());
+    }
+}
+
+struct LayoutFixture {
+    engine: Engine,
+    english: Mapping,
+    thai: Mapping,
+}
+
+impl LayoutFixture {
+    fn new(engine: Engine) -> Self {
+        let (english, thai) = maps();
+        Self {
+            engine,
+            english,
+            thai,
+        }
+    }
+
+    fn detect(&self, input: &str) -> Option<Candidate> {
+        self.detect_with(input, options())
+    }
+
+    fn detect_with(&self, input: &str, options: DetectionOptions) -> Option<Candidate> {
+        self.engine
+            .detect(input, &self.english, &self.thai, options)
+    }
+
+    fn span(&self, input: &str, truncated: bool, layout: Option<Layout>) -> Option<ConversionSpan> {
+        self.engine.conversion_span(
+            input,
+            truncated,
+            &self.english,
+            &self.thai,
+            Thresholds::default(),
+            layout,
+        )
+    }
+
+    fn repair(&self, input: &str) -> Option<(String, Option<Layout>)> {
+        self.engine
+            .repair_mixed(input, &self.english, &self.thai, Thresholds::default())
+    }
+}
+
+#[test]
+fn detection_waits_for_space_and_english_continuations() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    assert!(fixture.engine.available());
+    for text in ["hel", "l;ylfu", "้ำสสน"] {
+        assert!(fixture.detect(text).is_none());
+    }
+    let idle = DetectionOptions {
+        on_space: false,
+        ..options()
+    };
+    assert!(fixture.detect_with("hel", idle).is_none());
+    assert_eq!(
+        fixture.detect_with("l;ylfu", idle).unwrap().converted,
+        "สวัสดี"
+    );
+    let suggest = DetectionOptions {
+        suggest: true,
+        on_space: false,
+        ..options()
+    };
+    assert!(fixture.detect_with("l;ylfu", suggest).is_none());
+}
+
+#[test]
+fn detection_extends_phrases_and_preserves_utf16_offsets() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    let found = fixture.detect("🙂 hello l;ylfu 8iy[ ").unwrap();
+    assert_eq!(found.range, utf16_range(9, 12));
+    assert_eq!(found.converted, "สวัสดี ครับ ");
+    assert_eq!(found.layout, Layout::English);
+}
+
+#[test]
+fn detection_rejects_read_limit_double_spaces_and_mixed_script_tokens() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    for text in ["", "l;ylfu  ", "l;ylfu\t", "helloครับ "] {
+        assert!(fixture.detect(text).is_none());
+    }
+    assert!(fixture
+        .detect(&format!("{} l;ylfu ", "x".repeat(513)))
+        .is_none());
+    let found = fixture
+        .detect_with(
+            "l;ylfu l;ylfu ",
+            DetectionOptions {
+                truncated: true,
+                ..options()
+            },
+        )
+        .unwrap();
+    assert_eq!(found.range.location, 7);
+}
+
+#[test]
+fn thai_tail_cut_is_a_scalar_and_utf16_offset() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    assert_eq!(
+        fixture
+            .engine
+            .reading("กกีหำพ", Layout::Thai, &fixture.thai, 3.0, 1.0),
+        Reading::Tail(2)
+    );
+    let found = fixture.detect("กกีหำพ ").unwrap();
+    assert_eq!(found.range, utf16_range(2, 5));
+    assert_eq!(found.converted, "user ");
+    assert_eq!(fixture.span("กกีหำพ", true, None).unwrap().range.location, 2);
+}
+
+#[test]
+fn manual_conversion_still_works_when_model_resources_are_missing() {
+    let fixture = LayoutFixture::new(Engine::new(&[], &[], ""));
+    assert!(!fixture.engine.available());
+    assert!(fixture.detect("l;ylfu ").is_none());
+    let span = fixture.span("prefix l;ylfu", false, None).unwrap();
+    assert_eq!(span.range, utf16_range(7, 6));
+    assert!(!span.extended);
+}
+
+#[test]
+fn manual_span_extends_over_evidence_but_keeps_genuine_last_word() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    let span = fixture.span("l;ylfu hello", false, None).unwrap();
+    assert_eq!(span.range, utf16_range(0, 12));
+    assert!(span.extended);
+    let span = fixture.span("hello world", false, None).unwrap();
+    assert_eq!(span.range, utf16_range(6, 5));
+    assert!(!span.extended);
+}
+
+fn shipped_engine() -> Engine {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("Sources/TypingAssistantCore/Resources");
+    let english_bytes = std::fs::read(root.join("layout-english.lm")).unwrap();
+    let thai_bytes = std::fs::read(root.join("layout-thai.lm")).unwrap();
+    let words = std::fs::read_to_string(root.join("en_words.txt")).unwrap();
+    let engine = Engine::new(&english_bytes, &thai_bytes, &words);
+    assert!(engine.available(), "run git lfs pull");
+    engine
+}
+
+#[test]
+#[ignore = "requires Git LFS model content; test-rust.sh runs it when TALM resources are present"]
+fn shipped_model_parity() {
+    let fixture = LayoutFixture::new(shipped_engine());
+    for (word, expected) in [
+        ("ไม่ทำงานอีก", Reading::Genuine),
+        ("ีหำพ", Reading::Whole),
+        ("อีกีหำพ", Reading::Tail(3)),
+        ("แนทยฟแะ", Reading::Whole),
+        ("ผมชื่อจอห์น", Reading::Genuine),
+    ] {
+        assert_eq!(
+            fixture
+                .engine
+                .reading(word, Layout::Thai, &fixture.thai, 3.0, 1.0),
+            expected
+        );
+    }
+    for row in include_str!("../../Tests/TypingAssistantCoreTests/Fixtures/layout-detection.tsv")
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let mut fields = row.splitn(3, '\t');
+        let modes: &[bool] = match fields.next() {
+            Some("auto") => &[false],
+            Some("suggest") => &[true],
+            Some("both") => &[false, true],
+            _ => panic!("Unknown detection mode: {row}"),
+        };
+        let input = fields.next().expect("Missing detection input");
+        let expected = fields.next().map(|text| format!("{text} "));
+        let input = format!("{input} ");
+        for &suggest in modes {
+            let found = fixture.detect_with(
+                &input,
+                DetectionOptions {
+                    suggest,
+                    ..options()
+                },
+            );
+            assert_eq!(
+                found.map(|candidate| candidate.converted),
+                expected,
+                "{input:?}, suggest={suggest}"
+            );
+        }
+    }
+}
+
+#[test]
+fn manual_bridges_one_short_word_between_confirmed_anchors() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    for middle in [
+        "me", "ok", "a", "I", "in", "to", "is", "on", "of", "at", "no", "so", "do", "go", "we",
+        "it", "my", "lo", "mo", "]'", "=,",
+    ] {
+        let input = format!("l;ylfu {middle}\u{a0}8iy[");
+        let result = fixture.span(&input, false, None).unwrap();
+        assert_eq!(result.range.location, 0, "{input}");
+        assert!(result.extended, "{input}");
+    }
+    for middle in [
+        "hello",
+        "me ok",
+        "12:30",
+        "/goal",
+        "$scrutinize",
+        "@file",
+        "helloครับ",
+        "me  ",
+        " me",
+        "me\t",
+    ] {
+        let input = format!("l;ylfu {middle} 8iy[");
+        let result = fixture.span(&input, false, None).unwrap();
+        assert_eq!(
+            result.range.location,
+            input[..input.find("8iy[").unwrap()].encode_utf16().count(),
+            "{input}"
+        );
+        assert!(!result.extended, "{input}");
+    }
+    assert_eq!(
+        fixture
+            .span("l;ylfu me hello", false, None)
+            .unwrap()
+            .range
+            .location,
+        10
+    );
+}
+
+#[test]
+fn rich_editor_markers_are_hard_boundaries_and_nbsp_is_kept() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    for marker in ['\u{200b}', '\u{fffc}', '\u{feff}'] {
+        let input = format!("l;ylfu {marker}8iy[\u{a0}");
+        let found = fixture.detect(&input).unwrap();
+        assert_eq!(found.range.location, 8);
+        assert_eq!(found.converted, "ครับ\u{a0}");
+        assert_eq!(insertion_range(&input, false).unwrap(), found.range);
+        assert_eq!(
+            append_run(
+                "l;ylfu",
+                Some(Layout::English),
+                &marker.to_string(),
+                Layout::English
+            ),
+            (String::new(), None)
+        );
+    }
+    for ending in ["  ", " \u{a0}", "\u{a0} ", "\u{a0}\u{a0}"] {
+        let input = format!("l;ylfu{ending}");
+        assert!(insertion_range(&input, false).is_none());
+        assert!(fixture.detect(&input).is_none());
+    }
+}
+
+#[test]
+fn automatic_detection_stops_at_code_and_secret_tokens() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    for token in [
+        "/usr/l;ylfu",
+        "$l;ylfu",
+        "@l;ylfu",
+        "l;ylfu_8iy[",
+        "l;ylfu::8iy[",
+        "l;ylfu->8iy[",
+        "l;ylfu://8iy[",
+        "l;yl_Fu",
+        "L_YLFU",
+        "0123456789abcdef",
+        "sk-l;ylfu",
+        "ghp_l;ylfu",
+        "gho_l;ylfu",
+        "xpubl;ylfu",
+        "bc1l;ylfu",
+    ] {
+        let input = format!("{token} ");
+        assert!(fixture.detect(&input).is_none(), "{token}");
+        let input = format!("{token} l;ylfu ");
+        assert_eq!(
+            fixture.detect(&input).unwrap().converted,
+            "สวัสดี ",
+            "{token}"
+        );
+    }
+}
+
+#[test]
+fn manual_neutral_span_uses_active_layout_and_respects_literals() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    let span = |input, truncated, active| fixture.span(input, truncated, active);
+    assert_eq!(
+        span("🙂 /-\u{a0}", true, Some(Layout::Thai)).unwrap().range,
+        utf16_range(3, 3)
+    );
+    let extended = span("l;ylfu .", false, Some(Layout::English)).unwrap();
+    assert_eq!(extended.range.location, 0);
+    assert!(extended.extended);
+    assert!(span("/-", false, None).is_none());
+    assert!(span("/-", true, Some(Layout::Thai)).is_none());
+    for literal in ["123", "12:30", "- ", "* ", "+ "] {
+        assert!(
+            span(literal, false, Some(Layout::English)).is_none(),
+            "{literal}"
+        );
+    }
+}
+
+#[test]
+fn manual_mid_line_neutral_markers_convert_but_line_start_lists_stay() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    for marker in ["- ", "+ ", "* "] {
+        let input = format!("l;ylfu {marker}");
+        let span = fixture.span(&input, false, Some(Layout::English)).unwrap();
+        assert_eq!(
+            span.range,
+            utf16_range(0, input.encode_utf16().count()),
+            "{input:?}"
+        );
+        assert!(span.extended, "{input:?}");
+        let single = format!("hello {marker}");
+        let span = fixture.span(&single, false, Some(Layout::English)).unwrap();
+        assert_eq!(span.range, utf16_range(6, 2), "{single:?}");
+        assert!(!span.extended, "{single:?}");
+        assert!(
+            fixture.span(marker, false, Some(Layout::English)).is_none(),
+            "{marker:?}"
+        );
+    }
+    for marker in ["- ", "+ ", "* "] {
+        let input = format!("{marker}l;ylfu");
+        let span = fixture.span(&input, false, Some(Layout::English)).unwrap();
+        assert_eq!(span.range, utf16_range(2, 6), "{input:?}");
+        assert!(!span.extended, "{input:?}");
+    }
+    let nested = fixture
+        .span("hello\n- l;ylfu", false, Some(Layout::English))
+        .unwrap();
+    assert_eq!(nested.range, utf16_range(8, 6));
+    assert!(!nested.extended);
+    let (english, _) = maps();
+    assert_eq!(convert("+ ", &english, true).as_deref(), Some("+ "));
+    assert_eq!(convert("+ ", &english, false).as_deref(), Some("๙ "));
+}
+
+#[test]
+fn kedmanee_fixture_matches_installed_dash_and_underscore_keys() {
+    let (english, thai) = maps();
+    assert_eq!(convert("`3-", &english, false).as_deref(), Some("-_ข"));
+    assert_eq!(convert("-_ข", &thai, false).as_deref(), Some("`3-"));
+}
+
+#[test]
+fn mixed_selection_repairs_only_evidenced_tokens_and_keeps_protected_text() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    assert_eq!(
+        fixture.repair("hello\t l;ylfu\u{a0}me 8iy[\u{fffc}]' ครับ\u{200b}\u{feff}"),
+        Some((
+            "hello\t สวัสดี\u{a0}ทำ ครับ\u{fffc}]' ครับ\u{200b}\u{feff}".into(),
+            Some(Layout::English)
+        ))
+    );
+    assert_eq!(
+        fixture.repair("l;ylfu กกีหำพ"),
+        Some(("สวัสดี กกuser".into(), None))
+    );
+    let protected = "- https://l;ylfu http://l;ylfu www.l;ylfu foo/l;ylfu.rs ./l;ylfu /usr/l;ylfu $l;ylfu @l;ylfu l;yl_Fu l;ylfu_8iy[ L_YLFU l;ylfu::8iy[ l;ylfu->8iy[ `l;ylfu\n 8iy[` 12:30 123\n* \n\t+ \n";
+    let source = format!("{protected}l;ylfu ครับ");
+    assert_eq!(
+        fixture.repair(&source),
+        Some((format!("{protected}สวัสดี ครับ"), Some(Layout::English)))
+    );
+    assert_eq!(fixture.repair("helloครับ"), None);
+    assert_eq!(fixture.repair("l;ylfu 8iy["), None);
+}
+
+#[test]
+#[ignore = "requires Git LFS model content"]
+fn shipped_model_parity_shift_and_slash_words() {
+    let fixture = LayoutFixture::new(shipped_engine());
+    for (word, expected) in [
+        ("gxHo", "เป็น"),
+        ("dH", "ก็"),
+        ("gsHo", "เห็น"),
+        ("gdH[", "เก็บ"),
+        ("gfHd", "เด็ก"),
+        ("giH;", "เร็ว"),
+        ("gliH0", "เสร็จ"),
+        ("xyPsk", "ปัญหา"),
+        ("le8yP", "สำคัญ"),
+        ("[ibKym", "บริษัท"),
+        ("xitgmL", "ประเทศ"),
+        ("vk0kipN", "อาจารย์"),
+        ("-vFmK", "ขอโทษ"),
+        ("/o", "ฝน"),
+        ("/yo", "ฝัน"),
+        ("/kd", "ฝาก"),
+        ("c/o", "แฝน"),
+        ("cao", "แฟน"),
+    ] {
+        let automatic = fixture.detect(&format!("{word} "));
+        assert_eq!(
+            automatic.map(|c| c.converted),
+            Some(format!("{expected} ")),
+            "{word}"
+        );
+        assert_eq!(
+            fixture.repair(&format!("{word} ครับ")),
+            Some((format!("{expected} ครับ"), Some(Layout::English))),
+            "{word}"
+        );
+    }
+    assert_eq!(fixture.repair("ดูไฟล์ C:\\l;ylfu ครับ"), None);
+    let input = "w,j gxHo wi ";
+    assert_eq!(fixture.detect(input).unwrap().converted, "ไม่ เป็น ไร ");
+    assert_eq!(fixture.span(input, false, None).unwrap().range.location, 0);
+    for protected in [
+        "/goal",
+        "/plan",
+        "/compact",
+        "/grill-me",
+        "/help",
+        "/review",
+        "/ls",
+        "$scrutinize",
+        "$implement",
+        "@file",
+        "src/main.rs",
+        "foo/bar",
+        "/usr/bin",
+        "camelCase",
+        "getUserId",
+        "API",
+        "JSON",
+        "itme",
+    ] {
+        assert!(
+            fixture.detect(&format!("{protected} ")).is_none(),
+            "{protected}"
+        );
+        assert!(
+            fixture.repair(&format!("{protected} ครับ")).is_none(),
+            "{protected}"
+        );
+    }
+    assert_eq!(fixture.repair("say itme ครับ"), None);
+    assert_eq!(
+        fixture.repair("say dyo ครับ"),
+        Some(("say กัน ครับ".into(), Some(Layout::English)))
+    );
+}
+
+#[test]
+fn mixed_repair_requires_two_inline_witnesses_and_protects_code_and_literals() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    for input in [
+        "สวัสดี - hello",
+        "สวัสดี / hello",
+        "สวัสดี = hello",
+        "สวัสดี ? hello",
+        "hello ครับ ?",
+        "hello ครับ -12.50",
+        "สวัสดี ... hello",
+        "สวัสดี\n---\nhello",
+        "``l;ylfu`` ครับ",
+        "```l;ylfu``` ครับ",
+        "ครับ ``l;ylfu",
+        "``l;ylfu``` 8iy[ ครับ",
+        "\\\\server\\l;ylfu ครับ",
+    ] {
+        assert_eq!(fixture.repair(input), None, "{input}");
+    }
+    for separator in ["\n", "\t", "  "] {
+        let input = format!("l;ylfu{separator}me{separator}8iy[ ครับ");
+        let expected = format!("สวัสดี{separator}me{separator}ครับ ครับ");
+        assert_eq!(
+            fixture.repair(&input),
+            Some((expected, Some(Layout::English)))
+        );
+    }
+    for (token, expected) in [
+        ("/", "/"),
+        ("-", "-"),
+        ("...", "..."),
+        ("---", "---"),
+        ("--", "--"),
+        ("///", "///"),
+        ("?", "?"),
+        ("57'", "ถึง"),
+        ("-12.50", "-12.50"),
+        ("+42", "+42"),
+        ("12%", "12%"),
+        ("%", "%"),
+        ("$100", "$100"),
+    ] {
+        let input = format!("l;ylfu {token} 8iy[ ครับ");
+        let output = format!("สวัสดี {expected} ครับ ครับ");
+        assert_eq!(
+            fixture.repair(&input),
+            Some((output, Some(Layout::English)))
+        );
+    }
+}
+
+#[test]
+fn mixed_repair_protects_complete_fenced_blocks_and_inline_code_spans() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    for code in [
+        "```js\nconsole.log(\"```\");\nl;ylfu\n```\n",
+        "\t\u{a0}```\r\nl;ylfu\r\n\t```` \r\n",
+        "\t\u{a0}```rs\rl;ylfu\r\t````` \t\r",
+        "``a ` b l;ylfu`` ",
+        "```l;ylfu``` ",
+        "inline ```l;ylfu\n````\nl;ylfu``` ",
+        "inline 🙂 ```l;ylfu\r\n````\r\nl;ylfu``` ",
+    ] {
+        let input = format!("{code}l;ylfu ครับ");
+        let expected = format!("{code}สวัสดี ครับ");
+        assert_eq!(
+            fixture.repair(&input),
+            Some((expected, Some(Layout::English)))
+        );
+    }
+    assert_eq!(
+        fixture.repair("```js\nl;ylfu\n``` invalid\nl;ylfu ครับ"),
+        None
+    );
+}

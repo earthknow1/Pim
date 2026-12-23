@@ -1,0 +1,349 @@
+import AppKit
+import TypingAssistantCore
+
+enum AppLanguage: String, CaseIterable {
+  case system, thai, english
+}
+
+/// Paired copy for the menu bar, Settings and notices.
+struct Localized {
+  let th: String
+  let en: String
+  init(_ th: String, _ en: String) {
+    self.th = th
+    self.en = en
+  }
+  @MainActor var s: String { Preferences.resolvedLanguage == .thai ? th : en }
+  @MainActor func callAsFunction(_ arguments: CVarArg...) -> String {
+    String(format: s, arguments: arguments)
+  }
+}
+
+/// Shared strings. Copy used by a single view can live next to that view.
+enum S {
+  // Menu bar and status
+  static let ready = Localized("พร้อมทำงาน", "Ready")
+  static let needsAccessibility = Localized(
+    "เปิดการช่วยการเข้าถึงให้ Pim เพื่อใช้ปุ่มลัดและแก้ข้อความ",
+    "Allow Pim to use Accessibility for shortcuts and text editing.")
+  static let pause = Localized("พัก Pim", "Pause Pim")
+  static let resume = Localized("ใช้ Pim ต่อ", "Resume Pim")
+  static let openPermissionMenu = Localized(
+    "เปิดการตั้งค่าการช่วยการเข้าถึง…", "Open Accessibility Settings…")
+  static let retry = Localized("ลองเริ่ม Pim อีกครั้ง", "Retry starting Pim")
+  static let stopped = Localized(
+    "Pim ยังไม่พร้อมรับปุ่มลัด ลองเริ่มอีกครั้ง", "Pim couldn’t start listening for shortcuts. Try again.")
+  static let disabledInApp = Localized("ปิดผู้ช่วยสำหรับแอปนี้อยู่", "Assistance is off for this app")
+  static let disableIn = Localized("ปิดผู้ช่วยใน %@", "Turn off assistance in %@")
+  static let enableIn = Localized("เปิดผู้ช่วยใน %@", "Turn on assistance in %@")
+  static let paused = Localized("พัก Pim อยู่ · ไม่อ่านข้อความ", "Pim is paused and isn’t reading text")
+  static let autoFixMenu = Localized("แก้ผิดแป้นอัตโนมัติ", "Auto-correct typing")
+  static let settingsMenu = Localized("การตั้งค่า…", "Settings…")
+  static let copiedTextBusy = Localized(
+    "คลิปบอร์ดกำลังใช้งานอยู่ ลองอีกครั้ง", "The clipboard is busy. Try again.")
+  static let quit = Localized("ออกจาก Pim", "Quit Pim")
+  static let redoHint = Localized("✓ %@ · กด %@ เพื่อทำซ้ำ", "✓ %@ · %@ to redo")
+  static let undoHint = Localized("✓ %@ · กด %@ เพื่อคืนข้อความ", "✓ %@ · %@ to undo")
+
+  /// A command whose shortcut is off has no key to offer.
+  @MainActor static func confirmation(
+    _ message: String, _ hint: Localized, _ shortcut: Shortcut
+  ) -> String {
+    shortcut == .unassigned ? "✓ " + message : hint(message, shortcut.title)
+  }
+
+  static let fieldEditable = Localized(
+    "Pim แก้ข้อความในช่องนี้ได้", "Pim can edit this field")
+  static let fieldNone = Localized(
+    "ยังไม่พบช่องข้อความที่ Pim อ่านได้",
+    "Pim can’t find a readable text field")
+  static let fieldUnsupported = Localized(
+    "Pim แก้ในช่องนี้โดยตรงไม่ได้ ลองเลือกข้อความก่อนกดปุ่มลัด",
+    "Pim can’t edit this field directly. Select the text first and try the shortcut.")
+  static let fieldSecure = Localized(
+    "Pim ไม่อ่านข้อความในช่องรหัสผ่านหรือเมื่อเปิด Secure Input",
+    "Pim doesn’t read password fields or text protected by Secure Input.")
+
+  // Command results
+  static let replaced = Localized("แทนที่แล้ว", "Replaced")
+  static let undone = Localized("คืนข้อความเดิมแล้ว", "Restored")
+  static let unavailable = Localized(
+    "Pim อ่านข้อความในช่องนี้ไม่ได้ หรือช่องนี้ไม่รองรับคำสั่งนี้",
+    "Pim can’t read this field or use this command here.")
+  static let noSelection = Localized(
+    "เลือกข้อความก่อนใช้คำสั่งนี้", "Select text before using this command.")
+  static let nothingToConvert = Localized(
+    "ไม่มีข้อความก่อนเคอร์เซอร์ ลองเลือกข้อความแล้วกดปุ่มลัดอีกครั้ง",
+    "There’s no text before the cursor. Select text and try the shortcut again.")
+  static let unconvertibleSelection = Localized(
+    "แก้ข้อความส่วนนี้ไม่ได้ ลองเลือกเฉพาะคำที่พิมพ์ผิดแป้น",
+    "Pim couldn’t convert this selection. Select just the mistyped words and try again.")
+  static let noInsertionPoint = Localized(
+    "Pim หาตำแหน่งเคอร์เซอร์ไม่ได้ ลองเลือกข้อความแล้วกดปุ่มลัดอีกครั้ง",
+    "Pim can’t locate the cursor. Select the text and try the shortcut again.")
+  static let noUndo = Localized("ไม่มีข้อความให้คืน", "Nothing to undo")
+  static let undoTextChanged = Localized(
+    "คืนข้อความเดิมไม่ได้ เพราะข้อความที่ Pim แก้ไว้เปลี่ยนไปแล้ว",
+    "Pim can’t undo this change because the replacement has been edited.")
+  static let cancelled = Localized("ยกเลิกแล้ว", "Cancelled")
+  static let undeterminedLanguage = Localized(
+    "Pim ยังระบุภาษาไม่ได้ ลองเลือกข้อความให้ยาวขึ้น",
+    "Pim couldn’t identify the language. Try selecting more text.")
+  static let quickActionsDraftOpen = Localized(
+    "คัดลอกสิ่งที่ต้องการเก็บแล้วปิดร่างในคำสั่งด่วนก่อนแก้ข้อความหรือแปลซ้ำ",
+    "Copy what you want to keep and close the Quick Actions draft before editing or translating again."
+  )
+  static let translationUnsupported = Localized(
+    "Mac เครื่องนี้ยังแปลระหว่างสองภาษานี้ไม่ได้ ลองเลือกภาษาอื่น",
+    "This language pair isn’t available on this Mac. Try another language.")
+  static let preparingLanguages = Localized(
+    "กำลังเตรียมชุดภาษา เมื่อดาวน์โหลดเสร็จให้เลือกข้อความแล้วแปลอีกครั้ง",
+    "Preparing language files. Select the text and try again after the download finishes.")
+  static let prepareTranslationTitle = Localized(
+    "ดาวน์โหลดชุดภาษาสำหรับแปล", "Download translation languages")
+  static let prepareTranslationDetail = Localized(
+    "อนุญาตให้ macOS ดาวน์โหลดชุดภาษา แล้วลองแปลอีกครั้ง",
+    "Allow macOS to download the language files, then try translating again.")
+  static let aiUnavailable = Localized(
+    "Apple Intelligence ยังไม่พร้อมบน Mac เครื่องนี้ ลองเลือกโมเดลอื่นในการตั้งค่า",
+    "Apple Intelligence isn’t available on this Mac. Try another model in Settings.")
+  static let stale = Localized(
+    "ยกเลิกแล้ว เพราะข้อความหรือตำแหน่งเปลี่ยนไป ลองเลือกข้อความอีกครั้ง",
+    "The text or selection changed. Select the text again to retry.")
+  static let failed = Localized(
+    "ทำคำสั่งนี้ไม่สำเร็จ ตรวจข้อความแล้วลองอีกครั้ง", "The command failed. Check the text and try again.")
+  static let unverified = Localized(
+    "Pim ยืนยันผลไม่ได้ ตรวจข้อความก่อนลองใหม่ ครั้งนี้ใช้ Undo ของ Pim ไม่ได้",
+    "Pim couldn’t verify the edit. Check the text before retrying. Pim can’t undo this change.")
+
+  // Settings sections and groups
+  static let general = Localized("ทั่วไป", "General")
+  static let permissionsPane = Localized("สิทธิ์การเข้าถึง", "Permissions")
+  static let aiPane = Localized("แปลและเรียบเรียงใหม่", "Translate & Rewrite")
+  static let voicePane = Localized("พิมพ์ด้วยเสียง", "Voice")
+  static let aiDisabledHint = Localized(
+    "เปิด AI ในหน้าแปลและเรียบเรียงใหม่เพื่อใช้ปุ่มลัด AI",
+    "Enable AI in Translate & Rewrite to use AI shortcuts.")
+  static let shortcuts = Localized("ปุ่มลัด", "Shortcuts")
+  static let sectionsLabel = Localized("หมวดการตั้งค่า", "Settings sections")
+  static let search = Localized("ค้นหาการตั้งค่า", "Search settings")
+  static let searchNoResults = Localized(
+    "ไม่พบการตั้งค่า ลองใช้คำค้นอื่น", "No settings found. Try a different search.")
+  static let back = Localized("ย้อนกลับ", "Back")
+  static let forward = Localized("ไปข้างหน้า", "Forward")
+  static let navigation = Localized("ย้อนกลับและไปข้างหน้า", "Back and forward")
+  static let openShortcuts = Localized("ตั้งค่าปุ่มลัด…", "Edit shortcuts…")
+  static let copyVersion = Localized("คัดลอกเวอร์ชันและเลขบิลด์ของ Pim", "Copy Pim version and build")
+
+  static let essentialsGroup = Localized("การพิมพ์", "Typing")
+  static let capsLock = Localized("ลดเวลาหน่วงของ Caps Lock", "Reduce Caps Lock delay")
+  static let capsLockDetail = Localized(
+    "Pim จะตั้งค่าให้อีกครั้งเมื่อ Mac ตื่นหรือเชื่อมต่อคีย์บอร์ดใหม่ การสลับภาษาของ macOS อาจยังมีช่วงหน่วง",
+    "Pim reapplies this setting when your Mac wakes or a keyboard reconnects. macOS may still delay language switching."
+  )
+  static let capsLockFailed = Localized(
+    "ตั้งค่า Caps Lock ไม่สำเร็จ ลองอีกครั้ง", "Couldn’t change the Caps Lock setting. Try again.")
+
+  static let autoFix = Localized(
+    "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ", "Auto-correct keyboard layout mistakes")
+  static let autoFixSummary = Localized(
+    "แก้คำเมื่อกด Space ปิดแล้วก็ยังใช้ปุ่มลัดได้",
+    "Corrects words on Space. The shortcut works even when this is off."
+  )
+  static let autoFixDetail = Localized(
+    "Pim ตรวจคำบน Mac โดยไม่เก็บข้อความ ใช้ได้แม้ปิด AI",
+    "Pim checks words on this Mac without storing your text. AI features can stay off."
+  )
+
+  static let aiEnabled = Localized("เปิดใช้คำสั่ง AI", "Enable AI commands")
+  static let aiEnabledSummary = Localized(
+    "เลือกข้อความ หรือเปิดคำสั่งด่วนเพื่อพิมพ์ วางข้อความ หรือวางรูป",
+    "Use selected text or open Quick Actions to type, paste text, or paste an image."
+  )
+  static let aiEnabledDetail = Localized(
+    "ถ้าเลือกโมเดลของ Apple แล้วใช้ Apple Intelligence ไม่ได้ Pim จะลองแปลด้วย Apple Translation",
+    "If Apple Intelligence is unavailable, Pim tries Apple Translation when an Apple model is selected."
+  )
+
+  static let perAppKeyboardGroup = Localized("การตั้งค่าแยกตามแอป", "App-specific settings")
+  static let perAppKeyboardDetail = Localized(
+    "ปิดผู้ช่วยแล้วกฎคีย์บอร์ดยังทำงาน แต่ Pim จะไม่ตรวจการพิมพ์ รับปุ่มลัด หรือใช้ AI ในแอปนั้น",
+    "Turning off assistance stops typing checks, shortcuts and AI. Keyboard rules still apply."
+  )
+  static let perAppKeyboardRow = Localized(
+    "ภาษาคีย์บอร์ดเมื่อเปิดใช้แอป", "Keyboard language when switching to this app")
+  static let perAppKeyboardSummary = Localized(
+    "ค่าเริ่มต้นใช้โหมดจากหน้าทั่วไปและคงภาษาปัจจุบัน เลือก “ที่ใช้ล่าสุด” เพื่อจำภาษาแยกตามแอป",
+    "Default uses the mode in General and keeps the current keyboard. Last used remembers each app’s keyboard."
+  )
+  static let statistics = Localized("สถิติการใช้งาน", "Usage statistics")
+  static let exceptions = Localized("คำยกเว้น", "Word exceptions")
+  static let done = Localized("เสร็จสิ้น", "Done")
+  static let cancel = Localized("ยกเลิก", "Cancel")
+  static let perAppAssistant = Localized("เปิดใช้ Pim", "Enable Pim")
+  static let keyboardDefault = Localized("ค่าเริ่มต้น", "Default")
+  static let perAppKeyboardEmpty = Localized("ยังไม่มีแอป", "No apps yet")
+  static let perAppKeyboardAdd = Localized("เพิ่มแอป…", "Add App…")
+  static let remove = Localized("ลบ", "Remove")
+
+  static let systemGroup = Localized("ระบบ", "System")
+  static let statusMessages = Localized("ข้อความสถานะ", "Status messages")
+  static let macOSAccessGroup = Localized("สิทธิ์ของ macOS", "macOS access")
+  static let openPermissionSetup = Localized(
+    "เปิดคู่มือตั้งค่าสิทธิ์…", "Open Permission Setup…")
+  static let languageGroup = Localized("ภาษาของแอป", "App language")
+  static let languageSystem = Localized("ตาม macOS", "Follow macOS")
+  static let languageThai = Localized("ไทย", "Thai")
+  static let languageEnglish = Localized("อังกฤษ", "English")
+  static let languageDetail = Localized(
+    "ปุ่มในหน้าต่างลอยยังเป็นภาษาอังกฤษ",
+    "Floating controls stay in English."
+  )
+  static let loginItem = Localized("เปิด Pim เมื่อเข้าสู่ระบบ", "Open Pim at login")
+  static let loginItemDetail = Localized(
+    "เปิด Pim เมื่อคุณเข้าสู่ระบบ macOS", "Open Pim when you log in to macOS")
+  static let loginApproval = Localized(
+    "อนุญาตให้เปิด Pim ได้ที่การตั้งค่าระบบ → ทั่วไป → รายการเข้าสู่ระบบ",
+    "Allow Pim in System Settings → General → Login Items.")
+  static let loginFailed = Localized(
+    "ตั้งค่าให้เปิด Pim เมื่อเข้าสู่ระบบไม่ได้ ตรวจว่า Pim อยู่ใน Applications แล้วลองอีกครั้ง",
+    "Couldn’t set up Open at Login. Check that Pim is in Applications and try again.")
+  static let permissionGroup = Localized("การช่วยการเข้าถึง", "Accessibility")
+  static let permissionDetail = Localized(
+    "ใช้ปุ่มลัด อ่านและแก้ข้อความในแอปอื่น",
+    "Use shortcuts and read and edit text in other apps.")
+  static let screenPermission = Localized("การบันทึกหน้าจอ", "Screen Recording")
+  static let screenPermissionDetail = Localized(
+    "แปลหรือคัดลอกข้อความเฉพาะบริเวณที่ลากเลือกบน Mac โดยไม่บันทึกภาพ",
+    "Translate or copy text from the selected area on this Mac without saving the image.")
+  static let requestScreenPermission = Localized("ขอสิทธิ์…", "Request Access…")
+  static let openPermission = Localized("เปิดการตั้งค่าระบบ…", "Open System Settings…")
+  static let recheckPermission = Localized("ตรวจอีกครั้ง", "Check again")
+  static let permissionGranted = Localized("อนุญาตแล้ว", "Granted")
+  static let permissionMissing = Localized(
+    "ยังไม่ได้อนุญาต", "Not granted")
+
+  // Shortcuts page
+  static let shortcutInstruction = Localized(
+    "คลิกปุ่มลัดแล้วกดชุดใหม่ หรือกด “ปิดปุ่มลัด” กด Esc เพื่อยกเลิก",
+    "Click a shortcut, then press new keys or Turn Off. Esc cancels.")
+  static let layoutGroup = Localized("แก้และคืนข้อความ", "Corrections & undo")
+  static let aiShortcutsGroup = Localized("AI และการจับภาพหน้าจอ", "AI & screen capture")
+  static let shortcutFor = Localized("ปุ่มลัด %@", "Shortcut for %@")
+  static let shortcutDefaults = Localized("ปุ่มลัดเริ่มต้น", "Default shortcuts")
+  static let shortcutOff = Localized("ปิดอยู่", "Off")
+  static let turnOffShortcut = Localized("ปิดปุ่มลัด", "Turn Off")
+  static let resetShortcuts = Localized("คืนค่าปุ่มลัดทั้งหมด…", "Reset all shortcuts…")
+  static let resetShortcutsDetail = Localized(
+    "ใช้ปุ่มลัดเริ่มต้นของ Pim กับทุกคำสั่ง รวมถึงพิมพ์ด้วยเสียง",
+    "Restore the default shortcuts for every command, including Voice.")
+  static let shortcutTaken = Localized(
+    "“%@” ใช้ปุ่มลัดนี้อยู่แล้ว เลือกปุ่มอื่นหรือปิดปุ่มลัดของคำสั่งนั้นก่อน",
+    "“%@” already uses this shortcut. Choose another one or turn that one off first.")
+  static let recording = Localized("กดชุดปุ่มใหม่…", "Press new keys…")
+  static let shortcutRejected = Localized("ใช้ชุดปุ่มนี้ไม่ได้", "Unavailable shortcut")
+  static let shortcutRejectedHelp = Localized(
+    "เลือกชุดปุ่มที่ยังไม่มีคำสั่งอื่นใช้ และกด Control, Option, Shift หรือ Command ร่วมด้วยอย่างน้อยหนึ่งปุ่ม",
+    "Choose an unused shortcut with Control, Option, Shift, or Command.")
+}
+
+extension CommandStatus {
+  @MainActor var message: String {
+    switch self {
+    case .resultReady: Localized("ผลลัพธ์พร้อมแล้ว", "Result ready").s
+    case .modelUnavailable:
+      Localized(
+        "โมเดลที่เลือกยังใช้ไม่ได้ ตรวจที่การตั้งค่า › แปลและเรียบเรียงใหม่",
+        "The selected model isn’t available. Check Settings › Translate & Rewrite."
+      ).s
+    case .modelFailed:
+      Localized(
+        "โมเดลนี้ประมวลผลไม่สำเร็จ ลองแก้ข้อความหรือเปลี่ยนโมเดล",
+        "This model couldn’t produce a usable result. Edit the text or try another model."
+      ).s
+    case .modelInputTooLong:
+      Localized(
+        "ข้อความยาวเกินไปสำหรับโมเดลนี้ ลองเลือกข้อความสั้นลง",
+        "This selection is too long for the model. Select a shorter passage."
+      ).s
+    case .replaced: S.replaced.s
+    case .undone: S.undone.s
+    case .unavailable: S.unavailable.s
+    case .noSelection: S.noSelection.s
+    case .nothingToConvert: S.nothingToConvert.s
+    case .noSmartFix:
+      Localized("ไม่พบคำที่น่าจะพิมพ์ผิดแป้น", "No obvious keyboard layout mistakes found").s
+    case .unconvertibleSelection: S.unconvertibleSelection.s
+    case .noUndo: S.noUndo.s
+    case .undoTextChanged: S.undoTextChanged.s
+    case .noInsertionPoint: S.noInsertionPoint.s
+    case .stale: S.stale.s
+    case .cancelled: S.cancelled.s
+    case .failed: S.failed.s
+    case .undeterminedLanguage: S.undeterminedLanguage.s
+    case .translationUnsupported: S.translationUnsupported.s
+    case .alreadyInTargetLanguage:
+      Localized(
+        "ข้อความเป็นภาษาที่เลือกอยู่แล้ว ลองเลือกอีกภาษา",
+        "The text is already in that language. Choose the other language."
+      ).s
+    case .translationMismatch:
+      Localized(
+        "ตรวจตัวเลข ลิงก์ รหัส และคำในคลังศัพท์ แล้วลองแปลทีละย่อหน้า",
+        "Check numbers, links, codes, and glossary terms. Try translating one paragraph at a time."
+      ).s
+    case .preparingLanguages: S.preparingLanguages.s
+    case .aiUnavailable: S.aiUnavailable.s
+    case .unverified: S.unverified.s
+    }
+  }
+}
+
+/// Floating panels stay English in every App language, so both take their copy from here.
+extension CommandStatus {
+  func panelMessage(for action: ShortcutAction, fromImage: Bool = false) -> String {
+    switch self {
+    case .undeterminedLanguage:
+      action == .translation
+        ? "Choose a language in the To menu or add more text."
+        : "Add more text so Pim can identify the language."
+    case .modelInputTooLong:
+      "This text is too long for the model. Try a shorter passage."
+    case .modelUnavailable, .aiUnavailable:
+      "The model isn’t available. Check Settings › Translate & Rewrite."
+    case .preparingLanguages: "Preparing language files. Try again shortly."
+    case .translationUnsupported:
+      "This model can’t translate this language pair. Choose another model in Settings."
+    case .alreadyInTargetLanguage:
+      "This text is already in the selected language. Choose the other language under To."
+    case .translationMismatch:
+      fromImage
+        ? "Check the text read from the image, including numbers, links, codes, and glossary terms."
+        : "Check numbers, links, codes, and glossary terms. Try one paragraph at a time."
+    case .modelFailed, .failed:
+      "The model couldn’t produce a usable result. Try a shorter passage or a different model."
+    default: "Couldn’t process this text. Edit it or try again."
+    }
+  }
+}
+
+enum AppVersion {
+  static var display: String { display(info: Bundle.main.infoDictionary ?? [:]) }
+
+  static func display(info: [String: Any]) -> String {
+    guard let version = info["CFBundleShortVersionString"] as? String, !version.isEmpty else {
+      return "dev"
+    }
+    return version
+  }
+
+  @MainActor static func copy(
+    info: [String: Any] = Bundle.main.infoDictionary ?? [:], to pasteboard: NSPasteboard = .general
+  ) {
+    let release = "Pim \(display(info: info))"
+    let build = (info["CFBundleVersion"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let text = build.map { "\(release) (Build \($0))" } ?? release
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
+  }
+}

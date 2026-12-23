@@ -1,0 +1,14 @@
+{
+  "chinda4": {
+    "id": "ChindaMT-4B",
+    "revision": "a5d5e855f158e6dc9a57a288c0471bed8d133390",
+    "bytes": 3066386016,
+    "sha256": "31a3938dcdb58083b96decbb11d93162559553c8dc3230839437b285207cf36a"
+  },
+  "gemmaANE": {
+    "id": "Gemma-4-E2B-IT-ANE",
+    "revision": null,
+    "bytes": 3464093532,
+    "sha256": "278313df9254d66afb7e0ecc9fc85870828f4ff789c9572e913bd1cab41f8287"
+  }
+}

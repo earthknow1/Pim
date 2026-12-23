@@ -1,0 +1,11 @@
+{
+  "source": "Sources/TypingAssistant/Voice/VoiceSession.swift",
+  "boundary": "Keep one trace for each dictation gesture. An edit in the original field starts a fresh speech segment within that gesture.",
+  "success": "Record capture readiness and the first verified preview once. Finish with replaced after normal completion with text, or noText for silence.",
+  "failure": "Report blocked for a refused write, stale for a context interruption and unverified for uncertain readback. Never replay content after a write whose result is unknown.",
+  "cancellation": "Escape cancels pending recognition and retains visible text. Return, a different field, secure input or a selection end the session. Ignore results from prior segments.",
+  "metadata": ["time", "version", "build", "commit", "traceID", "stage", "action", "status", "model", "milliseconds"],
+  "privacy": "Exclude audio, transcript content, editable text, application details, key events, selection offsets, screen coordinates and raw errors from logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/VoiceCaptureTests.swift#voiceEditsKeepCaptureAndDiscardPriorHypotheses",
+  "verification": "Send partial speech, delete a character and move the caret in the same field. Deliver late events from previous segments. Check one microphone capture, a single ready and inserted milestone, the resulting text and Undo of the latest segment."
+}

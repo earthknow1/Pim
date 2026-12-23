@@ -1,0 +1,598 @@
+import AppKit
+import ApplicationServices
+import Testing
+
+@testable import TypingAssistant
+@testable import TypingAssistantCore
+
+@Test @MainActor func selectionClipboardFallbackWorksWithoutAXRangeAndRestoresPasteboard() async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "l;ylfu"
+  let custom = NSPasteboard.PasteboardType("dev.earthknow.test")
+  let savedBytes = Data([10, 20, 30])
+  harness.pasteboard.setData(savedBytes, forType: custom)
+
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .replaced)
+  #expect(harness.fallbackSelection == "สวัสดี")
+  #expect(harness.keyboardID == KeyboardLayout.thai.rawValue)
+  #expect(harness.pasteboard.data(forType: custom) == savedBytes)
+  #expect(harness.pasteboard.copiedString() == nil)
+  #expect(harness.pasteboard.restores == 1)
+  #expect(controller.hasSelectionUndo)
+
+  #expect(await controller.undoSelectionFallback() == .undone)
+  #expect(harness.fallbackSelection == "l;ylfu")
+  #expect(harness.keyboardID == KeyboardLayout.english.rawValue)
+  #expect(!controller.hasSelectionUndo)
+
+  #expect(await controller.performSelectionFallback(.rewrite, settings: .init()) == .unavailable)
+  #expect(harness.copies == 1)
+  #expect(harness.pastedText == ["สวัสดี"])
+  #expect(harness.pasteboard.data(forType: custom) == savedBytes)
+}
+
+@Test(arguments: ["snapshot", "copy", "write"]) @MainActor
+func selectionClipboardRefusesPasteWhenTheOriginalFieldDisappears(during: String) async {
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = "l;ylfu"
+  #expect(harness.pasteboard.writeString("saved"))
+  let loseFocus = { [unowned harness] in harness.focusAvailable = false }
+  switch during {
+  case "snapshot": harness.pasteboard.onSnapshot = loseFocus
+  case "copy": harness.onCopy = loseFocus
+  default: harness.pasteboard.onWrite = loseFocus
+  }
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(harness.copies == (during == "snapshot" ? 0 : 1))
+  #expect(harness.pastedText.isEmpty)
+  #expect(harness.pasteboard.copiedString() == "saved")
+  #expect(!controller.hasSelectionUndo)
+  #expect(harness.keyboardID == KeyboardLayout.english.rawValue)
+}
+
+@Test @MainActor func selectionClipboardStopsWhenSecureInputStartsDuringClipboardWrite() async {
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = "l;ylfu"
+  let board = harness.pasteboard
+  #expect(board.writeString("saved"))
+  board.onWrite = { [unowned harness] in harness.secureInput = true }
+  let controller = harness.controller()
+  var committed = false
+  let status = await controller.performSelectionFallback(
+    .layout, settings: .init(), onCommitted: { committed = true })
+  #expect(status == .stale)
+  #expect(harness.copies == 1 && harness.pastedText.isEmpty)
+  #expect(!committed && !controller.hasSelectionUndo)
+  #expect(harness.keyboardID == KeyboardLayout.english.rawValue)
+  #expect(board.copiedString() == "saved" && board.restores == 1)
+}
+
+@Test(arguments: ["field", "trust", "secureField", "secureInput"], [true, false]) @MainActor
+func selectionClipboardRechecksAfterWindowLookup(change: String, beforePaste: Bool) async throws {
+  let h = CompatibilityHarness()
+  h.window = AXUIElementCreateApplication(811_001)
+  h.fallbackSelection = "wmp"
+  let controller = h.controller()
+  let redirect = { [unowned h] in
+    switch change {
+    case "field": h.element = AXUIElementCreateApplication(811_003)
+    case "trust": h.trusted = false
+    case "secureField": h.subrole = kAXSecureTextFieldSubrole
+    default: h.secureInput = true
+    }
+  }
+  if beforePaste { h.pasteboard.onWrite = { [unowned h] in h.onWindowRead = redirect } }
+  var committed = false
+  let status = await controller.performSelectionFallback(
+    .layout, settings: .init(), onCommitted: { committed = true })
+  if beforePaste {
+    #expect(status == .stale && !committed)
+    #expect(h.pastedText.isEmpty && h.postedFlags.count == 2)
+    #expect(h.keyboardID == KeyboardLayout.english.rawValue)
+  } else {
+    try #require(status == .replaced && committed)
+    h.onWindowRead = redirect
+    #expect(await controller.undoSelectionFallback() == .stale)
+    #expect(h.fallbackSelection == "ไทย" && h.postedFlags.count == 4)
+    #expect(h.keyboardID == KeyboardLayout.thai.rawValue)
+  }
+  #expect(!controller.hasSelectionUndo)
+  #expect(h.pasteboard.restores == 1)
+}
+
+@Test(arguments: ["copy", "write", "lost", "stable"]) @MainActor
+func selectionClipboardChecksTheRangeUntilPasteWithoutNotifications(during: String) async throws {
+  let h = CompatibilityHarness()
+  h.fallbackSelection = "wmp"
+  h.selectedRange = NSRange(location: 0, length: 3)
+  let controller = h.controller()
+  let move = { [unowned h] in
+    h.selectedRange = during == "lost" ? nil : NSRange(location: 4, length: 3)
+  }
+  switch during {
+  case "copy": h.onCopy = move
+  case "stable": break
+  default: h.pasteboard.onWrite = move
+  }
+  let result = await controller.performSelectionFallback(.layout, settings: .init())
+  if during == "stable" {
+    try #require(result == .replaced && h.fallbackSelection == "ไทย")
+    h.selectedRange = NSRange(location: 3, length: 0)
+    #expect(await controller.undoSelectionFallback() == .undone)
+  } else {
+    #expect(result == .stale && h.pastedText.isEmpty)
+  }
+  #expect(h.fallbackSelection == "wmp")
+  #expect(h.copies == 1 && h.pasteboard.restores == 1)
+  #expect(!controller.hasSelectionUndo)
+  #expect(h.keyboardID == KeyboardLayout.english.rawValue)
+}
+
+@Test @MainActor func selectionClipboardUndoRequiresTheOriginalFieldInTheSameApp() async {
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = "l;ylfu"
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .replaced)
+  harness.focusAvailable = false
+  #expect(await controller.undoSelectionFallback() == .stale)
+  #expect(harness.postedFlags.count == 4)
+  #expect(harness.keyboardID == KeyboardLayout.thai.rawValue)
+  harness.focusAvailable = true
+  #expect(await controller.undoSelectionFallback() == .noUndo)
+}
+
+@Test(arguments: [true, false]) @MainActor
+func selectionClipboardChecksTheWindowEvenWhenAXHidesTheField(beforePaste: Bool) async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.window = AXUIElementCreateApplication(811_001)
+  harness.fallbackSelection = "l;ylfu"
+  let controller = harness.controller()
+  let switchWindow = { [unowned harness] in harness.window = AXUIElementCreateApplication(811_002) }
+  if beforePaste { harness.onCopy = switchWindow }
+  let status = await controller.performSelectionFallback(.layout, settings: .init())
+  if beforePaste {
+    #expect(status == .stale)
+    #expect(harness.pastedText.isEmpty)
+  } else {
+    #expect(status == .replaced)
+    switchWindow()
+    #expect(await controller.undoSelectionFallback() == .stale)
+    #expect(harness.fallbackSelection == "สวัสดี")
+  }
+  #expect(!controller.hasSelectionUndo)
+}
+
+@Test @MainActor func selectionClipboardUndoCannotReportSuccessWhenPostingFails() async {
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = "l;ylfu"
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .replaced)
+  harness.canPost = false
+  #expect(await controller.undoSelectionFallback() == .failed)
+  #expect(harness.keyboardID == KeyboardLayout.thai.rawValue)
+  #expect(harness.fallbackSelection == "สวัสดี")
+  harness.canPost = true
+  #expect(await controller.undoSelectionFallback() == .undone)
+}
+
+@Test @MainActor func selectionClipboardDoesNotOverwriteACopyMadeWhileReadingTheSnapshot() async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "l;ylfu"
+  let board = harness.pasteboard
+  #expect(board.writeString("previous clipboard"))
+  board.onSnapshot = { [unowned board] in
+    #expect(board.writeString("new copy"))
+  }
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(board.copiedString() == "new copy")
+  #expect(harness.copies == 0)
+  #expect(harness.pastedText.isEmpty)
+  #expect(!controller.hasSelectionUndo)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func selectionClipboardPreservesChangesDuringTheLastCheckBeforeCopy(hasSelection: Bool) async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = hasSelection ? "l;ylfu" : nil
+  let board = harness.pasteboard
+  #expect(board.writeString("previous clipboard"))
+  board.onSnapshot = { [unowned harness] in
+    harness.onPIDRead = { [unowned harness] in
+      harness.onPIDRead = {}
+      #expect(harness.pasteboard.writeString("wmp"))
+    }
+  }
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(harness.postedFlags.isEmpty)
+  #expect(harness.pastedText.isEmpty)
+  #expect(!controller.hasSelectionUndo)
+  #expect(board.restores == 0)
+  #expect(board.copiedString() == "wmp")
+}
+
+@Test @MainActor func selectionClipboardFallbackReturnsNoSelectionWhenNothingWasCopied() async {
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = nil
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .noSelection)
+  #expect(harness.pastedText.isEmpty)
+  #expect(!controller.hasSelectionUndo)
+}
+
+@Test(arguments: [true, false], ["wmp", "สวัสดี"]) @MainActor
+func selectionClipboardDoesNotClaimAConcurrentWrite(duringCopy: Bool, copied: String) async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "l;ylfu"
+  let board = harness.pasteboard
+  #expect(board.writeString("previous clipboard"))
+  let anotherCopy = { [unowned board] in
+    board.clearContents()
+    board.setString(copied, forType: .string)
+  }
+  if duringCopy { harness.onCopy = anotherCopy } else { board.onWrite = anotherCopy }
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(harness.pastedText.isEmpty)
+  #expect(!controller.hasSelectionUndo)
+  #expect(board.restores == 0)
+  #expect(board.copiedString() == copied)
+}
+
+@Test @MainActor func selectionClipboardFallbackRestoresClipboardAfterSlowCopy() async throws {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "l;ylfu"
+  harness.copyDelay = .milliseconds(350)
+  var copyDelivered = false
+  harness.onCopy = { copyDelivered = true }
+  #expect(harness.pasteboard.writeString("original clipboard"))
+
+  let status = await harness.controller().performSelectionFallback(.layout, settings: .init())
+  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+  while !copyDelivered, ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(copyDelivered)
+  #expect(status == .replaced)
+  #expect(harness.fallbackSelection == "สวัสดี")
+  #expect(harness.pasteboard.copiedString() == "original clipboard")
+}
+
+@Test(arguments: [false, true]) @MainActor
+func selectionClipboardFallbackRestoresOwnedSnapshotAfterCancellation(committed: Bool) async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "l;ylfu"
+  harness.copyDelay = .milliseconds(25)
+  let custom = NSPasteboard.PasteboardType("dev.earthknow.test")
+  let original = [
+    [
+      (NSPasteboard.PasteboardType.string, Data("original clipboard".utf8)),
+      (custom, Data([10, 20, 30])),
+    ],
+    [(custom, Data([40, 50, 60]))],
+  ]
+  harness.pasteboard.restore(original, replacing: harness.pasteboard.changeCount)
+  let controller = harness.controller()
+  if !committed {
+    harness.onCopyAttempt = { withUnsafeCurrentTask { $0?.cancel() } }
+  }
+
+  let task = Task {
+    await controller.performSelectionFallback(
+      .layout, settings: .init(),
+      onCommitted: {
+        if committed { withUnsafeCurrentTask { $0?.cancel() } }
+      })
+  }
+  #expect(await task.value == (committed ? .replaced : .stale))
+  #expect(task.isCancelled)
+  #expect(harness.copies == 1)
+  #expect(harness.pastedText == (committed ? ["สวัสดี"] : []))
+  #expect(controller.hasSelectionUndo == committed)
+  #expect(!controller.clipboardCaptureInFlight)
+  #expect(harness.pasteboard.restores == 2)
+  #expect(
+    harness.pasteboard.snapshot().map { Dictionary(uniqueKeysWithValues: $0) }
+      == original.map { Dictionary(uniqueKeysWithValues: $0) })
+}
+
+@Test @MainActor func selectionClipboardFallbackPostsOnlyCommandForCopyPasteAndUndo() async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "l;ylfu"
+  let controller = harness.controller()
+
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .replaced)
+  #expect(harness.fallbackSelection == "สวัสดี")
+  #expect(await controller.undoSelectionFallback() == .undone)
+  #expect(harness.fallbackSelection == "l;ylfu")
+  #expect(harness.postedFlags == Array(repeating: .maskCommand, count: 6))
+}
+
+@Test @MainActor func selectionClipboardFallbackNeverCopiesFromNonAXDisabledOrInvalidState() async {
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = "secret"
+  harness.secureInput = true
+  let controller = harness.controller()
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .unavailable)
+  #expect(harness.copies == 0)
+  #expect(harness.pastedText.isEmpty)
+}
+
+/// Simulates the pasteboard server without depending on a GUI login session or desktop clipboard.
+@MainActor
+final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
+  typealias Item = CompatibilityPasteboard.Item
+  private(set) var changeCount = 0
+  private var items: [Item] = []
+
+  var onSnapshot: () -> Void = {}
+  var onWrite: () -> Void = {}
+
+  func snapshot() -> [Item] {
+    defer { onSnapshot() }
+    return items
+  }
+
+  func copiedString() -> String? { string(forType: .string) }
+
+  var rejectsWrites = false
+
+  func writeString(_ text: String) -> Bool {
+    writeString(text, replacing: changeCount)?.written == true
+  }
+
+  func writeString(_ text: String, replacing revision: Int) -> (claimed: Int, written: Bool)? {
+    guard !rejectsWrites, changeCount == revision else { return nil }
+    clearContents()
+    let claimed = changeCount
+    setString(text, forType: .string)
+    onWrite()
+    return (claimed, true)
+  }
+
+  private(set) var restores = 0
+
+  func restore(_ items: [Item], replacing revision: Int) {
+    guard changeCount == revision else { return }
+    restores += 1
+    clearContents()
+    self.items = items
+  }
+
+  // NSPasteboard increments the count when ownership changes, once for all written types.
+  func clearContents() {
+    items = []
+    changeCount += 1
+  }
+
+  func setData(_ data: Data, forType type: NSPasteboard.PasteboardType) {
+    if items.isEmpty { items = [[]] }
+    items[0].removeAll { $0.0 == type }
+    items[0].append((type, data))
+  }
+
+  func data(forType type: NSPasteboard.PasteboardType) -> Data? {
+    items.lazy.compactMap { $0.first(where: { $0.0 == type })?.1 }.first
+  }
+
+  func setString(_ string: String, forType type: NSPasteboard.PasteboardType) {
+    setData(Data(string.utf8), forType: type)
+  }
+
+  func string(forType type: NSPasteboard.PasteboardType) -> String? {
+    data(forType: type).flatMap { String(data: $0, encoding: .utf8) }
+  }
+}
+
+@MainActor
+final class CompatibilityHarness {
+  let pid: pid_t = 42_424
+  var element = AXUIElementCreateApplication(811_004)
+  let pasteboard = MemoryCompatibilityPasteboard()
+  var fallbackSelection: String?
+  var keyboardID = KeyboardLayout.english.rawValue
+  var secureInput = false
+  var trusted = true
+  var subrole: String?
+  var selectedRange: NSRange?
+  var onWindowRead: () -> Void = {}
+  var focusAvailable = true
+  var window: AXUIElement?
+  var canPost = true
+  var focusReads = 0
+  var pastedText: [String] = []
+  var postedFlags: [CGEventFlags] = []
+  var copies = 0
+  var copyDelay: Duration?
+  var onPIDRead: () -> Void = {}
+  var onCopyAttempt: () -> Void = {}
+  var onCopy: () -> Void = {}
+  private var previousSelection: String?
+
+  func controller() -> CompatibilityController {
+    CompatibilityController(pasteboard: pasteboard, environment: environment)
+  }
+
+  private var environment: ReplacementEnvironment {
+    ReplacementEnvironment(
+      processTrusted: { [unowned self] in self.trusted },
+      secureInputEnabled: { [unowned self] in self.secureInput },
+      frontmostPID: { [unowned self] in
+        self.onPIDRead()
+        return self.pid
+      },
+      focusedElement: { [unowned self] _ in
+        self.focusReads += 1
+        return self.focusAvailable ? self.element : nil
+      },
+      focusedWindow: { [unowned self] _ in
+        self.onWindowRead()
+        return self.window
+      },
+      subrole: { [unowned self] _ in
+        if let subrole = self.subrole { return (.success, subrole) }
+        return (.attributeUnsupported, nil)
+      },
+      selectedRange: { [unowned self] _ in self.selectedRange },
+      keyboardID: { [unowned self] in self.keyboardID },
+      selectKeyboard: { [unowned self] requested in
+        self.keyboardID = requested
+        return true
+      },
+      eventSource: { [unowned self] in self.canPost ? CGEventSource(stateID: .privateState) : nil },
+      post: { [unowned self] event, pid in self.post(event, to: pid) })
+  }
+
+  private func post(_ event: CGEvent, to pid: pid_t) {
+    precondition(pid == self.pid)
+    postedFlags.append(event.flags)
+    let key = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+    guard event.type == .keyDown else { return }
+    if key == 8 && event.flags.contains(.maskCommand) {
+      onCopyAttempt()
+      guard let copied = fallbackSelection else { return }
+      copies += 1
+      let write = { [unowned self] in
+        pasteboard.clearContents()
+        pasteboard.setString(copied, forType: .string)
+        onCopy()
+      }
+      if let copyDelay {
+        Task { @MainActor in
+          try? await Task.sleep(for: copyDelay)
+          write()
+        }
+      } else {
+        write()
+      }
+      return
+    }
+    if key == 9 && event.flags.contains(.maskCommand) {
+      guard let pasted = pasteboard.copiedString() else { return }
+      pastedText.append(pasted)
+      previousSelection = fallbackSelection
+      fallbackSelection = pasted
+    } else if key == 6 && event.flags.contains(.maskCommand) {
+      fallbackSelection = previousSelection
+      previousSelection = nil
+    }
+  }
+}
+
+@Test @MainActor func selectionClipboardFallbackRepairsMixedScripts() async {
+  let fallback = CompatibilityHarness()
+  fallback.fallbackSelection = "l;ylfu อีกีหำพ"
+  let commands = fallback.controller()
+  #expect(await commands.performSelectionFallback(.layout, settings: .init()) == .replaced)
+  #expect(fallback.fallbackSelection == "สวัสดี อีกuser")
+  #expect(fallback.keyboardID == KeyboardLayout.english.rawValue)
+}
+
+@Test @MainActor func selectionClipboardCommitsBeforePasteboardCleanupAndPreservesNewCopy()
+  async throws
+{
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = "l;ylfu"
+  let controller = harness.controller()
+  var committed = false
+  let task = Task {
+    await controller.performSelectionFallback(
+      .layout, settings: .init(),
+      onCommitted: {
+        committed = true
+      })
+  }
+  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+  while harness.pastedText.isEmpty, ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(1))
+  }
+  #expect(harness.pastedText == ["สวัสดี"])
+  #expect(committed)
+  #expect(controller.hasSelectionUndo)
+  #expect(harness.keyboardID == KeyboardLayout.thai.rawValue)
+  #expect(controller.clipboardCaptureInFlight)
+  #expect(harness.pasteboard.writeString("copied by user"))
+  task.cancel()
+  #expect(await task.value == .replaced)
+  #expect(controller.hasSelectionUndo)
+  #expect(harness.pasteboard.copiedString() == "copied by user")
+}
+
+@Test @MainActor func selectionClipboardMarksTemporaryTextForClipboardManagers() throws {
+  let pasteboard = NSPasteboard.withUniqueName()
+  defer { pasteboard.releaseGlobally() }
+  let initial = pasteboard.changeCount
+  let write = try #require(pasteboard.writeString("test selection", replacing: initial))
+  #expect(write.written && write.claimed == pasteboard.changeCount)
+  #expect(write.claimed == initial + 1)
+  #expect(pasteboard.writeString("stale replacement", replacing: initial) == nil)
+  pasteboard.restore([], replacing: initial)
+  let item = try #require(pasteboard.pasteboardItems?.first)
+  for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"] {
+    #expect(item.types.contains(.init(marker)))
+  }
+  #expect(item.string(forType: .string) == "test selection")
+}
+
+@Test @MainActor func selectionClipboardSkipsCopyWhileCommandIsCoolingDown() async {
+  let harness = CompatibilityHarness()
+  let element = AXUIElementCreateApplication(harness.pid)
+  defer { FocusedElement.clearCache(for: harness.pid) }
+  FocusedElement.withTimeoutThresholds(command: .zero, input: .zero) {
+    _ = FocusedElement.query(element) { .cannotComplete }
+  }
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .unavailable)
+  #expect(harness.focusReads == 0)
+  #expect(harness.copies == 0)
+}
+
+@Test @MainActor func selectionClipboardRejectsAnyConcealedPasteboardItem() {
+  let pasteboard = NSPasteboard.withUniqueName()
+  defer { pasteboard.releaseGlobally() }
+  let visible = NSPasteboardItem()
+  visible.setString("public test text", forType: .string)
+  let concealed = NSPasteboardItem()
+  concealed.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+  pasteboard.clearContents()
+  #expect(pasteboard.writeObjects([visible, concealed]))
+  #expect(pasteboard.copiedString() == nil)
+}
+
+@Test @MainActor func selectionClipboardDoesNotRestoreOverAChangedClipboardDuringPaste() async {
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = "l;ylfu"
+  let controller = harness.controller()
+  let work = Task { await controller.performSelectionFallback(.layout, settings: .init()) }
+  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+  while harness.pastedText.isEmpty, ContinuousClock.now < deadline {
+    try? await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(!harness.pastedText.isEmpty)
+  _ = harness.pasteboard.writeString("clipboard changed")
+  #expect(await work.value == .replaced)
+  #expect(harness.pasteboard.copiedString() == "clipboard changed")
+  #expect(harness.pasteboard.restores == 0)
+}
+
+@Test @MainActor func selectionClipboardFallbackRefusesSelectionAcrossAnInlineObject() async {
+  let selection = "hello \u{FFFC} l;ylfu ครับ"
+  let fallback = CompatibilityHarness()
+  fallback.fallbackSelection = selection
+  #expect(
+    await fallback.controller().performSelectionFallback(.layout, settings: .init())
+      == .unconvertibleSelection)
+  #expect(fallback.pastedText.isEmpty)
+  #expect(fallback.fallbackSelection == selection)
+}

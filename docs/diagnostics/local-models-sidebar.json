@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Settings/SettingsModel.swift",
+  "boundary": "Open or search Local Models in Settings, inspect installed assets and cleanup impact, and manage downloads or Trash.",
+  "noLogReason": "The library exposes model availability, transfer state and cleanup outcomes directly in Settings. Browsing and private local inventory changes do not emit diagnostic events.",
+  "metadata": [],
+  "privacy": "Keep model inventory, search text, local paths, raw download and filesystem errors, and voice input out of logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/SettingsAppearanceTests.swift#localModelsIsASearchableSidebarDestination",
+  "verification": "Open Local Models from the task pane, return and move forward, and use a model name to reach the same destination. Use isolated preferences and model files without optional downloads."
+}

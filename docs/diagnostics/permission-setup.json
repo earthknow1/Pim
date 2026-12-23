@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Settings/PermissionSetup.swift",
+  "boundary": "Pim checks Accessibility when choosing its launch window, guides explicit access changes and shows the current screen and voice permissions in Settings.",
+  "noLogReason": "The windows show the current macOS status directly. Existing lifecycle events cover input readiness, so opening a guide or checking a permission needs no separate event.",
+  "metadata": [],
+  "privacy": "Keep permission choices, voice authorization states, audio, application paths, dragged file URLs, screen contents and System Settings details out of logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/PermissionSetupTests.swift#permissionSetupOnlyGuidesTheFirstLaunch",
+  "verification": "Simulate first launch, reopening, prior grants and explicit Settings navigation. Verify the selected window, absence of diagnostic events and absence of automatic requests or input recovery."
+}

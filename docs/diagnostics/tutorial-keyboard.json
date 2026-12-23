@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Tutorial.swift",
+  "boundary": "The on-screen practice keyboard maps the current shortcut to highlighted keys and completes a sample after the user clicks every highlighted key.",
+  "noLogReason": "Keycap feedback is immediate and local. Submitted translation and dictation requests are covered separately by tutorial-live.",
+  "metadata": [],
+  "privacy": "Keep pointer locations, keys and shortcut preferences out of diagnostics. Raw key events stay in the window.",
+  "test": "Tests/TypingAssistantCoreTests/TutorialTests.swift#tutorialKeyboardUsesConfiguredKeys",
+  "verification": "Verify the ordered keycaps for custom bindings and exercise partial, repeated and complete shortcut clicks without producing command events."
+}

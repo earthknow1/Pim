@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/StatusMessage.swift",
+  "boundary": "From a message Pim is about to show in a notice or beside the menu bar icon, through its time on screen and VoiceOver announcement, to its place in the P menu.",
+  "noLogReason": "The command that caused the message has already recorded its status. Showing, reading aloud or reopening Pim's own fixed copy adds no outcome, and logging it would only repeat that event.",
+  "metadata": [],
+  "privacy": "The latest problem lives in memory only and is built from Pim's own strings. Never add selection text, clipboard contents, app names or raw errors to it.",
+  "test": "Tests/TypingAssistantCoreTests/MenuBarIndicatorTests.swift#statusMenuKeepsTheLatestProblemAndVoiceOverHearsEveryMessage",
+  "verification": "Send a problem, a screen capture failure and a success through the app delegate in both languages. Check the P menu keeps only the newest problem, every message reaches the announcer once, and no DiagnosticEvent type is involved."
+}

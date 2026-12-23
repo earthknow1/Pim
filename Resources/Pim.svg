@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>Pim</title>
+  <g id="cherry-icon">
+    <path id="tile" fill="#9B1647" d="M64 5C88 5 100 5 109 11Q117 16 120 26C123 35 123 46 123 64S123 93 120 102Q117 112 109 117C100 123 88 123 64 123S28 123 19 117Q11 112 8 102C5 93 5 82 5 64S5 35 8 26Q11 16 19 11C28 5 40 5 64 5Z"/>
+    <path id="wink-p" fill="#FFE3EB"
+      transform="translate(65 64.24) rotate(-5) scale(1.08) translate(-35 -41)" fill-rule="evenodd" d="M1 70V31C1 10 15 0 36 0C57 0 71 12 71 32C71 52 54 67 24 61V70A11.5 11.5 0 0 1 1 70ZM20 25V34A4.7 4.7 0 0 0 29.4 34V25A4.7 4.7 0 0 0 20 25ZM40 26L50 21Q55 19 56 24Q56 26 53 27L46 30L53 33Q57 35 55 38Q54 41 50 39L40 34Q35 30 40 26Z"/>
+  </g>
+</svg>
