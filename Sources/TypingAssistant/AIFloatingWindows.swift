@@ -191,6 +191,7 @@ extension NSApplication {
 
 @MainActor struct SelectableResultTextView: NSViewRepresentable {
   private final class ResultTextView: NSTextView {
+    var appliedContent: NSAttributedString?
     var revealOnLayout: NSRange?
 
     override func layout() {
@@ -286,10 +287,13 @@ extension NSApplication {
   }
 
   private func applyText(to scroll: NSScrollView) {
-    // Changes to Replace availability must not reset layout, selection or scroll position.
+    // TextKit can fix up attributes during layout. Compare the supplied content so a
+    // button update cannot schedule another reveal of the same change.
     guard let textView = scroll.documentView as? ResultTextView,
-      let storage = textView.textStorage, !storage.isEqual(to: content)
+      let storage = textView.textStorage,
+      textView.appliedContent?.isEqual(to: content) != true
     else { return }
+    textView.appliedContent = NSAttributedString(attributedString: content)
     if let tableWidth {
       scroll.hasHorizontalScroller = true
       textView.minSize.width = tableWidth
