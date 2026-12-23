@@ -4365,19 +4365,27 @@ func failedCommandCanBeTriedAgainInTheSameCard(action: ShortcutAction, hidden: B
   await h.session.handle(action, invocation: .shortcut).value
   #expect(h.aiResult?.repeatUses == .replace && h.text == "Send the report now")
 
-  // The shortcut's own modifiers are still down when Pim is ready to write. Pressing again
-  // while it waits for them belongs to the same request.
-  var held: CGEventFlags = method == .keyboard ? .maskCommand : []
-  h.field.keyboardModifiers = { held }
-  h.field.replacementDelay = .milliseconds(30)
-  let first = h.session.handle(action, invocation: .shortcut)
-  try await Task.sleep(for: .milliseconds(15))
-  let second = h.session.handle(action, invocation: .shortcut)
-  try await Task.sleep(for: .milliseconds(5))
-  #expect(!h.session.openingQuickActions && h.aiResult != nil)
-  if method == .keyboard { #expect(h.text == "Send the report now") }
-  held = []
-  await first.value
+  // Repeat inside the active replacement, independent of how long the runner takes to resume.
+  var repeated: Task<Void, Never>?
+  func repeatShortcut() {
+    repeated = h.session.handle(action, invocation: .shortcut)
+    #expect(!h.session.openingQuickActions && h.aiResult != nil)
+  }
+  if method == .keyboard {
+    h.field.keyboardModifiers = {
+      guard repeated == nil else { return [] }
+      #expect(h.text == "Send the report now")
+      repeatShortcut()
+      return .maskCommand
+    }
+  } else {
+    h.field.replacementDelay = .milliseconds(30)
+    h.field.onReplacement = { repeatShortcut() }
+  }
+  await h.session.handle(action, invocation: .shortcut).value
+  h.field.onReplacement = {}
+  h.field.keyboardModifiers = { [] }
+  let second = try #require(repeated)
   await second.value
   #expect(h.text == "Please send it now" && generated == 1)
   #expect(h.aiResult == nil && h.quickActions == nil && h.copiedResult == nil)
