@@ -432,7 +432,10 @@ import Testing
   #expect(view.string == answer)
   #expect(storage.attribute(.underlineStyle, at: index, effectiveRange: nil) != nil)
   #expect(clip.documentRect.maxY - clip.bounds.maxY < 3)
-  view.scrollToBeginningOfDocument(nil)
+  // Establish the reader's position without an animated AppKit scroll racing the update.
+  clip.scroll(to: .zero)
+  view.enclosingScrollView?.reflectScrolledClipView(clip)
+  try #require(clip.bounds.minY == 0)
   item.canReplace = false
   window.show(item)
   try await waitForQuickInput { axWindow(panel)?.find("ai.result.replace") == nil }
