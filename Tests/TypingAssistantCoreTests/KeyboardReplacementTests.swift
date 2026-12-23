@@ -1069,19 +1069,23 @@ private func keyboardAwaitsRestorationOfAbortedAXSelection(_ reason: AXSelection
   field.setSelection = { [unowned field] range in
     requests.append(range)
     let selecting = range != original.selection
+    // Fail the source read, not the recovery read if the AX publication misses its deadline.
+    // Restoration remains asynchronous so the writer must still wait for the caret.
+    if selecting && reason == .failedRead {
+      field.view.setSelectedRange(range)
+      let reads = field.rangeReadCount
+      field.canReadRange = false
+      field.onContextRead = { [unowned field] in
+        if field.rangeReadCount > reads { field.canReadRange = true }
+      }
+      return
+    }
     if selecting && reason == .cancelledExpansion { withUnsafeCurrentTask { $0?.cancel() } }
     publications.append(
       Task { @MainActor in
         try? await Task.sleep(for: .milliseconds(expanded && selecting ? 150 : 50))
         field.view.setSelectedRange(
           expanded && selecting ? NSRange(location: 0, length: moved ? 2 : 3) : range)
-        if reason == .failedRead && selecting {
-          let reads = field.rangeReadCount
-          field.canReadRange = false
-          field.onContextRead = { [unowned field] in
-            if field.rangeReadCount > reads { field.canReadRange = true }
-          }
-        }
       })
   }
   let writer = Task { @MainActor in

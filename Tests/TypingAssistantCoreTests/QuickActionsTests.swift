@@ -5,14 +5,16 @@ import Testing
 @testable import TypingAssistant
 @testable import TypingAssistantCore
 
-@MainActor func waitForQuickInput(timeout: Duration = .seconds(3), _ condition: () -> Bool)
-  async throws
-{
+@MainActor func waitForQuickInput(
+  timeout: Duration = .seconds(3), sourceLocation: SourceLocation = #_sourceLocation,
+  _ condition: () -> Bool
+) async throws {
   let deadline = ContinuousClock.now.advanced(by: timeout)
-  while !condition(), ContinuousClock.now < deadline {
+  while ContinuousClock.now < deadline {
+    if condition() { return }
     try await Task.sleep(for: .milliseconds(10))
   }
-  try #require(condition())
+  try #require(condition(), sourceLocation: sourceLocation)
 }
 
 @MainActor private func sampleImage(_ text: String = "Meet at 10:30 AM in Room B.") throws -> Data {

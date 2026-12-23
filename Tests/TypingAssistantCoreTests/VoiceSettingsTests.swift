@@ -198,10 +198,11 @@ import Testing
   #expect(try fixture.tree().find("voice.doubleFnWarning") == nil)
   try fixture.chooseMenu("Right Control", in: "voice.shortcut.twice")
   #expect(Preferences.voice().shortcuts.twice == .rightControl)
+  // Returning from a native menu can refresh the host's Dictation preference.
+  fixture.settings.model.appleDictationUsesDoubleFn = true
   fixture.settings.model.resetShortcuts()
-  fixture.settle()
   #expect(Preferences.voice().shortcuts == VoiceShortcuts())
-  #expect(try fixture.tree().find("voice.doubleFnWarning") != nil)
+  _ = try fixture.waitForControl("voice.doubleFnWarning")
   #expect(Preferences.voice().enabled && Preferences.voice().engine == .lomasub)
   #expect(Preferences.shortcut(.layout) == Shortcut(key: 51, flags: .maskShift))
 }

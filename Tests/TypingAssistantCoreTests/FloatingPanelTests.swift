@@ -433,8 +433,17 @@ func answersLookAndWorkTheSameInBothPanels(rewrite: Bool) async throws {
   model.options.target = .thai
   quick.handle(.confirm)
   let window = try #require(SettingsAX.application.windows.first { $0.id == "ai.quick.window" })
-  func click(_ id: String) throws {
-    try #require(window.find("ai.quick." + id)).click(in: panel)
+  func click(_ id: String) async throws {
+    // SwiftUI publishes the button before the queued panel resize has finished.
+    let identifier = "ai.quick." + id
+    var previous: NSRect?
+    try await waitForQuickInput {
+      panel.layoutIfNeeded()
+      let frame = window.find(identifier)?.frame
+      defer { previous = frame }
+      return frame?.isEmpty == false && frame == previous
+    }
+    try #require(window.find(identifier)).click(in: panel)
   }
   try await waitForQuickInput { window.find("ai.quick.more") != nil }
   try await Task.sleep(for: .milliseconds(120))
@@ -446,7 +455,7 @@ func answersLookAndWorkTheSameInBothPanels(rewrite: Bool) async throws {
   let text = try #require(viewWithID("ai.result.text", in: panel.contentView) as? NSTextView)
   if mode == .onDemand {
     try #require(text.string == answer)
-    try click("compare")
+    try await click("compare")
   }
   try await waitForQuickInput { window.find("ai.quick.compare")?.name == "Hide Changes" }
   try await waitForQuickInput { text.string.contains("ศุกร์") }
@@ -459,13 +468,19 @@ func answersLookAndWorkTheSameInBothPanels(rewrite: Bool) async throws {
   let layout = try #require(text.layoutManager)
   let container = try #require(text.textContainer)
   let glyphs = layout.glyphRange(forCharacterRange: deletion, actualCharacterRange: nil)
+  // AppKit scrolls during layout after the attributed string becomes observable.
+  try await waitForQuickInput {
+    panel.layoutIfNeeded()
+    let frame = layout.boundingRect(forGlyphRange: glyphs, in: container)
+    return text.visibleRect.intersects(frame)
+  }
   let editFrame = layout.boundingRect(forGlyphRange: glyphs, in: container)
   #expect(text.visibleRect.intersects(editFrame), "Show Changes left the only edit offscreen")
-  try click("compare")
+  try await click("compare")
   try await waitForQuickInput { text.string == answer }
-  try click("compare")
+  try await click("compare")
   try await waitForQuickInput { text.string.contains("ศุกร์") }
-  try click("copy")
+  try await click("copy")
   #expect(copied == answer && !quick.isVisible)
   #expect(model.display == nil && model.answer == nil && !model.canGoBackToTranslation)
 }

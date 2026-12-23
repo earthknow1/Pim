@@ -723,7 +723,7 @@ import TypingAssistantCore
   #expect(ui.find("tutorial.key.62") != nil)
   try sendTutorialShortcut([], editor: editor, in: window)
   try sendTutorialShortcut(.control, key: 62, editor: editor, in: window)
-  try await Task.sleep(for: .milliseconds(340))
+  try await waitForQuickInput { fixture.feed.captures == 1 && fixture.live.phase.recording }
   #expect(fixture.feed.captures == 1)
   #expect(fixture.live.phase.recording)
 }
