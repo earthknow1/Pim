@@ -1,5 +1,6 @@
 name: Rust engine and macOS integration
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -29,32 +30,7 @@ jobs:
         run: sh scripts/test-rust.sh
       - name: Prepare input sources and display for existing AppKit tests
         if: runner.os == 'macOS'
-        run: |
-          swift -e 'import AppKit
-          import Carbon
-          let display = CGMainDisplayID()
-          let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode] ?? []
-          if let mode = modes.filter({ $0.width >= 1280 && $0.height >= 1024 }).min(by: {
-            $0.width * $0.height < $1.width * $1.height
-          }) {
-            // Keep the fixture after this Swift process exits, for the runner login session.
-            var configuration: CGDisplayConfigRef?
-            precondition(CGBeginDisplayConfiguration(&configuration) == .success)
-            precondition(CGConfigureDisplayWithDisplayMode(configuration, display, mode, nil) == .success)
-            precondition(CGCompleteDisplayConfiguration(configuration, .forSession) == .success)
-            print("Display mode: \(mode.width)x\(mode.height)")
-          }
-          print("Available display modes: \(modes.map { "\($0.width)x\($0.height)" })")
-          for source in TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource] {
-            guard let property = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { continue }
-            let id = Unmanaged<CFString>.fromOpaque(property).takeUnretainedValue() as String
-            if id == "com.apple.keylayout.ABC" || id == "com.apple.keylayout.Thai" { TISEnableInputSource(source) }
-            if id == "com.apple.keylayout.ABC" { precondition(TISSelectInputSource(source) == noErr) }
-          }'
-          swift -e 'import AppKit
-          let frames = NSScreen.screens.map { $0.visibleFrame }
-          fputs("Test display: \(frames)\n", stderr)
-          if (frames.first?.height ?? 0) < 900 { exit(1) }'
+        run: PIM_ISOLATED_MAC=1 sh scripts/prepare-test-display.sh
       - name: Swift integration, Voice regressions, Settings layout and UI rules
         id: swift_tests
         if: runner.os == 'macOS'

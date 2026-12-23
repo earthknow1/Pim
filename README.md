@@ -12,7 +12,7 @@ Manual และ Auto ใช้ engine เดียวกัน รวมกา�
 หากยังไม่ได้ดาวน์โหลด ChindaMT แอปใช้ระบบแปลของ Apple บนเครื่องตามที่รองรับ.
 รายละเอียดขอบเขตและผลตรวจอยู่ใน [การย้าย engine ไป Rust](docs/rust-migration.md).
 
-ซอร์สปัจจุบันใช้ชื่อ Pim ส่วน [รุ่นทดสอบ v0.6.0](https://github.com/earthknow1/typing-assistant/releases/tag/v0.6.0) เป็น Typing Assistant build 152 ก่อนเปลี่ยนชื่อ.
+ซอร์สปัจจุบันใช้ชื่อ Pim ส่วน รุ่นทดสอบ v0.6.0 เป็น Typing Assistant build 152 ก่อนเปลี่ยนชื่อ.
 ยังไม่ผ่าน notarization ของ Apple และทดสอบจริงบนเครื่องของผู้พัฒนาเครื่องเดียว จึงอาจเจอปัญหาที่ยังไม่มีใครเห็น.
 
 ## ทำอะไรได้
@@ -77,7 +77,7 @@ Manual และ Auto ใช้ engine เดียวกัน รวมกา�
 ### จากไฟล์ DMG
 
 ชื่อเดิมของ Pim คือ Typing Assistant.
-ไฟล์รุ่นเก่าในหน้า [Releases](https://github.com/earthknow1/typing-assistant/releases) ยังใช้ชื่อเดิม.
+ตรวจรุ่นที่เผยแพร่ได้ที่ [Releases](https://github.com/earthknow1/Pim/releases).
 หากต้องการ Pim ก่อนมีรุ่นเผยแพร่ ให้ [build จาก source](#build-จาก-source).
 
 1. เปิดไฟล์ `Pim-<version>-<build>.dmg`.
@@ -117,19 +117,17 @@ xattr -dr com.apple.quarantine "/Applications/Pim.app"
 
 ### Build จาก source
 
-ต้องมี Swift 6 จาก Xcode รุ่นปัจจุบัน, Command Line Tools, Rust จาก [rustup](https://rustup.rs) และ `git-lfs` เพราะโมเดลภาษา `*.lm` เก็บด้วย Git LFS.
+ต้องมี Swift 6 จาก Xcode รุ่นปัจจุบัน, Command Line Tools, Rust จาก [rustup](https://rustup.rs) โดยโมเดลภาษา `*.lm` รวมอยู่ใน repo แล้ว.
 การสร้าง app bundle ใช้ CMake เพื่อคอมไพล์ตัวรันโมเดลเสริม และดาวน์โหลด source ของ llama.cpp ตามเวอร์ชันและ checksum ที่ระบุไว้ในการ build ครั้งแรก.
 บน Apple silicon การ build ครั้งแรกจะดาวน์โหลดไลบรารี MLX และ Metal จากแพ็กเกจที่ตรึงเวอร์ชันและ SHA-256 ใน [สคริปต์ Voice](scripts/build-voice.sh) โดยไม่ต้องติดตั้ง Python เพื่อถอดเสียง.
 ถ้ามี `uv` อยู่แล้ว สคริปต์ใช้ `uv` เรียก CMake ได้.
 Rust ทางการ 1.99.1 ผ่าน build และ tests บนเครื่องที่ตรวจ ส่วน 1.85.1 ที่ระบุใน manifest ยัง compile ไม่ผ่าน.
 Build script ปฏิเสธ Rust library ที่ต้องการ macOS ใหม่กว่า 14 รวมถึง Homebrew toolchain ที่มี standard library สร้างสำหรับ macOS 26.
-ถ้า clone โดยไม่มี `git-lfs` สคริปต์สร้างแอปจะให้รัน `git lfs pull` ก่อน build.
 
 ```sh
-brew install git-lfs cmake
-git lfs install
-git clone https://github.com/earthknow1/typing-assistant.git
-cd typing-assistant
+brew install cmake
+git clone https://github.com/earthknow1/Pim.git
+cd Pim
 ALLOW_ADHOC_SIGNING=1 sh scripts/release.sh --no-install
 ```
 
@@ -418,7 +416,7 @@ Pim คงปุ่มที่ตั้งเอง รวมถึงปุ่
 
 ## แจ้งปัญหา
 
-เปิด [Issue](https://github.com/earthknow1/typing-assistant/issues/new) พร้อมข้อมูลต่อไปนี้.
+เปิด [Issue](https://github.com/earthknow1/Pim/issues/new) พร้อมข้อมูลต่อไปนี้.
 
 - เวอร์ชันและเลขบิลด์ที่คัดลอกได้โดยคลิกโลโก้ Pim หรือเลขเวอร์ชันที่มุมซ้ายล่างของ Settings.
 - รุ่นของ macOS และแอปกับช่องที่เกิดปัญหา เช่น ช่องแชตของ Slack.
@@ -430,6 +428,6 @@ Pim คงปุ่มที่ตั้งเอง รวมถึงปุ่
 ## เอกสารเพิ่มเติม
 
 - [คู่มืออ้างอิง](docs/reference.md) อธิบายการแทนข้อความ Undo และ Redo กฎแยกตามแอป ภาษาแปล และวิธีตรวจสอบ build.
-- [ข้อกำหนด Pim](.scratch/typing-assistant/spec.md) รวมข้อตกลงที่ใช้พัฒนาต่อ.
+- [ข้อกำหนด Pim](PRODUCT.md) รวมข้อตกลงที่ใช้พัฒนาต่อ.
 - [Glossary](CONTEXT.md) กำหนดคำศัพท์ที่เอกสารและโค้ดใช้.
 - [บันทึกการตัดสินใจ](docs/adr/) และ [post-mortems](docs/post-mortems/README.md) เก็บเหตุผลของการออกแบบและบั๊กที่แก้แล้ว.

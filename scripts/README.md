@@ -1,7 +1,13 @@
 # Scripts
 
 คำสั่ง build, test และ native smoke ที่ใช้ประจำอยู่ในหัวข้อ "Build และตรวจสอบ" ของ `docs/reference.md`.
-สำหรับชุดเต็มให้ใช้ `sh scripts/test.sh` โดยสคริปต์รันหน้าต่าง Settings ในโปรเซสแยกจาก Swift tests อื่นเพราะเมนู native อาจหยุด run loop ของเทสต์ async ถัดไป.
+รัน `sh scripts/test-local.sh` บนเครื่องทำงานเพื่อตรวจ Python, Rust, C ABI และบน Mac จะตรวจ UI rules กับ Swift formatting เพิ่มโดยไม่เปิดหน้าต่าง.
+ใช้ GitHub Actions สำหรับ CI หรือรัน `sh scripts/test-cloud.sh` เมื่อมี Grok CLI ที่ล็อกอินและตั้งค่า macOS environment ให้ repo แล้ว.
+สคริปต์ส่งเฉพาะเมื่อ working tree สะอาดและ HEAD ตรงกับ branch บน origin จากนั้นรอรายงานของ agent ประมาณ 30 นาที.
+ถ้าหยุดรอ งานบน cloud อาจยังรันอยู่ ให้ใช้ `sh scripts/test-cloud.sh --results bc-ID` เพื่ออ่านผลต่อ.
+ผลจาก Grok เป็นรายงานของ agent ให้ตรวจจำนวนเทสต์และรายการที่ข้ามเทียบกับ CI.
+บน Mac สำหรับเทสต์โดยเฉพาะ ใช้ `PIM_ISOLATED_MAC=1 sh scripts/test-isolated.sh` ซึ่งเปลี่ยนความละเอียดจอและภาษาคีย์บอร์ด แล้วรัน diagnostics และ native interactions เพิ่มจากชุดหลัก.
+ชุดหลักใช้ `sh scripts/test.sh` โดยสคริปต์รันหน้าต่าง Settings ในโปรเซสแยกจาก Swift tests อื่นเพราะเมนู native อาจหยุด run loop ของเทสต์ async ถัดไป.
 ตรวจว่าจบทั้งสองรอบจากบรรทัดสรุปจำนวนเทสต์ รวมทั้งผลทดสอบ Rust และ C ABI.
 ไฟล์นี้บันทึกโหมดของ `release.sh`, วิธี rollback, การตรวจ Translation และสิ่งที่อ่านจากคำสั่งแล้วไม่เห็น.
 
