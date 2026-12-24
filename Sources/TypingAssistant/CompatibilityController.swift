@@ -190,10 +190,12 @@ extension NSPasteboard: CompatibilityPasteboard {
     }
 
     // PID-directed shortcuts carry their own flags, even while the trigger's Shift is held.
+    let copyStarted = ContinuousClock.now
     guard post(key: 8, pid: pid, ifUnchangedSince: beforeCount) else {
       return pasteboard.changeCount == beforeCount ? .unavailable : .stale
     }
     await waitForCopy(after: beforeCount)
+    let copyTime = copyStarted.duration(to: .now)
     let copiedCount = pasteboard.changeCount
     if copiedCount == beforeCount {
       return stillCurrent() ? .noSelection : .stale
@@ -233,7 +235,9 @@ extension NSPasteboard: CompatibilityPasteboard {
 
     // The write has already happened. Cancellation still leaves time for the target to paste
     // before restoring our clipboard, and cannot turn a submitted command into a stale one.
-    await Task.detached { try? await Task.sleep(for: .milliseconds(150)) }.value
+    // An app that was slow to copy reads the paste late too, and must not find the old clipboard.
+    let pasteTime = min(max(.milliseconds(150), copyTime * 3), .seconds(1))
+    await Task.detached { try? await Task.sleep(for: pasteTime) }.value
     return .replaced
   }
 

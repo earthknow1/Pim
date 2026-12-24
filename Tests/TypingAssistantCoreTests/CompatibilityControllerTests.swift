@@ -267,6 +267,23 @@ func selectionClipboardDoesNotClaimAConcurrentWrite(duringCopy: Bool, copied: St
   #expect(harness.pasteboard.copiedString() == "original clipboard")
 }
 
+@Test @MainActor func aSlowAppNeverPastesTheClipboardFromBeforeTheFix() async throws {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "l;ylfu"
+  harness.copyDelay = .milliseconds(200)
+  harness.pasteDelay = .milliseconds(300)
+  #expect(harness.pasteboard.writeString("original clipboard"))
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .replaced)
+  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+  while harness.pastedText.isEmpty, ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(harness.pastedText == ["สวัสดี"])
+  #expect(harness.pasteboard.copiedString() == "original clipboard")
+}
+
 @Test(arguments: [false, true]) @MainActor
 func selectionClipboardFallbackRestoresOwnedSnapshotAfterCancellation(committed: Bool) async {
   let harness = CompatibilityHarness()
@@ -415,6 +432,7 @@ final class CompatibilityHarness {
   var postedFlags: [CGEventFlags] = []
   var copies = 0
   var copyDelay: Duration?
+  var pasteDelay: Duration?
   var onPIDRead: () -> Void = {}
   var onCopyAttempt: () -> Void = {}
   var onCopy: () -> Void = {}
@@ -479,10 +497,20 @@ final class CompatibilityHarness {
       return
     }
     if key == 9 && event.flags.contains(.maskCommand) {
-      guard let pasted = pasteboard.copiedString() else { return }
-      pastedText.append(pasted)
-      previousSelection = fallbackSelection
-      fallbackSelection = pasted
+      let read = { [unowned self] in
+        guard let pasted = pasteboard.copiedString() else { return }
+        pastedText.append(pasted)
+        previousSelection = fallbackSelection
+        fallbackSelection = pasted
+      }
+      if let pasteDelay {
+        Task { @MainActor in
+          try? await Task.sleep(for: pasteDelay)
+          read()
+        }
+      } else {
+        read()
+      }
     } else if key == 6 && event.flags.contains(.maskCommand) {
       fallbackSelection = previousSelection
       previousSelection = nil
