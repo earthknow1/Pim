@@ -1,3 +1,4 @@
+use typing_assistant_core::ffi;
 use typing_assistant_core::layout::{
     append_run, convert, insertion_range, Candidate, ConversionSpan, DetectionOptions, Engine,
     Layout, Mapping, Reading, TextRange, Thresholds,
@@ -52,7 +53,7 @@ fn model(alphabet: &[char], probabilities: &[f32], uniform: f32, folds_case: boo
     bytes
 }
 
-fn synthetic_engine() -> Engine {
+fn synthetic_models() -> (Vec<u8>, Vec<u8>) {
     let english: Vec<_> = ('!'..='~').filter(|c| !c.is_ascii_uppercase()).collect();
     let thai: Vec<_> = ('\u{e01}'..='\u{e5b}').collect();
     let english_probs: Vec<_> = english
@@ -77,11 +78,15 @@ fn synthetic_engine() -> Engine {
             }
         })
         .collect();
-    Engine::new(
-        &model(&english, &english_probs, -20.0, true),
-        &model(&thai, &thai_probs, -20.0, false),
-        "hello\nhelp\nworld\n",
+    (
+        model(&english, &english_probs, -20.0, true),
+        model(&thai, &thai_probs, -20.0, false),
     )
+}
+
+fn synthetic_engine() -> Engine {
+    let (english, thai) = synthetic_models();
+    Engine::new(&english, &thai, "hello\nhelp\nworld\n")
 }
 
 fn options() -> DetectionOptions {
@@ -443,6 +448,47 @@ fn manual_conversion_still_works_when_model_resources_are_missing() {
     let span = fixture.span("prefix l;ylfu", false, None).unwrap();
     assert_eq!(span.range, utf16_range(7, 6));
     assert!(!span.extended);
+}
+
+fn view(data: &[u8]) -> ffi::View {
+    ffi::View {
+        data: data.as_ptr(),
+        length: data.len(),
+    }
+}
+
+#[test]
+fn unreadable_resources_stop_auto_but_not_manual_conversion() {
+    let (english, thai) = synthetic_models();
+    let too_long = ffi::View {
+        data: english.as_ptr(),
+        length: usize::MAX,
+    };
+    // One damaged byte in the word list, then a model view the ABI refuses.
+    for (english, words) in [
+        (view(&english), &b"hel\xfflo\n"[..]),
+        (too_long, b"hello\n"),
+    ] {
+        // SAFETY: readable views, a live handle freed once; the ABI refuses the long view unread.
+        unsafe {
+            let engine = ffi::ta_engine_new(english, view(&thai), view(words));
+            assert_eq!(ffi::ta_engine_available(engine), 0);
+            let options = ffi::Options {
+                suggest: 0,
+                truncated: 0,
+                on_space: 1,
+                active_layout: 0,
+                auto_margin: 3.0,
+                suggest_margin: 2.0,
+                cut_penalty: 1.0,
+            };
+            let none = std::ptr::null();
+            let text = view(b"prefix l;ylfu");
+            let span = ffi::ta_conversion_span(engine, text, none, 0, none, 0, options);
+            assert_eq!((span.flags, span.location, span.length), (1, 7, 6));
+            ffi::ta_engine_free(engine);
+        }
+    }
 }
 
 #[test]
