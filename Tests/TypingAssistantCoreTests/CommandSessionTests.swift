@@ -35,6 +35,9 @@ import Testing
   var onTargetRead: () -> Void = {}
   var activeWork = false
   var onActiveWork: (Bool) -> Void = { _ in }
+  /// Wired like the app's own check, but never fired by the clock.
+  private(set) lazy var contextCheck = RepeatingCheck(
+    every: 3600, while: { [unowned self] in session.mayNeedContextValidation }, check: {})
   var dismissesAIOnEscape = false
   var refreshes = 0
   var deferredRefreshes = 0
@@ -114,6 +117,7 @@ import Testing
       },
       onActiveWorkChange: { [unowned self] in
         activeWork = $0
+        contextCheck.update()
         dismissesAIOnEscape = session.canDismissAI
         onActiveWork($0)
       },
@@ -167,6 +171,12 @@ import Testing
 
   func perform(_ action: ShortcutAction) async {
     await session.handle(action, settings: .init()).value
+    expectContextCheck()
+  }
+
+  /// The app reads the field again only while this check runs, so it must never be missing.
+  func expectContextCheck() {
+    #expect(contextCheck.isRunning || !session.needsContextValidation)
   }
 
   func useClipboardWithoutFocus(_ selection: String) {
@@ -199,12 +209,18 @@ import Testing
 
   func waitUntil(_ ready: () -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-    while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    while !ready(), ContinuousClock.now < deadline {
+      expectContextCheck()
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    expectContextCheck()
     try #require(ready(), "Command session did not reach the expected output")
   }
 
   func close() {
+    expectContextCheck()
     session.invalidate()
+    contextCheck.stop()
   }
 }
 
@@ -1258,6 +1274,7 @@ func directAIReplyKeepsTheLastKeyDeadline(action: ShortcutAction, mode: String) 
     stage += 1
     if stage == 1 { return .maskShift }
     if stage == 2, h.session.needsContextValidation {
+      h.expectContextCheck()
       h.session.validateContext()
       polls += 1
       let selected = h.range
@@ -1604,6 +1621,46 @@ func retypeStopsForInputQueuedDuringFinalTargetRead(typing: Bool) async throws {
   await paste.value
   await h.perform(.layout)
   #expect(h.terminal.line == "ไทยไทย")
+}
+
+@Test @MainActor func theContextCheckRunsOnlyWhileSomethingNeedsIt() async {
+  let h = SessionHarness("ก่อน wmp")
+  defer { h.close() }
+  #expect(!h.contextCheck.isRunning)
+  h.type("x", mode: "Manual")
+  #expect(!h.contextCheck.isRunning)
+  h.type("x", mode: "Auto")
+  #expect(h.contextCheck.isRunning)
+  h.session.invalidate()
+  #expect(!h.contextCheck.isRunning)
+}
+
+@Test @MainActor func aRepeatingCheckStopsItselfWhenNothingNeedsIt() async throws {
+  var needed = false
+  var checks = 0
+  let check = RepeatingCheck(
+    every: 0.01, while: { needed },
+    check: {
+      checks += 1
+      if checks == 3 { needed = false }
+    })
+  defer { check.stop() }
+  check.update()
+  #expect(!check.isRunning)
+  needed = true
+  check.update()
+  check.update()
+  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+  while check.isRunning, ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(!check.isRunning && checks == 3)
+  // The second update must not have left a timer behind.
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(checks == 3)
+  needed = true
+  check.update()
+  #expect(check.isRunning)
 }
 
 @Test @MainActor func sessionPollsOnlyForVisibleUndoOrActiveTyping() async {

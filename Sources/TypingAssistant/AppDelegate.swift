@@ -106,7 +106,7 @@ import TypingAssistantCore
 
   private let field = AccessibilityText()
   private let input: InputMonitor
-  private var voiceStatus: VoiceStatus?
+  private var voiceStatus: VoiceStatus? { didSet { contextCheck.update() } }
   private lazy var voicePanel = VoiceStatusPanel()
   private let voiceField = AccessibilityText(forDictation: true)
   private lazy var voiceUnderline = VoiceUnderline()
@@ -155,6 +155,12 @@ import TypingAssistantCore
   private var indicatorState: MenuBarIcon?
   private var darkMenuBar = false
   private var timers: [Timer] = []
+  private lazy var contextCheck: RepeatingCheck = RepeatingCheck(
+    every: 0.15,
+    while: { [weak self] in
+      guard let self else { return false }
+      return voiceStatus != nil || session.mayNeedContextValidation
+    }, check: { [weak self] in self?.validateContext() })
   private var workspaceObservers: NotificationObservers?
   private var keyboardObserver: NotificationObservers?
   private lazy var appKeyboard = AppKeyboardSession(
@@ -177,6 +183,7 @@ import TypingAssistantCore
     emit: { [weak self] in self?.present($0) },
     onActiveWorkChange: { [weak self] in
       self?.input.hasActiveSessionWork = $0
+      self?.contextCheck.update()
       self?.refreshCommandRouting()
     },
     diagnose: { $0.record() },
@@ -408,9 +415,6 @@ import TypingAssistantCore
         Task { await DiagnosticLog.shared.maintain() }
       },
       Timer.scheduledTimer(
-        timeInterval: 0.15, target: self, selector: #selector(validateContext(_:)), userInfo: nil,
-        repeats: true),
-      Timer.scheduledTimer(
         timeInterval: 1, target: self, selector: #selector(pollIndicator(_:)), userInfo: nil,
         repeats: true),
     ]
@@ -430,7 +434,7 @@ import TypingAssistantCore
     }
   }
 
-  @objc private func validateContext(_ timer: Timer) {
+  private func validateContext() {
     if voiceStatus != nil {
       if canDictate {
         FocusedElement.withInputBudget { voice.validateContext() }
@@ -1211,6 +1215,7 @@ import TypingAssistantCore
     CapsLockDelay.stopObserving()
     input.stop()
     session.invalidate()
+    contextCheck.stop()
     for timer in timers { timer.invalidate() }
     workspaceObservers = nil
     keyboardObserver = nil
