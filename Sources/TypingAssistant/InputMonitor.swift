@@ -6,7 +6,7 @@ import os
 
 @MainActor final class InputMonitor {
   enum QuickMode: Sendable { case opening, menu, editor, picking }
-  enum QuickKey: Sendable { case left, right, confirm, paste }
+  enum QuickKey: Sendable { case left, right, confirm, paste, enter }
 
   private enum CapsShortcut: Sendable {
     case idle, held, restoring
@@ -91,6 +91,7 @@ import os
     var pendingQuickPaste = false
     var capturedKeys: [Int64: KeyCapture] = [:]
     var resultMenuTracking = false
+    var resultHasKeyboard = false
     var scrollTargets = ScrollTargets()
     var scrollGesture: ScrollOwner?
     var selectionPointer: SelectionPointer?
@@ -115,6 +116,7 @@ import os
     case quickKey(QuickKey, owner: UUID)
     case shortcutPaste(UUID, owner: UUID?)
     case resultScroll(UUID)
+    case enterResult
     case typing(mode: String)
     case action(ShortcutAction, restoreCapsLock: Bool? = nil)
   }
@@ -257,6 +259,12 @@ import os
     get { stateLock.withLock { $0.resultMenuTracking } }
     set { stateLock.withLock { $0.resultMenuTracking = newValue } }
   }
+  /// The user moved the keyboard into the result panel, so its keys are not typing.
+  var resultHasKeyboard: Bool {
+    get { stateLock.withLock { $0.resultHasKeyboard } }
+    set { stateLock.withLock { $0.resultHasKeyboard = newValue } }
+  }
+  var onEnterResult: @MainActor () -> Void = {}
   var onResultScroll: @MainActor (CGEvent, UUID) -> Void = { _, _ in }
   var scrollTargets: ScrollTargets {
     get { stateLock.withLock { $0.scrollTargets } }
@@ -710,6 +718,9 @@ import os
       }
       // Do not let the same gesture scroll the app behind the non-activating panel.
       return nil
+    case .enterResult:
+      enqueue { $0.onEnterResult() }
+      return nil
     case .action(let action, let lock):
       let id = action.isScreenCapture || action.isAI ? UUID() : nil
       stateLock.withLock { state in
@@ -825,6 +836,8 @@ import os
           case 124 where modifiers.isEmpty: .right
           case 36, 76: modifiers.isEmpty ? .confirm : nil
           case 9 where modifiers == .maskCommand: .paste
+          case 48 where modifiers.isEmpty: .enter
+          case 97 where modifiers == .maskControl: .enter
           default: nil
           }
         if let choice {
@@ -881,7 +894,9 @@ import os
     let shortcut = Shortcut(key: key, flags: modifiers)
     let matched = state.shortcuts.first { $0.shortcut == shortcut }
     // The editor owns its keystrokes. Do not feed its contents to Auto, Retype or Undo.
-    if state.quickMode == .editor, matched?.action.isAI != true, matched?.action != .captureText {
+    if state.quickMode == .editor || state.resultHasKeyboard, matched?.action.isAI != true,
+      matched?.action != .captureText
+    {
       return .pass
     }
     if let matched, !state.paused,
@@ -913,6 +928,13 @@ import os
       state.capsShortcut = .idle
     }
     guard matched == nil, !state.paused, type == .keyDown else { return .pass }
+    // ⌃F6 is the macOS shortcut for the floating window. An app cannot offer it for a panel of Pim.
+    if key == 97, modifiers == .maskControl, state.scrollTargets.result != nil,
+      !state.ownAppFrontmost
+    {
+      state.capturedKeys[key] = .command
+      return isRepeat ? .suppress : .enterResult
+    }
     if state.capturesTyping,
       modifiers.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty,
       ![36, 48, 51, 53, 76, 117, 123, 124, 125, 126].contains(key)

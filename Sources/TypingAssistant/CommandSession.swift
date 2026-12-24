@@ -773,7 +773,27 @@ import TypingAssistantCore
     }.value
   }
 
+  /// While a Pim panel has the keyboard, the other app may report no focus or no selection.
+  /// Nothing is dropped for that. Every write still confirms the selection first.
+  private var sourceIsAway = false
+
+  func panelTookKeyboard() { sourceIsAway = true }
+
+  func panelReturnedKeyboard() {
+    guard sourceIsAway else { return }
+    sourceIsAway = false
+    validateAISelection(using: commands.stillSelects)
+  }
+
+  /// Whether the other app shows the selection of this answer or choice again.
+  func showsSource(of choice: QuickSelection? = nil) -> Bool {
+    guard let selection = choice?.writable ?? presentedAI?.selection ?? presentedFailure?.selection
+    else { return true }
+    return commands.stillSelects(selection)
+  }
+
   private func validateAISelection(using matches: (AISelection) -> Bool) {
+    guard !sourceIsAway else { return }
     if let pendingAI, !matches(pendingAI) {
       self.pendingAI = nil
     }
@@ -1026,6 +1046,7 @@ import TypingAssistantCore
   var showsUndoNotice: Bool { noticeKind == .undoable && noticeTask != nil }
 
   func textDidChange(valueChanged: Bool = false, checkingUndo: Bool? = nil) {
+    guard valueChanged || !sourceIsAway else { return }
     compatibility.selectionDidChange()
     commands.textDidChange(
       valueChanged: valueChanged, checkingUndo: checkingUndo ?? showsUndoNotice)
@@ -1039,6 +1060,7 @@ import TypingAssistantCore
   }
 
   func validateContext() {
+    guard !sourceIsAway else { return }
     validateAISelection(using: commands.stillSelects)
     commands.validateContext(checkingUndo: showsUndoNotice)
     syncActiveWork()

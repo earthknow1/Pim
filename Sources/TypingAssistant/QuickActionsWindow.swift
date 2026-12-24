@@ -384,6 +384,10 @@ extension View {
     }
   var copyResult: @MainActor (String) -> Bool = { _ in false }
   var clipboardBusy: () -> Bool = { false }
+  /// Waits until the other app reports its selection again.
+  var keyboardReturned: @MainActor (CommandSession.QuickSelection) async -> Void = { _ in }
+  /// The user moved the keyboard into the chooser. Until then the other app keeps it.
+  private var menuHasKeyboard = false
 
   var isVisible: Bool { panel.isVisible }
   var isMenu: Bool { isVisible && selection != nil }
@@ -508,6 +512,7 @@ extension View {
         guard let self else { return }
         self.resultScroll = scroll
         self.mountedResultID = id
+        DispatchQueue.main.async { [weak self, weak scroll] in self?.panel.focusText(scroll) }
         if self.translationReading?.id == id { self.scheduleResize() }
         if self.panel.pendingReading?.id == id {
           DispatchQueue.main.async { [weak self] in self?.restoreExpandedReadingPosition() }
@@ -520,6 +525,14 @@ extension View {
     } else {
       focusDraft()
     }
+  }
+
+  /// Tone, target language and Rewrite after translating have no key of their own.
+  private func enterMenu() {
+    guard isMenu else { return }
+    menuHasKeyboard = true
+    panel.makeKeyAndOrderFront(nil)
+    keyboardMode = .editor
   }
 
   private func focusDraft() {
@@ -656,6 +669,8 @@ extension View {
     focusRequest = nil
     editingLayout = nil
     wasWorking = false
+    if menuHasKeyboard, panel.isKeyWindow { NSApp.returnKeyboardUnlessPanelOpens() }
+    menuHasKeyboard = false
     selection = nil
     model.reset()
     panel.hideImmediately()
@@ -672,11 +687,11 @@ extension View {
   func targetChanged() {
     // Activating an app resets the event tap's key routing, even if the panel kept focus.
     guard isVisible else { return }
-    keyboardMode = panel.isKeyWindow && !isMenu ? .editor : nil
+    keyboardMode = panel.isKeyWindow && (!isMenu || menuHasKeyboard) ? .editor : nil
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
-    if isVisible && !isMenu { keyboardMode = .editor }
+    if isVisible && (!isMenu || menuHasKeyboard) { keyboardMode = .editor }
   }
 
   func windowDidResignKey(_ notification: Notification) {
@@ -687,6 +702,7 @@ extension View {
     guard isVisible else { return }
     switch key {
     case .paste: paste()
+    case .enter: enterMenu()
     case .left, .right:
       guard model.phase == .editing else { return }
       model.action = key == .left ? .rewrite : .translation
@@ -700,7 +716,9 @@ extension View {
     if action == .quickActions {
       if isMenu {
         panel.orderFrontRegardless()
-        keyboardMode = .menu
+        if !panel.isKeyWindow {
+          keyboardMode = .menu
+        }
       } else {
         focusDraft()
       }
@@ -715,12 +733,19 @@ extension View {
   private func choose(_ action: ShortcutAction) {
     guard let anchor = currentAnchor else { return }
     if action == .translation && model.needsTranslationTarget && model.options.target == nil {
+      // The To menu is the only way on, and nobody can reach it while the other app has the keys.
+      enterMenu()
       return
     }
     if let selection {
       let options = model.options
+      let hadKeyboard = menuHasKeyboard && panel.isKeyWindow
       hide()
-      onChoice(action, selection, anchor, options)
+      guard hadKeyboard else { return onChoice(action, selection, anchor, options) }
+      Task {
+        await keyboardReturned(selection)
+        onChoice(action, selection, anchor, options)
+      }
     } else {
       if model.phase == .editing { savedSelection = editor?.selectedRange() }
       model.run(action)

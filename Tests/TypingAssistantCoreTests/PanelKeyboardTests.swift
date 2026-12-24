@@ -1,0 +1,170 @@
+import AppKit
+import Testing
+
+@testable import TypingAssistant
+@testable import TypingAssistantCore
+
+// These open the real floating panels, so they belong on an isolated Mac.
+
+@MainActor private func type(
+  _ key: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = [], in panel: NSWindow
+) throws {
+  let event = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+      windowNumber: panel.windowNumber, context: nil, characters: characters,
+      charactersIgnoringModifiers: characters, isARepeat: false, keyCode: key))
+  panel.sendEvent(event)
+}
+
+@Test @MainActor func theResultPanelTakesTheKeyboardOnlyWhenAsked() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let window = AIResultWindow(panel: panel)
+  defer { window.hide() }
+  var changes: [Bool] = []
+  window.onKeyboardChange = { changes.append($0) }
+  let anchor = try topCenterTestAnchor()
+  window.showProgress(.rewrite, anchor: anchor)
+  window.takeKeyboard()
+  // Pim still has to read the selection in the other app when the answer arrives.
+  #expect(!window.hasKeyboard)
+  window.show(
+    .init(action: .rewrite, text: "Send the report.", anchor: anchor, canReplace: true))
+  try await waitForQuickInput {
+    (viewWithID("ai.result.text", in: panel.contentView) as? NSTextView)?.window === panel
+  }
+  #expect(!window.hasKeyboard && changes.isEmpty)
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  #expect(changes == [true])
+  let text = try #require(viewWithID("ai.result.text", in: panel.contentView) as? NSTextView)
+  #expect(panel.firstResponder === text)
+  window.onDismiss = { [weak window] in window?.hide() }
+  try type(53, "\u{1b}", in: panel)
+  #expect(!panel.isVisible && changes == [true, false])
+}
+
+@Test @MainActor func replaceFromTheKeyboardGivesItBackFirst() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let window = AIResultWindow(panel: panel)
+  defer { window.hide() }
+  var steps: [String] = []
+  window.keyboardReturned = { [weak window] in
+    steps.append(window?.hasKeyboard == false ? "returned" : "still inside")
+  }
+  window.onReplace = { steps.append("replace") }
+  let anchor = try topCenterTestAnchor()
+  window.show(
+    .init(action: .rewrite, text: "Send the report.", anchor: anchor, canReplace: true))
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  let replace = try #require(
+    SettingsAX.application.windows.first { $0.id == "ai.result.window" }?.find("ai.result.replace"))
+  #expect(replace.pressInEventLoop() == .success)
+  try await waitForQuickInput { steps.contains("replace") }
+  #expect(steps == ["returned", "replace"] && panel.isVisible)
+  // Without the keyboard inside, nothing waits.
+  steps = []
+  #expect(replace.pressInEventLoop() == .success)
+  #expect(steps == ["replace"])
+}
+
+@Test @MainActor func anAnswerThatArrivesInAKeyPanelIsReadable() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let model = QuickInputModel { _, _, _ in .success(("Send the report.", "Local")) }
+  let quick = QuickActionsWindow(model: model, panel: panel)
+  defer { quick.hide() }
+  quick.show(preferred: .rewrite, selection: nil, anchor: try topCenterTestAnchor())
+  try await waitForQuickInput { panel.isKeyWindow }
+  model.edit("send report")
+  model.run(.rewrite)
+  try await waitForQuickInput { model.phase == .ready }
+  try await waitForQuickInput {
+    (panel.firstResponder as? NSTextView)?.accessibilityIdentifier() == "ai.result.text"
+  }
+}
+
+@Test @MainActor func tabReachesToneAndLanguageAndReturnStillRunsTheSelection() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let model = QuickInputModel { _, _, _ in .failure(.unavailable) }
+  let quick = QuickActionsWindow(model: model, panel: panel)
+  defer { quick.hide() }
+  var modes: [InputMonitor.QuickMode?] = []
+  var steps: [String] = []
+  quick.onModeChange = { modes.append($0) }
+  quick.keyboardReturned = { _ in steps.append("returned") }
+  quick.onChoice = { action, selection, _, options in
+    steps.append("\(action.rawValue) \(selection.text) \(options.tone.rawValue)")
+  }
+  quick.show(
+    preferred: .quickActions, selection: .init(text: "send report", writable: nil),
+    anchor: try topCenterTestAnchor())
+  #expect(!panel.isKeyWindow && modes.last == .menu)
+  quick.handle(.left)
+  quick.handle(.enter)
+  try await waitForQuickInput { panel.isKeyWindow }
+  #expect(quick.isMenu && modes.last == .editor)
+  model.options.tone = .formal
+  try type(36, "\r", in: panel)
+  try await waitForQuickInput { steps.count == 2 }
+  #expect(steps == ["returned", "rewrite send report formal"] && !quick.isVisible)
+}
+
+@Test @MainActor func returnLeadsToTheMissingLanguageInsteadOfDoingNothing() async throws {
+  let restore = preserveDefaults(["translationTarget"])
+  defer { restore() }
+  UserDefaults.standard.removeObject(forKey: "translationTarget")
+  launchTestApp()
+  let panel = makeTestPanel()
+  let model = QuickInputModel { _, _, _ in .failure(.unavailable) }
+  let quick = QuickActionsWindow(model: model, panel: panel)
+  defer { quick.hide() }
+  var chosen: AIOptions?
+  quick.onChoice = { _, _, _, options in chosen = options }
+  quick.show(
+    preferred: .translation, selection: .init(text: "12345", writable: nil),
+    anchor: try topCenterTestAnchor())
+  try #require(model.needsTranslationTarget && model.options.target == nil)
+  quick.handle(.confirm)
+  try await waitForQuickInput { panel.isKeyWindow }
+  #expect(quick.isMenu && chosen == nil)
+  model.options.target = .thai
+  try type(36, "\r", in: panel)
+  try await waitForQuickInput { chosen != nil }
+  #expect(chosen?.target == .thai)
+}
+
+@Test @MainActor func everyFloatingControlHasAName() async throws {
+  launchTestApp()
+  let window = AIResultWindow(panel: makeTestPanel())
+  let quick = QuickActionsWindow(
+    model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: makeTestPanel())
+  defer {
+    window.hide()
+    quick.hide()
+  }
+  let anchor = try topCenterTestAnchor()
+  window.show(
+    .init(
+      action: .rewrite, text: "Send the report.", anchor: anchor, canReplace: true,
+      original: "send report"))
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  try await Task.sleep(for: .milliseconds(200))
+  let roles = [kAXButtonRole, kAXPopUpButtonRole, kAXCheckBoxRole, kAXMenuButtonRole]
+  func controls(_ element: SettingsAX) -> [SettingsAX] {
+    (roles.contains(element.string(kAXRoleAttribute)) ? [element] : [])
+      + element.children.flatMap(controls)
+  }
+  for id in ["ai.result.window", "ai.quick.window"] {
+    let tree = try #require(SettingsAX.application.windows.first { $0.id == id })
+    let found = controls(tree)
+    #expect(found.count >= 4)
+    for control in found {
+      #expect(!control.name.isEmpty, "Unnamed control \(control.id) in \(id)")
+    }
+  }
+}

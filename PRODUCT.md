@@ -72,4 +72,5 @@ Capture Text to Clipboard คัดลอกข้อความต้นฉบ
 
 - รองรับ Light Mode และ Dark Mode โดยปรับความโปร่งแสงของ Liquid Glass ให้ตัวอักษรอ่านชัดทั้งบนพื้นหลังสว่างและมืด.
 - รองรับ `Reduce Transparency` (สลับเป็นพื้นทึบ contrast สูง) และ `Reduce Motion` (ปิด fade/morph animation).
+- ทุกคำสั่งบนพื้นผิวลอยต้องใช้ได้จากคีย์บอร์ดโดยไม่แย่งคีย์บอร์ดเอง.
 - รักษา `accessibilityIdentifier`, `accessibilityLabel` และ VoiceOver traits ของทุก control และหน้าต่างเพื่อการเข้าถึงและชุดทดสอบอัตโนมัติ.

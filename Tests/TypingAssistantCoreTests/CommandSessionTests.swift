@@ -222,6 +222,42 @@ func sessionConvertsAndUndoesThroughTheSameInterface(method: ReplacementMethod) 
   #expect(h.statuses.last == CommandStatus.undone.message)
 }
 
+@Test @MainActor func replaceSurvivesWhileTheResultPanelHasTheKeyboard() async {
+  let h = SessionHarness("wrong words") { _, _, _ in "right words" }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText("wrong words")
+  await h.perform(.rewrite)
+  #expect(h.aiResult?.canReplace == true)
+  let selection = h.range
+  // An app whose window is no longer key can report no selection.
+  h.session.panelTookKeyboard()
+  h.range = NSRange(location: 0, length: 0)
+  h.session.validateContext()
+  h.session.textDidChange()
+  #expect(h.aiResult?.canReplace == true && !h.session.showsSource())
+  h.range = selection
+  #expect(h.session.showsSource())
+  h.session.panelReturnedKeyboard()
+  #expect(h.aiResult?.canReplace == true)
+  await h.session.replaceAIResult()
+  #expect(h.text == "right words")
+}
+
+@Test @MainActor func aSelectionLostBehindTheResultPanelIsNeverReplaced() async {
+  let h = SessionHarness("wrong words") { _, _, _ in "right words" }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText("wrong words")
+  await h.perform(.rewrite)
+  h.session.panelTookKeyboard()
+  h.range = NSRange(location: 0, length: 5)
+  await h.session.replaceAIResult()
+  #expect(h.text == "wrong words")
+  h.session.panelReturnedKeyboard()
+  #expect(h.aiResult?.canReplace != true)
+}
+
 @Test(arguments: [ReplacementMethod.clipboardFree, .keyboard]) @MainActor
 func sessionTranslationAndRewriteUseOnlySelectionAndRestoreOriginal(method: ReplacementMethod)
   async throws

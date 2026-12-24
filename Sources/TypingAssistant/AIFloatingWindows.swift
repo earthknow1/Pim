@@ -120,6 +120,12 @@ import TypingAssistantCore
     alphaValue = 1
   }
 
+  /// A new answer replaces the view that had the keyboard, so its text takes over.
+  func focusText(_ scroll: NSScrollView?) {
+    guard isKeyWindow, firstResponder === self, let scroll, scroll.window === self else { return }
+    makeFirstResponder(scroll.documentView)
+  }
+
   func containsBubblePoint(_ point: NSPoint) -> Bool {
     isVisible && frame.contains(point)
   }
@@ -129,6 +135,24 @@ extension NSApplication {
   /// A floating panel takes the keyboard without bringing Pim forward, but macOS 27 reports the
   /// app as active meanwhile. Only a regular window means the user has left the other app.
   var isActiveInFront: Bool { isActive && !(keyWindow is AIFloatingPanel) }
+
+  /// Call this after a floating panel that had the keyboard went away. AppKit can give the key
+  /// window to an idle draft, or keep Pim active, while another app is frontmost.
+  func returnKeyboard() {
+    if isActive,
+      NSWorkspace.shared.frontmostApplication?.processIdentifier
+        != ProcessInfo.processInfo.processIdentifier
+    {
+      deactivate()
+    }
+  }
+
+  /// The same, unless closing one panel opens the next one in the same step.
+  func returnKeyboardUnlessPanelOpens() {
+    DispatchQueue.main.async {
+      if !(NSApp.keyWindow is AIFloatingPanel) { NSApp.returnKeyboard() }
+    }
+  }
 }
 
 @MainActor extension AIFloatingPanel {
@@ -796,6 +820,9 @@ private struct ResultMoreMenu: NSViewRepresentable {
   private var menuTracking: NotificationObservers?
   var onRewrite: (UUID, RewriteTone) -> Void = { _, _ in }
   var onBackToTranslation: () -> Void = {}
+  var onKeyboardChange: (Bool) -> Void = { _ in }
+  /// Waits until the other app reports its selection again.
+  var keyboardReturned: @MainActor () async -> Void = {}
   var onEditInput: (UUID) -> Void = { _ in }
   /// Nil when the shortcut is off or Pim would not receive it.
   var shortcutTitle: (ShortcutAction) -> String? = { _ in nil }
@@ -815,7 +842,9 @@ private struct ResultMoreMenu: NSViewRepresentable {
     let root = AIResultPopoverView(
       model: viewModel,
       onCopy: { [weak self] in self?.onCopy() },
-      onReplace: { [weak self] in self?.onReplace() },
+      onReplace: { [weak self] in
+        self?.afterReturningKeyboard { [weak self] in self?.onReplace() }
+      },
       onCompare: { [weak self] in self?.updateComparison() },
       onCompared: { [weak self] id in self?.updateComparison(completed: id) },
       onToggleExpand: { [weak self] in self?.toggleExpanded() },
@@ -823,6 +852,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
       onMountText: { [weak self] id, scroll in
         self?.mountedTextID = id
         self?.scrollView = scroll
+        DispatchQueue.main.async { [weak self, weak scroll] in self?.panel.focusText(scroll) }
         if self?.translationReview?.id == id {
           DispatchQueue.main.async { [weak self] in self?.restoreTranslationReading() }
         }
@@ -864,6 +894,37 @@ private struct ResultMoreMenu: NSViewRepresentable {
 
   func windowDidMove(_ notification: Notification) { updateScrollTarget() }
   func windowDidResize(_ notification: Notification) { updateScrollTarget() }
+
+  var hasKeyboard: Bool { panel.isVisible && panel.isKeyWindow }
+
+  func windowDidBecomeKey(_ notification: Notification) { onKeyboardChange(true) }
+  func windowDidResignKey(_ notification: Notification) { onKeyboardChange(false) }
+
+  /// The answer never takes the keyboard by itself. This is the way in without a mouse.
+  func takeKeyboard() {
+    switch viewModel.phase {
+    case .ready, .failed: break
+    // Pim still has to confirm the selection in the other app when the answer arrives.
+    case .hidden, .loading: return
+    }
+    guard panel.isVisible else { return }
+    if panel.firstResponder === panel, let text = scrollView?.documentView, text.window === panel {
+      panel.makeFirstResponder(text)
+    }
+    panel.makeKeyAndOrderFront(nil)
+  }
+
+  /// Replace and Try Again need the selection in the other app, and it needs the keyboard first.
+  func afterReturningKeyboard(_ work: @escaping () -> Void) {
+    guard hasKeyboard else { return work() }
+    panel.orderOut(nil)
+    panel.orderFrontRegardless()
+    NSApp.returnKeyboard()
+    Task { [weak self] in
+      await self?.keyboardReturned()
+      work()
+    }
+  }
 
   private func reflowAfterMove() {
     render(
@@ -933,6 +994,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
 
   func hide() {
     onMenuTracking(false)
+    if hasKeyboard { NSApp.returnKeyboardUnlessPanelOpens() }
     panel.hideImmediately()
     clearAnswerControls()
     viewModel.progress.discard()
@@ -1012,7 +1074,9 @@ private struct ResultMoreMenu: NSViewRepresentable {
     clearAnswerControls()
     render(
       action: action, anchor: anchor, modelName: nil,
-      phase: .failed(reason, retry: retry, edit: edit), keepPosition: userPositioned)
+      phase: .failed(
+        reason, retry: { [weak self] in self?.afterReturningKeyboard(retry) }, edit: edit),
+      keepPosition: userPositioned)
   }
 
   func showProgress(

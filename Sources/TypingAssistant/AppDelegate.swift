@@ -100,6 +100,7 @@ import TypingAssistantCore
       session.handle(
         action, settings: Settings(ai: options), anchor: anchor, invocation: .choice(selection))
     }
+    window.keyboardReturned = { [weak self] in await self?.keyboardReturns(to: $0) }
     return window
   }()
   private var selectionRefresh: Task<Void, Never>?
@@ -309,6 +310,17 @@ import TypingAssistantCore
       guard input?.allowsCommand(action) == true, shortcut != .unassigned else { return nil }
       return shortcut.label(thai: false)
     }
+    resultWindow.onKeyboardChange = { [weak self] hasKeyboard in
+      guard let self else { return }
+      input.resultHasKeyboard = hasKeyboard
+      if hasKeyboard {
+        session.panelTookKeyboard()
+      } else {
+        Task { [weak self] in await self?.keyboardReturns() }
+      }
+    }
+    resultWindow.keyboardReturned = { [weak self] in await self?.keyboardReturns() }
+    input.onEnterResult = { [weak self] in self?.resultWindow.takeKeyboard() }
     resultRecovery.install(on: resultWindow)
     resultWindow.onMenuTracking = { [weak input] in input?.resultMenuTracking = $0 }
     resultWindow.connect(to: input, quickActions: quickActions)
@@ -348,6 +360,8 @@ import TypingAssistantCore
 
     // Some apps report a focus change while focus stays; the Text origin check decides about Undo.
     field.onFocusChange = { [weak self] in
+      // Moving the keyboard into the result panel is not a move in the other app.
+      guard self?.resultWindow.hasKeyboard != true else { return }
       FocusedElement.withInputBudget {
         self?.session.contextChanged()
         // A new Text origin, such as a password field in the same app, ends the Undo record now.
@@ -786,6 +800,12 @@ import TypingAssistantCore
       return
     }
     if action.isAI && quickActions.shortcut(action) { return }
+    if resultWindow.hasKeyboard {
+      resultWindow.afterReturningKeyboard { [weak self] in
+        self?.runCommand(action, mouse: mouse, selection: selection, invocation: invocation)
+      }
+      return
+    }
     guard ownAppIsFrontmost == false else {
       CommandTrace(action, app: input.activeBundle, record: { $0.record() }).end(.blocked)
       return
@@ -1095,6 +1115,21 @@ import TypingAssistantCore
         self?.refreshIndicator()
       }
     }
+  }
+
+  /// Pim confirms the selection before it writes. An app that just got its keyboard back needs a
+  /// moment to report its focus again.
+  private func keyboardReturns(to choice: CommandSession.QuickSelection? = nil) async {
+    for _ in 0..<10 {
+      if resultWindow.hasKeyboard { return }
+      if ownAppIsFrontmost == false,
+        FocusedElement.withInputBudget({ session.showsSource(of: choice) })
+      {
+        break
+      }
+      try? await Task.sleep(for: .milliseconds(30))
+    }
+    session.panelReturnedKeyboard()
   }
 
   private func noticeLayout(_ text: String, anchor: AIResultAnchor?) -> (
