@@ -97,10 +97,12 @@ enum S {
   )
   static let translationUnsupported = Localized(
     "แปลระหว่างสองภาษานี้ไม่ได้ ถ้าเป็นไทยกับอังกฤษ ลองเปลี่ยนโมเดลที่การตั้งค่า Pim › แปลและเรียบเรียงใหม่",
-    "Pim can’t translate between these languages. For Thai and English, try another model in Pim Settings › Translate & Rewrite.")
+    "Pim can’t translate between these languages. For Thai and English, try another model in Pim Settings › Translate & Rewrite."
+  )
   static let preparingLanguages = Localized(
     "ต้องดาวน์โหลดชุดภาษาก่อน ถ้า macOS ถาม ให้กดอนุญาต แล้วแปลอีกครั้งเมื่อเสร็จ",
-    "Language files need to download first. If macOS asks, allow it, then translate again when it finishes.")
+    "Language files need to download first. If macOS asks, allow it, then translate again when it finishes."
+  )
   static let prepareTranslationTitle = Localized(
     "ดาวน์โหลดชุดภาษาสำหรับแปล", "Download translation languages")
   static let prepareTranslationDetail = Localized(
@@ -108,7 +110,8 @@ enum S {
     "Allow macOS to download the language files, then try translating again.")
   static let aiUnavailable = Localized(
     "Apple Intelligence ยังไม่พร้อมบน Mac เครื่องนี้ ลองเลือกโมเดลอื่นที่การตั้งค่า Pim › แปลและเรียบเรียงใหม่",
-    "Apple Intelligence isn’t available on this Mac. Try another model in Pim Settings › Translate & Rewrite.")
+    "Apple Intelligence isn’t available on this Mac. Try another model in Pim Settings › Translate & Rewrite."
+  )
   static let stale = Localized(
     "ยกเลิกแล้ว เพราะข้อความหรือตำแหน่งเปลี่ยนไป ลองเลือกข้อความอีกครั้ง",
     "The text or selection changed. Select the text again to retry.")

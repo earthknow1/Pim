@@ -156,7 +156,8 @@ extension VoiceSpeechError {
     case .modelUnavailable:
       Localized(
         "โมเดลถอดเสียงไทย Lomasub ยังไม่พร้อม ตรวจการดาวน์โหลดที่การตั้งค่า Pim › พิมพ์ด้วยเสียง",
-        "The Thai dictation model, Lomasub, isn’t ready. Check its download in Pim Settings › Voice.")
+        "The Thai dictation model, Lomasub, isn’t ready. Check its download in Pim Settings › Voice."
+      )
     case .recognitionFailed:
       Localized("ถอดเสียงไม่สำเร็จ ลองอีกครั้ง", "Couldn’t transcribe the audio. Try again.")
     }
