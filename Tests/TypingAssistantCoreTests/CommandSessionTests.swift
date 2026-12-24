@@ -5870,6 +5870,39 @@ func onlyRealInputStopsAWriteThatReachedTheField(action: ShortcutAction, event: 
   }
 }
 
+@Test(arguments: [ShortcutAction.layout, .rewrite, .undo]) @MainActor
+func aQueuedCommandDoesNotFollowAWriteThatLostItsField(action: ShortcutAction) async throws {
+  let long = "l;ylfu l;ylfu l;ylfu"
+  let answer = "A rewritten sentence that needs several keyboard events."
+  let h = SessionHarness(long, method: .keyboard) { _, _, _ in answer }
+  defer { h.close() }
+  h.field.selectText(long)
+  if action == .undo {
+    await h.perform(.rewrite)
+    try #require(h.text == answer)
+  }
+  var started = false
+  h.field.keyboardEvents = { [unowned h] event in
+    if event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters {
+      if started { h.field.insert(text) }
+      started = true
+    }
+    return true
+  }
+  let work = h.session.handle(action, settings: .init())
+  try await h.waitUntil { started }
+  let next = h.session.handle(.rewrite, settings: .init())
+  let other = "Text in another field"
+  h.field.origin = UUID()
+  h.field.view.string = other
+  h.field.selectText(other)
+  h.session.focusChanged()
+  await work.value
+  await next.value
+  #expect(h.text == other)
+  #expect(h.notice == CommandStatus.unverified.message)
+}
+
 @Test @MainActor func slowBackgroundReadDoesNotDisownASubmittedLayoutFix() async throws {
   let h = SessionHarness("l;ylfu")
   defer { h.close() }

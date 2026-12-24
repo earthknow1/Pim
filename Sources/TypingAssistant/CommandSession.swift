@@ -769,6 +769,7 @@ import TypingAssistantCore
       target.applyingPreview = true
       trace.finish(status)
       count(presentation.result.action, target, status)
+      if status == .unverified { cancelLayoutWaiters() }
       if status == .replaced {
         clearAIResult()
         announceReplacement(by: presentation.result.action, anchor: presentation.result.anchor)
@@ -997,7 +998,7 @@ import TypingAssistantCore
       defer {
         emit(.refreshIndicator)
         if revision == layoutInputRevision { scheduleIdleExpiry() }
-        if result == .unverified, isLayout {
+        if result == .unverified {
           // A queued command must not turn an uncertain edit into another write.
           cancelLayoutWaiters()
         }
