@@ -370,11 +370,25 @@ struct TextReplacement {
   static func allowsRetype(role: String, bundle: String?) -> Bool {
     if acceptsFieldRole(role, hasSelectionRange: false) { return true }
     guard role == kAXWindowRole, let bundle else { return false }
-    return [
-      "com.github.wez.wezterm", "org.wezfurlong.wezterm", "com.apple.Terminal",
-      "com.googlecode.iterm2", "com.mitchellh.ghostty",
-    ].contains(bundle)
+    return retypeTerminals.contains(bundle)
   }
+
+  private static let retypeTerminals: Set = [
+    "com.github.wez.wezterm", "org.wezfurlong.wezterm", "com.apple.Terminal",
+    "com.googlecode.iterm2", "com.mitchellh.ghostty",
+  ]
+
+  package static func isTerminal(pid: pid_t) -> Bool {
+    isTerminal(bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+  }
+
+  static func isTerminal(bundle: String?) -> Bool {
+    guard let bundle else { return false }
+    return retypeTerminals.contains(bundle)
+      || ["net.kovidgoyal.kitty", "org.alacritty", "dev.warp.Warp-Stable"].contains(bundle)
+  }
+
+  public var isTerminal: Bool { Self.isTerminal(pid: pid) }
 
   /// Inspects focus and capability once. Only commands may test the source with a text read.
   public func inspectForCommand(selectionOnly: Bool = false, captureContext: Bool = false) -> (

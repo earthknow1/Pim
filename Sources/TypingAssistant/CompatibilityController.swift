@@ -26,6 +26,7 @@ import TypingAssistantCore
     return (status, value as? String)
   }
   var selectedRange: (AXUIElement) -> NSRange? = { AccessibilityText.selectedRange(of: $0) }
+  var isTerminal: (pid_t) -> Bool = { AccessibilityText.isTerminal(pid: $0) }
   var keyboardID: () -> String? = { Keyboard.currentID }
   var selectKeyboard: (String) -> Bool = { Keyboard.select($0) }
   var modifiers: () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) }
@@ -215,6 +216,9 @@ extension NSPasteboard: CompatibilityPasteboard {
     let targetKeyboard =
       settings.switchesKeyboardForManual ? converted.sourceLayout?.opposite.rawValue : nil
     guard Command.acceptsReplacement(result) else { return .failed }
+    guard !environment.isTerminal(pid) || Command.acceptsTerminalText(result) else {
+      return .unconvertibleSelection
+    }
     guard selectionFallbackIsCurrent(token, pid: pid), pasteboard.changeCount == copiedCount
     else { return .stale }
     guard let write = pasteboard.writeString(result, replacing: copiedCount) else {

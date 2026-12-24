@@ -1152,6 +1152,36 @@ func sessionUndoCancelsAIImmediately(action: ShortcutAction) async throws {
   #expect(term.statuses.last == CommandStatus.noInsertionPoint.message)
 }
 
+/// A terminal can expose its output as selected text, but writes land at the prompt.
+@Test(
+  arguments: [
+    ("ำแ้น นืำ\nำแ้น ะไน\n", nil), ("ำแ้น นืำ\r", nil), ("ำแ้น นืำ", "echo one"),
+  ] as [(String, String?)], [true, false])
+@MainActor func terminalPromptReceivesOnlyOneLineConversions(
+  line: (output: String, prompt: String?), exposesSelection: Bool
+) async {
+  let h = SessionHarness(line.output, method: .keyboard)
+  defer { h.close() }
+  h.field.keyboardID = KeyboardLayout.thai.rawValue
+  h.clipboard.keyboardID = KeyboardLayout.thai.rawValue
+  h.field.isTerminal = true
+  h.clipboard.isTerminal = true
+  h.allowsClipboardFallback = true
+  h.clipboard.fallbackSelection = line.output
+  h.field.selectText(line.output)
+  if !exposesSelection { h.blocked = .noInsertionPoint }
+  var prompt = ""
+  h.field.keyboardEvents = { event in
+    if event.type == .keyDown { prompt += NSEvent(cgEvent: event)!.characters! }
+    return true
+  }
+  await h.perform(.layout)
+  #expect(prompt + h.clipboard.pastedText.joined() == line.prompt ?? "")
+  if line.prompt == nil {
+    #expect(h.statuses == [CommandStatus.unconvertibleSelection.message])
+  }
+}
+
 @Test @MainActor func retypeDoesNotRunForAutomaticDetectionOrAnUnreadableCopy() async {
   let h = SessionHarness("")
   defer { h.close() }
