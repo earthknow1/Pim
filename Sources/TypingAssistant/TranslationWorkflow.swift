@@ -171,6 +171,16 @@ enum TranslationReview {
     }
   }
 
+  /// Both words in this order inside one stretch. A regex retries every repeat of the first word.
+  private static func contains(
+    _ first: String, before last: String, in text: String, breakingAt isBreak: (Character) -> Bool
+  ) -> Bool {
+    text.split(whereSeparator: isBreak).contains { stretch in
+      guard let start = stretch.firstRange(of: first) else { return false }
+      return stretch[start.upperBound...].firstRange(of: last) != nil
+    }
+  }
+
   private static func cues(in text: String, thai: Bool) -> Cues {
     if thai {
       return Cues(
@@ -178,7 +188,8 @@ enum TranslationReview {
         waits: text.matches(
           of: /(?:กรุณา|โปรด|ต้อง|ให้|ขอให้|ช่วย|^|[\s\p{P}])รอ(?:ให้|การ|ผม|ฉัน|เรา|คุณ|ทาง|ลูกค้า|ผล|ยืนยัน)/
         ).count,
-        verification: text.contains(/จนกว่า.*ตรวจ|ตรวจ(?:สอบ)?[^.!?\n]*เสร็จ/),
+        verification: contains("จนกว่า", before: "ตรวจ", in: text, breakingAt: \.isNewline)
+          || contains("ตรวจ", before: "เสร็จ", in: text) { ".!?\n".contains($0) },
         conditions: text.matches(of: /หาก|ถ้า|เว้นแต่|ก็ต่อเมื่อ/).count)
     }
     let english = text.lowercased()
