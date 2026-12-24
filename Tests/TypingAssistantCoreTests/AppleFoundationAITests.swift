@@ -136,6 +136,16 @@ func onlyAnAnswerWithoutTheBodyCountsAsLost(source: String, output: String, lost
       == "<input>Keep</input>")
 }
 
+@Test(arguments: [
+  ("Hello.\n<input>", "สวัสดี", "Hello."), ("Hello.</input>", "สวัสดี", "Hello."),
+  ("<input>Hello.", "สวัสดี", "Hello."), ("Use <input> here", "ใช้ตรงนี้", "Use <input> here"),
+  ("ใช้แท็ก <input>", "Use the input tag", "ใช้แท็ก <input>"),
+  ("Keep </input>", "เก็บ </input>", "Keep </input>"),
+])
+func unwrapInputTagsDropsAStrayTagAtEitherEnd(output: String, source: String, expected: String) {
+  #expect(AppleFoundationAI.unwrapInputTags(from: output, source: source) == expected)
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["TA_AI_SMOKE"] == "1"))
 @MainActor func appleFoundationModelsRunsOnDeviceWithoutActivatingTheApp() async throws {
   _ = NSApplication.shared

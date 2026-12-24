@@ -199,7 +199,10 @@ import TypingAssistantCore
       return String(trimmed.dropFirst("<input>".count).dropLast("</input>".count))
         .trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    return output
+    // A single tag can also be left at one end. Text that mentions an input keeps every tag.
+    guard source.range(of: "input", options: .caseInsensitive) == nil else { return output }
+    let clean = trimmed.replacing(/^(?:<\/?input>\s*)+|(?:\s*<\/?input>)+$/, with: "")
+    return clean == trimmed ? output : clean
   }
 }
 
