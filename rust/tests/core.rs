@@ -52,7 +52,7 @@ fn model(alphabet: &[char], probabilities: &[f32], uniform: f32, folds_case: boo
     bytes
 }
 
-fn synthetic_engine() -> Engine {
+fn synthetic_models() -> (Vec<u8>, Vec<u8>) {
     let english: Vec<_> = ('!'..='~').filter(|c| !c.is_ascii_uppercase()).collect();
     let thai: Vec<_> = ('\u{e01}'..='\u{e5b}').collect();
     let english_probs: Vec<_> = english
@@ -77,11 +77,15 @@ fn synthetic_engine() -> Engine {
             }
         })
         .collect();
-    Engine::new(
-        &model(&english, &english_probs, -20.0, true),
-        &model(&thai, &thai_probs, -20.0, false),
-        "hello\nhelp\nworld\n",
+    (
+        model(&english, &english_probs, -20.0, true),
+        model(&thai, &thai_probs, -20.0, false),
     )
+}
+
+fn synthetic_engine() -> Engine {
+    let (english, thai) = synthetic_models();
+    Engine::new(&english, &thai, "hello\nhelp\nworld\n")
 }
 
 fn options() -> DetectionOptions {
@@ -433,6 +437,22 @@ fn thai_tail_cut_is_a_scalar_and_utf16_offset() {
     assert_eq!(found.range, utf16_range(2, 5));
     assert_eq!(found.converted, "user ");
     assert_eq!(fixture.span("กกีหำพ", true, None).unwrap().range.location, 2);
+}
+
+#[test]
+fn missing_word_list_stops_auto_but_not_manual_conversion() {
+    let (english, thai) = synthetic_models();
+    let typed = "l;ylfu ";
+    let ready = LayoutFixture::new(synthetic_engine());
+    assert!(ready.engine.available() && ready.detect(typed).is_some());
+    // An unreadable file arrives as empty text, a truncated one can keep a line break.
+    for words in ["", "\n"] {
+        let fixture = LayoutFixture::new(Engine::new(&english, &thai, words));
+        assert!(!fixture.engine.available());
+        assert!(fixture.detect(typed).is_none());
+        let span = fixture.span("prefix l;ylfu", false, None).unwrap();
+        assert_eq!(span.range, utf16_range(7, 6));
+    }
 }
 
 #[test]
