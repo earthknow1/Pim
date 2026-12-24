@@ -218,6 +218,14 @@ extension NSApplication {
     var appliedContent: NSAttributedString?
     var revealOnLayout: NSRange?
 
+    override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
+      guard let spoken = super.accessibilityAttributedString(for: range), let textStorage,
+        NSMaxRange(range) <= textStorage.length
+      else { return super.accessibilityAttributedString(for: range) }
+      return ResultComparison.namingChanges(
+        spoken, from: textStorage.attributedSubstring(from: range))
+    }
+
     override func layout() {
       super.layout()
       guard let change = revealOnLayout, !visibleRect.isEmpty else { return }
