@@ -2,7 +2,7 @@
 
 Issues and pull requests can be in Thai or English. เขียนเป็นภาษาไทยหรืออังกฤษก็ได้
 
-> **Please hold code until there is a licence.** None has been chosen yet, so there are no agreed terms for using what you send. Bug reports and ideas are welcome now. You can already build Pim and run its tests with the steps below. This note goes away when the README names a licence.
+> **Please hold code until there is a licence.** None has been chosen yet, so there are no agreed terms for using what you send. Bug reports and ideas are welcome now, and so is describing a fix in words in an issue. You can already build Pim and run its tests with the steps below. This note goes away when the README names a licence.
 
 For a new feature or a large change, open an issue first, so that nobody builds something that will not be merged.
 
@@ -10,7 +10,7 @@ For a new feature or a large change, open an issue first, so that nobody builds 
 
 | You have | You can work on | Start with |
 | --- | --- | --- |
-| Linux, or a Mac without Xcode | The Rust engine, which converts between keyboards and decides whether a word was typed on the wrong one | [Test the engine](#test-the-engine) |
+| Linux, or a Mac without Xcode | The Rust engine, which converts between keyboards and decides whether a word was typed on the wrong one. You can edit Swift too, but only the pull request's CI can build and test it | [Test the engine](#test-the-engine) |
 | A Mac with Xcode | Everything | [Build the app](#build-the-app) |
 
 Get the code. The clone is about 11 MB:
@@ -27,7 +27,7 @@ The language models (`*.lm`) are ordinary files in the repository. You do not ne
 ## Test the engine
 
 You need Python 3, a C compiler and current stable Rust from [rustup](https://rustup.rs), which includes `rustfmt` and `clippy`.
-There are no crates to download. Rust 1.101.0 is known to pass on Linux; the 1.85 named in `Cargo.toml` is out of date.
+There are no crates to download. Rust 1.101.0 is known to pass on Linux. Ignore the 1.85 minimum in `Cargo.toml`: it is too low.
 
 ```sh
 sh scripts/test-local.sh
@@ -44,6 +44,8 @@ While you work, you can run the Rust part alone:
 ```sh
 sh scripts/test-rust.sh
 ```
+
+Rust tests live in `rust/tests/core.rs`.
 
 ## Build the app
 
@@ -64,7 +66,9 @@ Everything it makes or downloads goes into `.build/`, `target/` and `dist/` in t
 To get a DMG as well, run `ALLOW_ADHOC_SIGNING=1 sh scripts/release.sh --no-install`.
 
 **Signing.** With `ALLOW_ADHOC_SIGNING=1`, macOS treats every build as a different app, and you have to grant Accessibility again each time.
+If Pim is already in the Accessibility list but does nothing, remove that entry and add the new build.
 If you have an Apple Development certificate in your Keychain, leave the variable out. The script finds the certificate and the permission survives rebuilds.
+Xcode can make one for you with an Apple Account: Settings → Accounts → Manage Certificates.
 
 **Do not run `scripts/release.sh` without `--no-install`.** That is the maintainer's install command: it quits the running Pim and replaces the copy in `/Applications`.
 
@@ -75,7 +79,7 @@ To undo what running Pim did to your Mac, follow [turning it off and removing it
 
 These tests open real windows, take keyboard focus and may switch your input source.
 **The easiest way is to let GitHub Actions run them.** A pull request, draft or not, runs the full set on macOS 26. Recent runs took about 20 to 30 minutes, and your first one may wait until the maintainer approves it.
-A Swift-only change made on Linux can rely on this too. Say so in the pull request.
+If you changed Swift on Linux, this is the only check there is, so say so in the pull request.
 
 | Command | What it does to your Mac |
 | --- | --- |

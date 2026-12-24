@@ -6,10 +6,11 @@
 
 Pim is a Mac menu bar app for people who type in both Thai and English and forget to switch.
 It also switches the keyboard to the right language, so you can keep typing.
-It can translate, rewrite and take dictation too.
+It can translate, rewrite and take dictation too, though [some of that needs a newer macOS](#what-else-it-does).
 
 - **Pim does not send your text off your Mac.** Everything runs on the machine, and there is no account.
-- **Made for macOS 14 or later**, with the ABC and Thai (Kedmanee) keyboards only, not U.S. or British. The automated tests run only on macOS 26 so far.
+- **Made for macOS 14 or later**, but the automated tests run only on macOS 26 so far. Nobody knows yet how well it works on older versions.
+- **Works with the ABC and Thai (Kedmanee) keyboards only**, not U.S. or British.
 - **There is no download yet.** For now you have to [build it from source](#install).
 
 [ภาษาไทย](README.md) · [Privacy](PRIVACY.en.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/earthknow1/Pim/issues)
@@ -73,12 +74,12 @@ cd Pim
 ALLOW_ADHOC_SIGNING=1 sh scripts/release.sh --no-install
 ```
 
+**Before the first launch, know this:** Pim makes the Caps Lock key respond faster across the whole Mac, and quitting does not restore it.
+If you do not want that, turn off **Reduce Caps Lock delay** in Settings → General.
+
 1. Open the DMG in `dist/` and drag Pim to Applications.
 2. Open Pim, click **Allow** in the window that appears, and turn on Pim in the macOS Accessibility list.
 3. A practice window opens by itself. Type `l;ylfu` there and press ⇧⌫.
-
-**Before the first launch, know this:** Pim makes the Caps Lock key respond faster across the whole Mac, and quitting does not restore it.
-If you do not want that, turn off **Reduce Caps Lock delay** in Settings.
 
 `ALLOW_ADHOC_SIGNING=1` builds without an Apple certificate, so macOS asks for the Accessibility permission again after every build.
 [CONTRIBUTING.md](CONTRIBUTING.md#build-the-app) explains how to avoid that. To take Pim off your Mac, see [turning it off and removing it](PRIVACY.en.md#turning-it-off-and-removing-it).
@@ -92,17 +93,18 @@ If you do not want that, turn off **Reduce Caps Lock delay** in Settings.
 | Microphone | The first time you dictate | Listen while you are dictating |
 | Speech Recognition | Dictation on macOS before 26 | Transcribe with Apple's on-device recogniser |
 
-If you only want to fix keyboard mistakes, the first one is enough, unless macOS also asks for Input Monitoring. That one is for receiving key presses too.
+If you only want to fix keyboard mistakes, the first one is enough.
+If macOS also asks for Input Monitoring, allow it: Pim needs it to receive key presses.
 
 ## What Pim does with what you type
 
 Pim sees the keys you press in every app where it is on. It has to wait for its shortcuts, and because some apps do not let it read their text fields, it has to remember the last word itself.
 
 - **It remembers only what you typed since the last space.** Thai has no spaces between words, so that can be a whole sentence. It stays in memory and is dropped when you start a new word, click, switch app, or type nothing for 60 seconds.
-- **It reads the text field when you ask it to**, or after you pause if automatic correction is on: only the current line before the insertion point, up to 512 characters, or only what you selected.
+- **It reads the text field when you ask it to:** only the current line before the insertion point, up to 512 characters, or only what you selected. With automatic correction on, it reads each time you pause, to see whether a word is finished.
 - **It does not save your text to a file**, except words you add yourself to the exception list or the glossary.
-- **It does not send your text or your usage anywhere.** Pim itself goes online only when you click to download an optional model. macOS may fetch Apple's language files.
-- **It keeps usage counts and a diagnostic log on your Mac:** which command, in which app, when, and whether it worked. There is no text in them. The log is kept for 30 days, the counts until you clear them.
+- **It does not send your text or your usage anywhere.** Pim itself goes online only when you click to download an optional model. macOS may fetch Apple's language files, and Apple may record which app asked for which languages, but not the text.
+- **It keeps usage counts and a diagnostic log on your Mac:** which command, in which app, when, and whether it worked. There is no text in them. The log is kept for 30 days and cannot be turned off yet. The counts stay until you clear them.
 - **Password fields:** Pim stops when macOS says a field is for a password. If an app does not tell macOS, Pim cannot tell either.
 - **Clipboard:** in some apps Pim cannot read the text field directly. There, ⇧⌫ briefly copies and pastes through the clipboard and then puts back what you had. In that moment a clipboard history app, or your other Apple devices, may pick up the text.
 
@@ -113,11 +115,11 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 
 - The app is not notarised by Apple.
 - It has been tried in real use on one Mac only, the developer's. The automated tests run only on macOS 26. Nobody knows yet how well it works on macOS 14, macOS 15 or Intel Macs.
-- Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel. To see whether the field you are in works, look at the dot beside the P in the menu bar: green means Pim can edit it.
+- Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel. To see whether the field you are in works, look at the dot beside the P in the menu bar: green means Pim can edit it. Grey means it is not supported, so do not press ⇧⌫ on text you care about.
 - Where Pim cannot find the insertion point, as in some terminal apps, a fix may delete the wrong characters and cannot be undone.
 - The U.S., British and Thai Pattachote keyboards do not work yet.
 - Automatic correction can guess short words wrong, such as `ทำ` and `me`.
-- Settings and menus are in Thai and English. The floating windows are in English only. The detailed [user guide](docs/guide.md) and most design notes are in Thai only.
+- Settings and menus follow your Mac's language, Thai or English, and you can switch in Settings. The floating windows are in English only. The detailed [user guide](docs/guide.md) and most design notes are in Thai only.
 
 **Next:** a new version of automatic correction that can show a suggestion first is being designed. It is not in this version.
 

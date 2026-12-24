@@ -16,9 +16,13 @@
 บอกรุ่นของ Pim รุ่นของ macOS และขั้นตอนที่ทำให้เกิด ใช้ข้อความสมมติ ไม่ต้องส่งข้อความหรือรหัสผ่านจริงมา
 
 ตอนนี้แก้ให้เฉพาะโค้ดล่าสุดใน `main` และยังรับปากเวลาตอบกลับไม่ได้
-Pim ไม่มีระบบแจ้งรุ่นใหม่ในแอป ถ้าอยากรู้เมื่อมีการแก้ ให้กด **Watch → Custom → Releases** บน GitHub
 
-สิ่งที่ควรรู้: Pim ไม่ได้อยู่ใน App Sandbox ของ macOS
+หน้า Releases ยังไม่มีไฟล์ ถ้าสร้างแอปเอง ต้องดึงโค้ดล่าสุดแล้วสร้างใหม่จึงจะได้ตัวที่แก้แล้ว
+เมื่อมีไฟล์ให้ดาวน์โหลด Pim ก็ยังไม่แจ้งรุ่นใหม่ในแอป ให้กด **Watch → Custom → Releases** บน GitHub เพื่อรับแจ้ง
+
+สิ่งที่ควรรู้:
+
+- **App Sandbox** ซึ่งจำกัดว่าแอปแตะไฟล์อะไรได้บ้าง Pim ไม่ได้ใช้ macOS จึงไม่ได้กันให้ Pim แตะได้แค่ไฟล์ของตัวเอง
 
 # Reporting a security problem
 
@@ -36,6 +40,10 @@ What matters most:
 Include the Pim version, the macOS version and the steps that cause it. Use made-up text. Do not send real messages or passwords.
 
 Only the latest code on `main` gets fixes at the moment, and there is no promised response time yet.
-Pim does not tell you about new versions. To hear about fixes, choose **Watch → Custom → Releases** on GitHub.
 
-Worth knowing: Pim does not run in the macOS App Sandbox.
+There is nothing in Releases yet. If you built Pim yourself, pull the latest code and build again to get a fix.
+Once there are downloads, Pim will still not tell you about new versions. Choose **Watch → Custom → Releases** on GitHub to hear about them.
+
+Worth knowing:
+
+- **App Sandbox** limits which files an app can touch. Pim does not use it, so macOS does not keep it to its own files.
