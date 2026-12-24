@@ -73,6 +73,9 @@ private let chat = SecureInputOrigin.App(
   // A terminal asks for passwords and keeps Secure Input on without a password field.
   #expect(password(.success, .noValue, bundle: "com.apple.Terminal"))
   #expect(password(.success, .noValue, bundle: "com.googlecode.iterm2"))
+  for bundle in ["net.kovidgoyal.kitty", "org.alacritty", "dev.warp.Warp-Stable"] {
+    #expect(password(.success, .noValue, bundle: bundle))
+  }
 }
 
 @Test @MainActor func nothingIsAskedWhileTheKeyboardIsFree() {

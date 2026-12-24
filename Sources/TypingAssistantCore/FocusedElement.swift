@@ -175,7 +175,7 @@ import Foundation
     bundle: String?, focus: () -> Answer, subrole: (AXUIElement) -> Answer
   ) -> Bool {
     // A terminal asks for passwords and keeps Secure Input on without a password field.
-    if AccessibilityText.allowsRetype(role: kAXWindowRole, bundle: bundle) { return true }
+    if AccessibilityText.isTerminal(bundle: bundle) { return true }
     let absent: [AXError] = [.noValue, .attributeUnsupported]
     let focus = focus()
     guard focus.status == .success, let field = focus.value,
