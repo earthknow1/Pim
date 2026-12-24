@@ -683,6 +683,13 @@ extension View {
     keyboardMode = panel.isKeyWindow && !isMenu ? .editor : nil
   }
 
+  /// A new listener has lost the panel's keys. A chooser without them must not stay open, because
+  /// its Return would replace the selected text in the app behind it.
+  func listenerRestarted() {
+    targetChanged()
+    if isMenu && keyboardMode == nil { hide() }
+  }
+
   func windowDidBecomeKey(_ notification: Notification) {
     if isVisible && !isMenu { keyboardMode = .editor }
   }

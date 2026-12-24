@@ -1722,6 +1722,131 @@ func disabledTapStaysOffWithoutPermission(event: CGEventType, allowed: Bool) asy
   #expect(starts == 4 && running && !monitor.paused)
 }
 
+@Test @MainActor func inputRecoveryRestartsAListenerThatEndedWithoutANotice() {
+  let monitor = simulatedInputMonitor()
+  var recovery = InputRecovery()
+  var running = false
+  var starts = 0
+  var refused = false
+  var works = true
+  var trusted = true
+  func recover(_ trigger: InputRecovery.Trigger) -> String? {
+    recovery.enable(monitor, on: trigger, trusted: trusted, running: running, bundle: nil) {
+      starts += 1
+      running = works && !refused
+      return !refused
+    } stop: {
+      running = false
+    }
+  }
+  /// The listener ends while the permission stays, then the poll runs every second.
+  func pollAfterItEnds() -> [String?] {
+    running = false
+    return (0..<4).map { _ in recover(.poll) }
+  }
+
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  #expect(starts == 1)
+
+  // One that is only off between two polls comes back by itself.
+  running = false
+  #expect(recover(.poll) == nil)
+  running = true
+  #expect(recover(.poll) == nil)
+  #expect(starts == 1)
+
+  // Every end gets one new start.
+  for restart in 2...3 {
+    #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+    #expect(starts == restart && running)
+  }
+
+  // A listener that starts but does not work is not started again every second.
+  works = false
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 4)
+
+  // Neither is a refused one. The menu offers Try again.
+  works = true
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  refused = true
+  #expect(pollAfterItEnds() == [nil, S.stopped.s, nil, nil])
+  #expect(starts == 6)
+
+  // Pause keeps the listener off until the user resumes.
+  refused = false
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  monitor.paused = true
+  #expect(pollAfterItEnds() == [nil, nil, nil, nil])
+  #expect(starts == 7 && monitor.paused)
+  #expect(recover(.request) == S.ready.s)
+  #expect(starts == 8 && !monitor.paused)
+
+  // A listener can end before the first poll sees it work.
+  recovery = InputRecovery()
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 9)
+
+  // Neither a long time without permission nor a long pause uses up the new start.
+  running = false
+  trusted = false
+  #expect((0..<5).allSatisfy { _ in recover(.poll) == nil })
+  trusted = true
+  #expect(recover(.poll) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 11)
+  monitor.paused = true
+  #expect(pollAfterItEnds() == [nil, nil, nil, nil])
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 13)
+
+  // Try again after a failed start gives a new one too.
+  refused = true
+  #expect(pollAfterItEnds() == [nil, S.stopped.s, nil, nil])
+  refused = false
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 16)
+}
+
+@Test @MainActor func aNewListenerClosesAChooserWhoseReturnWouldReachTheEditor() throws {
+  launchTestApp()
+  let visible = try #require(NSScreen.main?.visibleFrame)
+  let anchor = AIResultAnchor(position: .topCenter, mouse: .zero, selection: nil, visible: visible)
+  let monitor = simulatedInputMonitor()
+  let model = QuickInputModel { _, _, _ in .failure(.unavailable) }
+  let quick = QuickActionsWindow(model: model, panel: makeTestPanel())
+  defer { quick.hide() }
+  quick.onModeChange = { monitor.quickMode = $0 }
+  func returnReachesTheEditor() throws -> Bool {
+    let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+    key.flags = []
+    return monitor.handle(.keyDown, key) != nil
+  }
+  /// What `InputRecovery` and `InputMonitor.start` do around a new event tap.
+  func restartTheListener() {
+    monitor.activateApp(enabled: true)
+    monitor.stop()
+    quick.listenerRestarted()
+  }
+
+  quick.show(
+    preferred: .quickActions, selection: .init(text: "Original", writable: nil), anchor: anchor)
+  #expect(try quick.isMenu && !returnReachesTheEditor())
+  restartTheListener()
+  #expect(try !quick.isVisible && returnReachesTheEditor())
+
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  model.edit("Keep this draft")
+  restartTheListener()
+  #expect(quick.isVisible && model.text == "Keep this draft")
+}
+
 @Test @MainActor func resumeRestoresCapsLockChangedWhilePaused() async throws {
   let restore = preserveDefaults(["shortcut.layout"])
   defer { restore() }

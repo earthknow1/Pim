@@ -220,6 +220,9 @@ import TypingAssistantCore
       || commands.hasTypingRun || commands.hasCandidate || commands.hasSmartFixTarget
   }
 
+  /// A running command can start to need validation between two `onActiveWorkChange` calls.
+  var mayNeedContextValidation: Bool { operation != nil || needsContextValidation }
+
   /// A typing run is an ordinary draft. Only an in-flight command needs to finish first.
   func prepareForVoice() -> Bool {
     guard operation == nil else { return false }

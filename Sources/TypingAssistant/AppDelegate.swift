@@ -8,6 +8,8 @@ import notify
 @MainActor struct InputRecovery {
   enum Trigger { case request, poll }
   private var wasTrusted = false
+  /// Polls in a row that found no working listener although Pim should hear the keys.
+  private var missedPolls = 0
 
   /// `AXIsProcessTrusted` can stay true after a revoke, so a new grant may not look like a change.
   mutating func retryOnNextPoll() { wasTrusted = false }
@@ -20,11 +22,20 @@ import notify
     if trigger == .poll {
       let previous = wasTrusted
       wasTrusted = trusted()
-      if !wasTrusted, running() {
+      let runs = running()
+      if !wasTrusted, runs {
         stop()
         return S.needsAccessibility.s
       }
-      guard !previous, wasTrusted, !input.paused, !running() else { return nil }
+      // Time without permission or on pause must not use up the one new start.
+      let expected = previous && wasTrusted && !input.paused
+      missedPolls = runs || !expected ? 0 : missedPolls + 1
+      // macOS can end a listener without telling Pim, but one that was only slow comes back by
+      // itself. Try only once, so that a start that does not help is not repeated every second.
+      let ended = missedPolls == 2
+      guard wasTrusted, !input.paused, !runs, !previous || ended else { return nil }
+    } else {
+      missedPolls = 0
     }
 
     let bundle = bundle()
@@ -115,7 +126,7 @@ import notify
 
   private let field = AccessibilityText()
   private let input: InputMonitor
-  private var voiceStatus: VoiceStatus?
+  private var voiceStatus: VoiceStatus? { didSet { contextCheck.update() } }
   private lazy var voicePanel = VoiceStatusPanel()
   private let voiceField = AccessibilityText(forDictation: true)
   private lazy var voiceUnderline = VoiceUnderline()
@@ -164,6 +175,12 @@ import notify
   private var indicatorState: MenuBarIcon?
   private var darkMenuBar = false
   private var timers: [Timer] = []
+  private lazy var contextCheck: RepeatingCheck = RepeatingCheck(
+    every: 0.15,
+    while: { [weak self] in
+      guard let self else { return false }
+      return voiceStatus != nil || session.mayNeedContextValidation
+    }, check: { [weak self] in self?.validateContext() })
   private var workspaceObservers: NotificationObservers?
   private var keyboardObserver: NotificationObservers?
   private lazy var appKeyboard = AppKeyboardSession(
@@ -186,6 +203,7 @@ import notify
     emit: { [weak self] in self?.present($0) },
     onActiveWorkChange: { [weak self] in
       self?.input.hasActiveSessionWork = $0
+      self?.contextCheck.update()
       self?.refreshCommandRouting()
     },
     diagnose: { $0.record() },
@@ -429,9 +447,6 @@ import notify
         Task { await DiagnosticLog.shared.maintain() }
       },
       Timer.scheduledTimer(
-        timeInterval: 0.15, target: self, selector: #selector(validateContext(_:)), userInfo: nil,
-        repeats: true),
-      Timer.scheduledTimer(
         timeInterval: 1, target: self, selector: #selector(pollIndicator(_:)), userInfo: nil,
         repeats: true),
     ]
@@ -451,7 +466,7 @@ import notify
     }
   }
 
-  @objc private func validateContext(_ timer: Timer) {
+  private func validateContext() {
     if voiceStatus != nil {
       if canDictate {
         FocusedElement.withInputBudget { voice.validateContext() }
@@ -1003,6 +1018,7 @@ import notify
         stop: stopInput)
     else { return "" }
     appKeyboard.start(in: input.activeBundle)
+    quickActions.listenerRestarted()
     relabelMenu()
     logLifecycle()
     return status
@@ -1254,6 +1270,7 @@ import notify
     CapsLockDelay.stopObserving()
     input.stop()
     session.invalidate()
+    contextCheck.stop()
     for timer in timers { timer.invalidate() }
     workspaceObservers = nil
     keyboardObserver = nil
