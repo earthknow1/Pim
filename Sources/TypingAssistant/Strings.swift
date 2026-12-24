@@ -116,7 +116,7 @@ enum S {
     "ทำคำสั่งนี้ไม่สำเร็จ ข้อความยังเหมือนเดิม ลองอีกครั้ง",
     "The command failed. Your text wasn’t changed. Try again.")
   static let unverified = Localized(
-    "Pim ยืนยันผลไม่ได้ ตรวจข้อความก่อนลองใหม่ ครั้งนี้ใช้ Undo ของ Pim ไม่ได้",
+    "Pim ไม่แน่ใจว่าแก้ข้อความสำเร็จหรือไม่ ตรวจข้อความก่อนลองใหม่ ครั้งนี้ใช้ “คืนข้อความเดิม” ไม่ได้",
     "Pim couldn’t verify the edit. Check the text before retrying. Pim can’t undo this change.")
 
   // Settings sections and groups

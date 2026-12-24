@@ -104,8 +104,8 @@ extension SettingsView {
       if !model.ai {
         Text(
           Localized(
-            "คำสั่งด่วนและปุ่มลอยจะใช้ได้เมื่อเปิด AI",
-            "Enable AI to use Quick Actions and the floating button."
+            "คำสั่งด่วนและปุ่ม Pim จะใช้ได้เมื่อเปิด AI",
+            "Enable AI to use Quick Actions and the Pim button."
           ).s
         ).settingsDetail().accessibilityIdentifier("settings.aiDisabled")
       }

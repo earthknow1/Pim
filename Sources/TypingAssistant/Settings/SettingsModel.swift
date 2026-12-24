@@ -997,8 +997,8 @@ struct SettingsItem: Identifiable {
             "Show the Pim button when you drag to select"
           ).s,
           help: Localized(
-            "กดปุ่มลอยเพื่อแปลหรือเรียบเรียงใหม่",
-            "Click the floating button to translate or rewrite the selection."
+            "กดปุ่ม Pim เพื่อแปลหรือเรียบเรียงใหม่",
+            "Click the Pim button to translate or rewrite."
           ).s,
           keywords: [
             "floating button", "Writing Tools", "ปุ่มลอย", "Show floating selection button",
@@ -1103,7 +1103,7 @@ struct SettingsItem: Identifiable {
       }
       return [
         (modelItems[0].title, modelItems),
-        (Localized("ปุ่มลอยและผลลัพธ์", "Floating button & results").s, floating),
+        (Localized("ปุ่ม Pim และผลลัพธ์", "Pim button & results").s, floating),
         (Localized("ตัวเลือกข้อความ", "Text options").s, translationAndRewrite),
         (S.statusMessages.s, [noticeItem(.translation), noticeItem(.rewrite)]),
       ]
@@ -1300,8 +1300,8 @@ struct SettingsItem: Identifiable {
         ).s
       case .captureText:
         Localized(
-          "ลากครอบข้อความเพื่อคัดลอกได้แม้ปิด AI Mode",
-          "Drag to copy text, even with AI Mode off."
+          "ลากครอบข้อความบนจอเพื่อคัดลอก ใช้ได้แม้ปิดคำสั่ง AI",
+          "Drag over text on the screen to copy it. Works even with AI commands off."
         ).s
       case .translation:
         Localized("ถ้าไม่ได้เลือกข้อความ จะเปิดคำสั่งด่วน", "Opens Quick Actions if nothing is selected.").s
