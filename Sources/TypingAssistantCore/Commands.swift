@@ -831,7 +831,7 @@ extension TextAccess {
       return
     }
     guard let context = typingContext(), context.selection.length == 0 else {
-      contextChanged()
+      if missedLayoutRead { endCapture() } else { contextChanged() }
       return
     }
     if context.origin == undo?.after.context.origin { noteUndoTyping(text) }
@@ -856,8 +856,15 @@ extension TextAccess {
   }
 
   private func typingContext() -> TextContext? {
-    guard let layoutWrite, layoutWrite.submitted else { return field.context }
-    return layoutWrite.typingContext(field.context)
+    let context = field.context
+    guard let layoutWrite, layoutWrite.submitted, context != nil || !missedLayoutRead
+    else { return context }
+    return layoutWrite.typingContext(context)
+  }
+
+  /// An exhausted input budget cannot prove that focus moved. Readback still decides.
+  private var missedLayoutRead: Bool {
+    hasSubmittedLayout && FocusedElement.isInputQuery && FocusedElement.timedOutInCurrentBudget
   }
 
   private func startCapture(in context: TextContext, units: Int, queued: Int) -> TypingCapture {
@@ -928,6 +935,10 @@ extension TextAccess {
   public func contextChanged() {
     layoutWrite?.interrupt()
     invalidatePendingInput()
+    endCapture()
+  }
+
+  private func endCapture() {
     // Draining callbacks says nothing about which keys the editor has inserted. Keep only
     // the positions an interrupted prefix could still explain, even across a second queue.
     if let capture {
@@ -946,7 +957,7 @@ extension TextAccess {
   /// `checkingUndo` reads the field for the Undo record; callers poll it only while that is shown.
   public func validateContext(checkingUndo: Bool = true) {
     if let smartFixTarget, field.context != smartFixTarget.context { self.smartFixTarget = nil }
-    if hasSubmittedLayout, capture == nil { layoutWrite?.observe(field.context) }
+    if hasSubmittedLayout, capture == nil { _ = typingContext() }
     if let pending, !field.matches(pending) { contextChanged() }
     if checkingUndo { dropUndoUnlessHeld() }
     if let candidate, !field.matches(candidate.window) { self.candidate = nil }
@@ -960,7 +971,7 @@ extension TextAccess {
     guard let context = typingContext(), context.origin == origin,
       let next = capture?.following(context, ahead: ahead)
     else {
-      contextChanged()
+      if !missedLayoutRead { contextChanged() }
       return
     }
     capture = next

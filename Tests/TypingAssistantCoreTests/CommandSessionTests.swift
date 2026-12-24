@@ -197,6 +197,18 @@ import Testing
     }
   }
 
+  /// The app answers a focus query of this input step too late.
+  func withSlowFocus(_ work: () -> Void) {
+    FocusedElement.withInputBudget {
+      _ = FocusedElement.withTimeoutThresholds(command: .zero, input: .zero) {
+        FocusedElement.query(AXUIElementCreateApplication(999_993)) { .cannotComplete }
+      }
+      field.exposesContext = false
+      work()
+      field.exposesContext = true
+    }
+  }
+
   func waitUntil(_ ready: () -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(3))
     while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
@@ -5028,8 +5040,8 @@ func expiredUndoRecoversOnlyItsOwnArrowSelection(moved: Bool) async throws {
   #expect(h.text == (moved ? "x ไทย" : "prefix ไทยx"))
 }
 
-@Test(arguments: [false, true]) @MainActor
-func sessionAutoReadbackAfterTyping(beforePublication: Bool) async throws {
+@Test(arguments: [false, true], [nil, "key", "notice"]) @MainActor
+func sessionAutoReadbackAfterTyping(beforePublication: Bool, slow: String?) async throws {
   let h = SessionHarness("", method: .keyboard)
   defer { h.close() }
   var chunks = [String]()
@@ -5042,20 +5054,23 @@ func sessionAutoReadbackAfterTyping(beforePublication: Bool) async throws {
   h.type("wmp ", mode: "Auto")
   try await h.waitUntil { !chunks.isEmpty }
   func typeNextKey() {
-    h.session.typed("a", layout: .english, mode: "Auto", asynchronous: true)
+    let type = { h.session.typed("a", layout: .english, mode: "Auto", asynchronous: true) }
+    if slow == "key" { h.withSlowFocus(type) } else { type() }
   }
   if beforePublication { typeNextKey() }
   h.field.insert(try #require(chunks.first))
   h.field.insert("a")
   if !beforePublication { typeNextKey() }
-  h.session.textDidChange(valueChanged: true)
+  let notice = { h.session.textDidChange(valueChanged: true) }
+  if slow == "notice" { h.withSlowFocus(notice) } else { notice() }
   try await h.waitUntil { !h.events.isEmpty }
   #expect(chunks == ["ไทย "])
   #expect(h.text == "ไทย a")
   #expect(h.statuses == [CommandStatus.replaced.message])
   #expect(h.commands.hasUndo)
   #expect(!h.commands.canRepeatLayout)
-  #expect(h.commands.hasTypingRun)
+  // The key whose place could not be read starts no Typing run.
+  #expect(h.commands.hasTypingRun == (slow != "key"))
   #expect(h.keyboard == KeyboardLayout.thai.rawValue)
   h.field.useKeyboardTransport()
   await h.perform(.undo)
@@ -5853,6 +5868,22 @@ func onlyRealInputStopsAWriteThatReachedTheField(action: ShortcutAction, event: 
     #expect(h.commands.hasUndo == (action != .undo))
     #expect(!h.session.isWriting)
   }
+}
+
+@Test @MainActor func slowBackgroundReadDoesNotDisownASubmittedLayoutFix() async throws {
+  let h = SessionHarness("l;ylfu")
+  defer { h.close() }
+  h.field.replacementDelay = .milliseconds(60)
+  let work = h.session.handle(.layout, settings: .init())
+  try await h.waitUntil { h.field.replacementStarted }
+  // The app publishes the change but answers the notification's focus query too late.
+  h.withSlowFocus { h.session.textDidChange(valueChanged: true) }
+  await work.value
+  #expect(h.text == "สวัสดี")
+  #expect(h.statuses == [CommandStatus.replaced.message])
+  #expect(h.keyboard == KeyboardLayout.thai.rawValue)
+  await h.perform(.undo)
+  #expect(h.text == "l;ylfu")
 }
 
 @Test(arguments: [
