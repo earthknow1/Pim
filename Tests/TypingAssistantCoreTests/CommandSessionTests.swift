@@ -28,6 +28,7 @@ import Testing
   var copiedResult: String?
   var hiddenNotices: Set<ShortcutAction> = []
   var seenNotices: [String] = []
+  var announced: [String] = []
   var expiry: Timer?
   var prepareTarget: @MainActor () async -> Void = {}
   var targetReads = 0
@@ -92,6 +93,7 @@ import Testing
         case .showNotice(let text, _, _):
           notice = text
           seenNotices.append(text)
+        case .announce(let text): announced.append(text)
         case .hideNotice: notice = nil
         case .showQuickActions(let action, let selection, _, let onPresented):
           quickActions = (action, selection)
@@ -220,6 +222,21 @@ func sessionConvertsAndUndoesThroughTheSameInterface(method: ReplacementMethod) 
   await h.perform(.undo)
   #expect(h.text == "ก่อน wmp" && h.keyboard == KeyboardLayout.english.rawValue)
   #expect(h.statuses.last == CommandStatus.undone.message)
+}
+
+@Test @MainActor func aCorrectionWithoutANoticeIsStillAnnounced() async {
+  let h = SessionHarness("ก่อน wmp")
+  defer { h.close() }
+  await h.perform(.layout)
+  #expect(h.text == "ก่อน ไทย" && h.notice == nil)
+  #expect(h.announced == [CommandStatus.replaced.message])
+  // Undo shows a notice, which is announced on its own.
+  await h.perform(.undo)
+  #expect(h.notice != nil && h.announced.count == 1)
+  h.hiddenNotices.insert(.layout)
+  h.field.selectText("wmp")
+  await h.perform(.layout)
+  #expect(h.text == "ก่อน ไทย" && h.announced.count == 1)
 }
 
 @Test @MainActor func replaceSurvivesWhileTheResultPanelHasTheKeyboard() async {

@@ -77,6 +77,8 @@ import Testing
   let model = QuickInputModel { _, _, _ in .success(("Send the report.", "Local")) }
   let quick = QuickActionsWindow(model: model, panel: panel)
   defer { quick.hide() }
+  var said: [(text: String, interrupts: Bool)] = []
+  quick.onAnnounce = { said.append(($0, $1)) }
   quick.show(preferred: .rewrite, selection: nil, anchor: try topCenterTestAnchor())
   try await waitForQuickInput { panel.isKeyWindow }
   model.edit("send report")
@@ -85,6 +87,29 @@ import Testing
   try await waitForQuickInput {
     (panel.firstResponder as? NSTextView)?.accessibilityIdentifier() == "ai.result.text"
   }
+  #expect(
+    said.map(\.text) == [
+      Announcement.progress(.rewrite),
+      Announcement.answer("Send the report.", for: .rewrite, entersPanel: false),
+    ])
+  #expect(said.allSatisfy { !$0.interrupts })
+}
+
+@Test @MainActor func aFailedDraftInterruptsWithItsReasonOnce() async throws {
+  launchTestApp()
+  let model = QuickInputModel { _, _, _ in .failure(.modelFailed) }
+  let quick = QuickActionsWindow(model: model, panel: makeTestPanel())
+  defer { quick.hide() }
+  var said: [(text: String, interrupts: Bool)] = []
+  quick.onAnnounce = { said.append(($0, $1)) }
+  quick.show(preferred: .rewrite, selection: nil, anchor: try topCenterTestAnchor())
+  model.edit("send report")
+  model.run(.rewrite)
+  try await waitForQuickInput { model.phase == .failed }
+  model.changed()
+  model.changed()
+  #expect(said.count == 2 && said.last?.interrupts == true)
+  #expect(said.last?.text == model.error)
 }
 
 @Test @MainActor func tabReachesToneAndLanguageAndReturnStillRunsTheSelection() async throws {
@@ -95,7 +120,9 @@ import Testing
   defer { quick.hide() }
   var modes: [InputMonitor.QuickMode?] = []
   var steps: [String] = []
+  var said: [String] = []
   quick.onModeChange = { modes.append($0) }
+  quick.onAnnounce = { text, _ in said.append(text) }
   quick.keyboardReturned = { _ in steps.append("returned") }
   quick.onChoice = { action, selection, _, options in
     steps.append("\(action.rawValue) \(selection.text) \(options.tone.rawValue)")
@@ -104,7 +131,9 @@ import Testing
     preferred: .quickActions, selection: .init(text: "send report", writable: nil),
     anchor: try topCenterTestAnchor())
   #expect(!panel.isKeyWindow && modes.last == .menu)
+  #expect(said == [Announcement.chooser(model.action, needsTarget: false)])
   quick.handle(.left)
+  #expect(said.last == ShortcutAction.rewrite.title)
   quick.handle(.enter)
   try await waitForQuickInput { panel.isKeyWindow }
   #expect(quick.isMenu && modes.last == .editor)
@@ -136,6 +165,26 @@ import Testing
   try type(36, "\r", in: panel)
   try await waitForQuickInput { chosen != nil }
   #expect(chosen?.target == .thai)
+}
+
+@Test @MainActor func progressAndAnswersReachVoiceOverFromTheRealApp() async throws {
+  let restore = preserveDefaults(["appLanguage", "shortcut.rewrite"])
+  defer { restore() }
+  UserDefaults.standard.removeObject(forKey: "shortcut.rewrite")
+  Preferences.setLanguage(.english)
+  launchTestApp()
+  var said: [(text: String, interrupts: Bool)] = []
+  let delegate = AppDelegate(messages: MessageLog(announce: { said.append(($0, $1)) }))
+  defer {
+    delegate.present(.hideAIResult)
+    delegate.settingsWindow.window.close()
+  }
+  // The app wires its panels when it finishes launching. Only the notices are wired here.
+  let anchor = try topCenterTestAnchor()
+  delegate.present(.showAIProgress(.rewrite, anchor: anchor, progress: AIRequestProgress()))
+  delegate.present(.announce("Replaced"))
+  #expect(said.map(\.text) == ["Rewriting", "Replaced"])
+  #expect(said.allSatisfy { !$0.interrupts })
 }
 
 @Test @MainActor func everyFloatingControlHasAName() async throws {

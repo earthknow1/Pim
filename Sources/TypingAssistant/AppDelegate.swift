@@ -101,6 +101,7 @@ import TypingAssistantCore
         action, settings: Settings(ai: options), anchor: anchor, invocation: .choice(selection))
     }
     window.keyboardReturned = { [weak self] in await self?.keyboardReturns(to: $0) }
+    window.onAnnounce = { [weak self] in self?.messages.say($0, interrupts: $1) }
     return window
   }()
   private var selectionRefresh: Task<Void, Never>?
@@ -310,6 +311,7 @@ import TypingAssistantCore
       guard input?.allowsCommand(action) == true, shortcut != .unassigned else { return nil }
       return shortcut.label(thai: false)
     }
+    resultWindow.onAnswer = { [weak self] in self?.announce($0) }
     resultWindow.onKeyboardChange = { [weak self] hasKeyboard in
       guard let self else { return }
       input.resultHasKeyboard = hasKeyboard
@@ -762,6 +764,7 @@ import TypingAssistantCore
     }
     trace.end(.permissionGranted)
     dismissSelectionButton()
+    defer { if screenshot.isActive { messages.say(Announcement.capture(copying: copying)) } }
     if copying {
       quickActions.releaseMenuKeys()
       screenshot.start(
@@ -1079,6 +1082,7 @@ import TypingAssistantCore
     case .showNotice(let text, let kind, let anchor):
       messages.post(text, kind)
       showNotice(text, anchor: anchor)
+    case .announce(let text): messages.say(text)
     case .hideNotice: notice = nil
     case .showQuickActions(let action, let selection, let anchor, let onPresented):
       dismissSelectionButton()
@@ -1091,6 +1095,7 @@ import TypingAssistantCore
       }
     case .showAIProgress(let action, let anchor, let progress):
       messages.clear()
+      messages.say(Announcement.progress(action))
       dismissSelectionButton()
       resultWindow.showProgress(action, anchor: anchor, progress: progress)
       refreshCommandRouting()
@@ -1115,6 +1120,19 @@ import TypingAssistantCore
         self?.refreshIndicator()
       }
     }
+  }
+
+  private func announce(_ result: CommandSession.AIResult) {
+    if let error = result.inlineError {
+      messages.say(error, interrupts: true)
+      return
+    }
+    messages.say(
+      Announcement.answer(
+        result.text, for: result.action, use: result.repeatUses,
+        shortcut: input.allowsCommand(result.command)
+          ? Preferences.shortcut(result.command) : .unassigned,
+        entersPanel: !resultWindow.hasKeyboard))
   }
 
   /// Pim confirms the selection before it writes. An app that just got its keyboard back needs a

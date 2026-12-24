@@ -107,6 +107,8 @@ import TypingAssistantCore
 
   enum Effect {
     case showNotice(String, NoticeKind, anchor: AIResultAnchor?)
+    /// The change is plain to see, so only VoiceOver is told.
+    case announce(String)
     case hideNotice
     case showQuickActions(
       ShortcutAction, selection: QuickSelection?, anchor: AIResultAnchor?,
@@ -1031,6 +1033,8 @@ import TypingAssistantCore
           } else {
             showNotice(result.message, .done, anchor: anchor)
           }
+        } else if regularNotices {
+          emit(.announce(result.message))
         }
         if !regularNotices { dismissNotice() }
       } else if result == .cancelled {

@@ -386,6 +386,8 @@ extension View {
   var clipboardBusy: () -> Bool = { false }
   /// Waits until the other app reports its selection again.
   var keyboardReturned: @MainActor (CommandSession.QuickSelection) async -> Void = { _ in }
+  var onAnnounce: (_ text: String, _ interrupts: Bool) -> Void = { _, _ in }
+  private var announced: String?
   /// The user moved the keyboard into the chooser. Until then the other app keeps it.
   private var menuHasKeyboard = false
 
@@ -522,9 +524,43 @@ extension View {
     resize()
     if compact {
       keyboardMode = .menu
+      announceChooser()
     } else {
       focusDraft()
     }
+  }
+
+  private func announceChooser() {
+    onAnnounce(
+      Announcement.chooser(
+        model.action, needsTarget: model.needsTranslationTarget && model.options.target == nil),
+      false)
+  }
+
+  /// Say each new state once. The panel redraws more often than it changes.
+  private func announceState() {
+    guard isVisible else { return }
+    let id = model.progress.id
+    let state: (key: String, text: String, interrupts: Bool)? =
+      switch model.phase {
+      case .editing: model.error.map { ("error \($0)", $0, true) }
+      case .reading: ("reading", Announcement.reading, false)
+      case .generating: ("progress \(id)", Announcement.progress(model.action), false)
+      case .failed: ("failed \(id)", model.error ?? "", true)
+      case .ready:
+        if let error = model.error {
+          ("error \(id)", error, true)
+        } else {
+          (
+            "answer \(id)",
+            Announcement.answer(
+              model.answer?.text ?? "", for: model.action, entersPanel: !panel.isKeyWindow), false
+          )
+        }
+      }
+    guard state?.key != announced else { return }
+    announced = state?.key
+    if let state { onAnnounce(state.text, state.interrupts) }
   }
 
   /// Tone, target language and Rewrite after translating have no key of their own.
@@ -543,6 +579,7 @@ extension View {
   }
 
   private func scheduleResize() {
+    announceState()
     if let id = model.suspendedTranslationID, id == mountedResultID, translationReading == nil,
       let position = PanelReadingPosition(resultScroll)
     {
@@ -669,6 +706,7 @@ extension View {
     focusRequest = nil
     editingLayout = nil
     wasWorking = false
+    announced = nil
     if menuHasKeyboard, panel.isKeyWindow { NSApp.returnKeyboardUnlessPanelOpens() }
     menuHasKeyboard = false
     selection = nil
@@ -706,6 +744,7 @@ extension View {
     case .left, .right:
       guard model.phase == .editing else { return }
       model.action = key == .left ? .rewrite : .translation
+      onAnnounce(model.action.title, false)
     case .confirm:
       if model.phase == .editing || model.phase == .failed { choose(model.action) }
     }
@@ -718,6 +757,7 @@ extension View {
         panel.orderFrontRegardless()
         if !panel.isKeyWindow {
           keyboardMode = .menu
+          announceChooser()
         }
       } else {
         focusDraft()

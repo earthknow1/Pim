@@ -21,27 +21,23 @@ enum NoticeKind: Equatable {
   }
 
   private(set) var latest: Entry?
-  private let announce: @MainActor (String) -> Void
+  private let announce: @MainActor (_ text: String, _ interrupts: Bool) -> Void
 
-  init(announce: @escaping @MainActor (String) -> Void = MessageLog.speak) {
+  init(
+    announce: @escaping @MainActor (_ text: String, _ interrupts: Bool) -> Void = Announcement.post
+  ) {
     self.announce = announce
   }
 
+  /// Only a problem may cut off what VoiceOver is reading, such as the words being typed.
   func post(_ text: String, _ kind: NoticeKind) {
     latest = kind == .problem ? Entry(text: text, time: Date()) : nil
-    announce(text)
+    say(Announcement.spoken(text), interrupts: kind == .problem)
   }
+
+  /// Read aloud only. Nothing is shown and nothing is kept for the menu.
+  func say(_ text: String, interrupts: Bool = false) { announce(text, interrupts) }
 
   /// A new command makes the last problem old news.
   func clear() { latest = nil }
-
-  /// Notices never take focus, so VoiceOver would otherwise pass over them.
-  static func speak(_ text: String) {
-    guard let app = NSApp else { return }
-    NSAccessibility.post(
-      element: app.mainWindow ?? app, notification: .announcementRequested,
-      userInfo: [
-        .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
-      ])
-  }
 }

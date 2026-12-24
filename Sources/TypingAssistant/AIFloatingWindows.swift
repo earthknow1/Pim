@@ -820,6 +820,8 @@ private struct ResultMoreMenu: NSViewRepresentable {
   private var menuTracking: NotificationObservers?
   var onRewrite: (UUID, RewriteTone) -> Void = { _, _ in }
   var onBackToTranslation: () -> Void = {}
+  /// A new answer, or a new problem with the one that is shown.
+  var onAnswer: (CommandSession.AIResult) -> Void = { _ in }
   var onKeyboardChange: (Bool) -> Void = { _ in }
   /// Waits until the other app reports its selection again.
   var keyboardReturned: @MainActor () async -> Void = {}
@@ -1022,6 +1024,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
     let errorChanged = viewModel.inlineError != result.inlineError
     if result.id != lastAnswerID || (errorChanged && result.inlineError != nil) {
       raiseForSelection()
+      onAnswer(result)
     }
     if !result.rewriteOfTranslation, translationReview?.id != result.id {
       translationReview = nil

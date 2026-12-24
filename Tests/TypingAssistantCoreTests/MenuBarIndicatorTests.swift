@@ -303,7 +303,7 @@ import TypingAssistantCore
   let capture = CaptureText(pasteboard: board)
   var spoken: [String] = []
   let delegate = AppDelegate(
-    captureText: capture, messages: MessageLog(announce: { spoken.append($0) }))
+    captureText: capture, messages: MessageLog(announce: { text, _ in spoken.append(text) }))
   defer {
     delegate.present(.hideNotice)
     delegate.settingsWindow.window.close()
