@@ -311,6 +311,7 @@ import os
   private let voiceShortcuts: @MainActor () -> VoiceShortcuts?
   private nonisolated let secureInputEnabled: @Sendable () -> Bool
   private let readCapsLock: @MainActor () -> Bool
+  private let keyboardID: @MainActor () -> String?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
   private var appObservers: NotificationObservers?
 
@@ -355,6 +356,7 @@ import os
     readCapsLock: @escaping @MainActor () -> Bool = {
       CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
     },
+    keyboardID: @escaping @MainActor () -> String? = { Keyboard.currentID },
     restoreCapsLock: @escaping @Sendable (Bool) -> Void = { enabled in
       DispatchQueue.global(qos: .userInteractive).async { CapsLockDelay.restoreLock(enabled) }
     }
@@ -363,6 +365,7 @@ import os
     self.isOwnAppFrontmost = isOwnAppFrontmost
     self.voiceShortcuts = voiceShortcuts
     self.readCapsLock = readCapsLock
+    self.keyboardID = keyboardID
     self.restoreCapsLock = restoreCapsLock
     stateLock = OSAllocatedUnfairLock(initialState: TapState())
     refreshState(resetCapsLock: true)
@@ -932,7 +935,11 @@ import os
   private func deliverTyping(_ event: CGEvent, mode: String) {
     // Unsupported layouts and empty translations still consume their place in the queue.
     defer { if pendingTypingUnits == 0 { onTypingQueueDrained() } }
-    guard let layout = Keyboard.currentID.flatMap(KeyboardLayout.init(rawValue:)) else { return }
+    guard let layout = keyboardID().flatMap(KeyboardLayout.init(rawValue:)) else {
+      // Text that Pim cannot follow now sits after the Typing run.
+      onInvalidate()
+      return
+    }
     let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags
     let translated =
