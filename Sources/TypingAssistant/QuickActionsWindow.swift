@@ -484,6 +484,8 @@ extension View {
       guard hasContent else { return hide() }
     }
     isSetAside = true
+    // A hidden panel is not told that its menu closed.
+    picking = false
     keyboardMode = nil
     panel.hideImmediately()
   }

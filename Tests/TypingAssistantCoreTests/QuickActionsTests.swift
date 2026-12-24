@@ -776,6 +776,27 @@ func cancellingTheNextScreenshotReturnsTheEarlierAnswer(stillTranslating: Bool) 
   #expect(!window.isVisible && model.answer == nil)
 }
 
+@Test @MainActor func aDraftSetAsideWithAMenuOpenGetsTheKeyboardBack() throws {
+  launchTestApp()
+  let model = QuickInputModel(generate: { _, _, _ in .success(("answer", "Local")) })
+  let panel = makeTestPanel()
+  let window = QuickActionsWindow(model: model, panel: panel)
+  defer { window.hide() }
+  #expect(window.show(preferred: .translation, selection: nil, anchor: try topCenterTestAnchor()))
+  model.edit("A draft")
+  var mode: InputMonitor.QuickMode?
+  window.onModeChange = { mode = $0 }
+  NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil)
+  #expect(mode == .picking)
+  window.setAside(stoppingWork: true)
+  NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil)
+  #expect(mode == nil && !window.isVisible)
+  window.bringBack()
+  panel.orderFrontRegardless()
+  window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: panel))
+  #expect(mode == .editor)
+}
+
 @Test @MainActor func anUnfinishedScreenshotDoesNotComeBackAsAnEmptyPanel() async throws {
   launchTestApp()
   let image = try #require(NSBitmapImageRep(data: try sampleImage())?.cgImage)
