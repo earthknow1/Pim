@@ -153,6 +153,8 @@ enum QuickInput {
   /// Only text or an image the user typed, pasted or chose to edit needs protection.
   /// A screen area or a selection can be read again.
   private(set) var isUserInput = false
+  /// False while the draft is exactly one paste, which the next paste may replace.
+  private(set) var hasTypedText = false
   private(set) var image: CGImage?
   private(set) var isScreenshot = false
   private(set) var answer: CommandController.AIResponse? {
@@ -247,6 +249,7 @@ enum QuickInput {
 
   func edit(_ value: String, byUser: Bool = true) {
     isUserInput = byUser
+    hasTypedText = byUser
     cancelPendingWork()
     retry = nil
     translationBeforeRewrite = nil
@@ -285,6 +288,7 @@ enum QuickInput {
     self.image = image
     isScreenshot = screenshot
     edit(value, byUser: !screenshot)
+    hasTypedText = false
   }
 
   func translateScreenshot(_ image: CGImage, bundle: String? = nil) {

@@ -742,11 +742,15 @@ extension View {
     if model.phase == .generating && model.suspendedTranslationID == nil {
       focusRequest = .failedPaste
     }
+    // The first paste gives focus back to the commands, so a second one finds the editor inactive.
+    let insertsIntoDraft =
+      editor === panel.firstResponder
+      || (model.phase == .editing && model.hasTypedText && editor?.string == model.text)
     model.beginPaste()
     do {
       guard !clipboardBusy() else { throw QuickInput.Failure.busy }
       let input = try QuickInput.read(pasteboard())
-      if case .text(let value) = input, let editor, editor === panel.firstResponder,
+      if case .text(let value) = input, let editor, insertsIntoDraft,
         !editor.string.isEmpty, editor.selectedRange().length < editor.string.utf16.count
       {
         editor.insertText(value, replacementRange: editor.selectedRange())
