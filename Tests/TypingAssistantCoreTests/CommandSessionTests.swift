@@ -5610,6 +5610,28 @@ func dismissDuringSelectionLookupNeverStartsWork(action: ShortcutAction, selecte
   #expect(h.aiResult?.canReplace == false && !h.field.replacementStarted)
 }
 
+@Test(arguments: [
+  "Send the reports\nThen call me back.", "Send the reports\n\n\tThen call me back.",
+  "พรุ่งนี้เช้าผมจะส่งรายงานให้ครับ\nรบกวนช่วยตรวจให้ด้วยนะครับ",
+]) @MainActor
+func aLineAfterAFullChunkArrivesInAWebPage(answer: String) async {
+  let h = SessionHarness("source", method: .keyboard) { _, _, _ in answer }
+  defer { h.close() }
+  h.resultMode = .replaceWhenPossible
+  h.field.selectText("source")
+  h.field.keyboardEvents = { [unowned h] event in
+    guard event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters else {
+      return true
+    }
+    // Measured in Chrome 159 and WebKit: the line break counts as Return, its chunk is lost.
+    h.field.insert(text.first?.isNewline == true ? "\n" : text)
+    return true
+  }
+  await h.perform(.rewrite)
+  #expect(h.text == answer)
+  #expect(h.statuses.last == CommandStatus.replaced.message && h.commands.hasUndo)
+}
+
 @Test(arguments: [AIResultMode.replaceWhenPossible, .suggestFirst]) @MainActor
 func unverifiedAIWriteLeavesOnlyOneCopyableAnswer(mode: AIResultMode) async {
   let h = SessionHarness("source") { _, _, _ in "answer" }

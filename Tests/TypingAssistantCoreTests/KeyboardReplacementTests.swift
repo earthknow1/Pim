@@ -624,6 +624,10 @@ func keyboardChunksKeepSeparatorsWithGraphemes(text: String) throws {
     chunks.allSatisfy { chunk in
       chunk.utf16.count <= 16 && !chunk.allSatisfy { $0.isNewline || $0 == "\t" }
     })
+  // A separator in the middle never starts a chunk either.
+  let more = try #require(KeyboardReplacement.unicodeChunks(text + "more"))
+  #expect(more.joined() == text + "more")
+  #expect(more.allSatisfy { !$0.first!.isNewline && $0.first! != "\t" })
   let cluster = "a" + String(repeating: "\u{0301}", count: 15)
   #expect(KeyboardReplacement.unicodeChunks(cluster + "\n") == nil)
   #expect(KeyboardReplacement.unicodeChunks("a" + String(repeating: "\n", count: 16) + "b") == nil)

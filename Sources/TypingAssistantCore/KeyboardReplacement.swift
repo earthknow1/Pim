@@ -310,6 +310,8 @@ import AppKit
   }
 
   // Unicode payloads keep whole grapheme clusters and never send a virtual Return or Tab.
+  // Chrome and WebKit take a payload that starts with a line break as Return and drop the rest
+  // of it, so a separator travels behind the grapheme before it.
   static func unicodeChunks(_ text: String) -> [String]? {
     var chunks: [String] = []
     var chunk = ""
@@ -326,21 +328,21 @@ import AppKit
         let separators = text[start..<index]
         if !chunk.isEmpty, chunk.utf16.count + separators.utf16.count <= 16 {
           chunk += separators
+        } else if let last = chunk.last, !isSeparator(last),
+          String(last).utf16.count + separators.utf16.count <= 16,
+          chunk.count == 1 || !chunk.dropLast().allSatisfy(isSeparator)
+        {
+          if chunk.count > 1 { chunks.append(String(chunk.dropLast())) }
+          chunk = String(last) + separators
         } else if index < text.endIndex,
           separators.utf16.count + String(text[index]).utf16.count <= 16
         {
+          // Only at the start of the text, or next to a grapheme that fills its own chunk.
           if !chunk.isEmpty { chunks.append(chunk) }
           chunk = String(separators) + String(text[index])
           text.formIndex(after: &index)
         } else {
-          // A trailing run can travel with the final grapheme in its own chunk.
-          guard let last = chunk.last, !isSeparator(last),
-            String(last).utf16.count + separators.utf16.count <= 16
-          else { return nil }
-          let prefix = chunk.dropLast()
-          guard prefix.isEmpty || !prefix.allSatisfy(isSeparator) else { return nil }
-          if !prefix.isEmpty { chunks.append(String(prefix)) }
-          chunk = String(last) + separators
+          return nil
         }
         continue
       }
