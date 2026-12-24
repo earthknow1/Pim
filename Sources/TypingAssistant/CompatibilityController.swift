@@ -47,10 +47,23 @@ import TypingAssistantCore
   func snapshot() -> [Item]
   func copiedString() -> String?
   func writeString(_ text: String, replacing revision: Int) -> (claimed: Int, written: Bool)?
-  func restore(_ items: [Item], replacing revision: Int)
+  /// The clipboard version Pim last limited to this Mac. The option itself cannot be read back.
+  var hostOnlyChangeCount: Int? { get }
+  func restore(_ items: [Item], replacing revision: Int, hostOnly: Bool)
 }
 
 extension NSPasteboard: CompatibilityPasteboard {
+  @MainActor private static var hostOnlyCopy: Int?
+
+  var hostOnlyChangeCount: Int? { Self.hostOnlyCopy }
+
+  /// Starts a copy that Universal Clipboard must not offer to other devices.
+  @MainActor func prepareHostOnlyCopy() -> Int {
+    let claimed = prepareForNewContents(with: .currentHostOnly)
+    Self.hostOnlyCopy = claimed
+    return claimed
+  }
+
   func snapshot() -> [CompatibilityPasteboard.Item] {
     (pasteboardItems ?? []).map { item in
       item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
@@ -74,14 +87,16 @@ extension NSPasteboard: CompatibilityPasteboard {
     return (claimed, changeCount == claimed && writeObjects([item]))
   }
 
-  func restore(_ items: [CompatibilityPasteboard.Item], replacing revision: Int) {
+  func restore(
+    _ items: [CompatibilityPasteboard.Item], replacing revision: Int, hostOnly: Bool
+  ) {
     let restored = items.map { entries in
       let item = NSPasteboardItem()
       for (type, data) in entries { item.setData(data, forType: type) }
       return item
     }
     guard changeCount == revision else { return }
-    let claimed = clearContents()
+    let claimed = hostOnly ? prepareHostOnlyCopy() : clearContents()
     if !restored.isEmpty, changeCount == claimed { writeObjects(restored) }
   }
 }
@@ -181,11 +196,12 @@ extension NSPasteboard: CompatibilityPasteboard {
     defer { clipboardCaptures -= 1 }
     let beforeCount = pasteboard.changeCount
     let saved = pasteboard.snapshot()
+    let hostOnly = pasteboard.hostOnlyChangeCount == beforeCount
     guard stillCurrent() else { return .stale }
     var ownedCount: Int?
     defer {
       if let ownedCount, pasteboard.changeCount == ownedCount {
-        pasteboard.restore(saved, replacing: ownedCount)
+        pasteboard.restore(saved, replacing: ownedCount, hostOnly: hostOnly)
       }
     }
 

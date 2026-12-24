@@ -219,7 +219,7 @@ import TypingAssistantCore
 
   private static func copyResult(_ text: String) -> Bool {
     let board = NSPasteboard.general
-    board.prepareForNewContents(with: .currentHostOnly)
+    _ = board.prepareHostOnlyCopy()
     return board.setString(text, forType: .string)
   }
 
