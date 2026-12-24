@@ -132,13 +132,16 @@ extension SettingsModel {
         [
           .init(
             id: .voiceEnabled, title: Localized("เปิดใช้การพิมพ์ด้วยเสียง", "Enable dictation").s,
-            detail: Localized("ประมวลผลเสียงบน Mac เครื่องนี้", "Audio stays on this Mac.").s),
+            detail: Localized("ประมวลผลเสียงบน Mac เครื่องนี้", "Audio is processed on this Mac.").s),
           .init(
             id: .voiceEngine, title: Localized("ถอดเสียงด้วย", "Transcribe with").s,
             keywords: VoiceEngine.allCases.map(\.title) + ["Apple Dictation"]),
           .init(
             id: .voiceModelName,
-            title: Localized("แสดงชื่อโมเดลขณะพูด", "Show model name while dictating").s,
+            title: Localized(
+              "แสดงสถานะและชื่อโมเดลขณะพูด",
+              "Show status and model name while dictating"
+            ).s,
             keywords: ["ชื่อโมเดล", "model name", "engine name"]),
         ]
           + (apple

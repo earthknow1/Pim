@@ -232,7 +232,13 @@ import TypingAssistantCore
     let status: CommandStatus = undone ? .undone : (canRetry ? .failed : .undoTextChanged)
     count(.undo, target, status)
     if !undone {
-      showNotice(canRetry ? status.message : Localized("ข้อความเปลี่ยนแล้ว", "The text changed.").s)
+      showNotice(
+        canRetry
+          ? status.message
+          : Localized(
+            "คืนข้อความเดิมไม่ได้ เพราะข้อความเปลี่ยนไปแล้ว",
+            "Pim can’t undo this because the text has changed."
+          ).s)
     }
   }
 

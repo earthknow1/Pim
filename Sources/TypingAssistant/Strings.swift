@@ -138,8 +138,8 @@ enum S {
   static let essentialsGroup = Localized("การพิมพ์", "Typing")
   static let capsLock = Localized("ลดเวลาหน่วงของ Caps Lock", "Reduce Caps Lock delay")
   static let capsLockDetail = Localized(
-    "Pim จะตั้งค่าให้อีกครั้งเมื่อ Mac ตื่นหรือเชื่อมต่อคีย์บอร์ดใหม่ การสลับภาษาของ macOS อาจยังมีช่วงหน่วง",
-    "Pim reapplies this setting when your Mac wakes or a keyboard reconnects. macOS may still delay language switching."
+    "มีผลกับทุกแอปบน Mac และอาจยังอยู่หลังออกจาก Pim ถ้าไม่ต้องการ ให้ปิดสวิตช์นี้ก่อนออก การสลับภาษาด้วย Caps Lock อาจยังช้าเหมือนเดิม",
+    "This affects the whole Mac and may stay after you quit Pim. Turn it off before quitting if you don’t want that. Switching languages with Caps Lock may still be slow."
   )
   static let capsLockFailed = Localized(
     "ตั้งค่า Caps Lock ไม่สำเร็จ ลองอีกครั้ง", "Couldn’t change the Caps Lock setting. Try again.")
@@ -147,12 +147,12 @@ enum S {
   static let autoFix = Localized(
     "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ", "Auto-correct keyboard layout mistakes")
   static let autoFixSummary = Localized(
-    "แก้คำเมื่อกด Space ปิดแล้วก็ยังใช้ปุ่มลัดได้",
-    "Corrects words on Space. The shortcut works even when this is off."
+    "แก้คำเมื่อกด Space แล้วหยุดพิมพ์ครู่หนึ่ง ถ้าปิดไว้ ยังกดปุ่มลัดเพื่อแก้ได้",
+    "Fixes a word after you press Space and pause briefly. When this is off, the shortcut still works."
   )
   static let autoFixDetail = Localized(
-    "Pim ตรวจคำบน Mac โดยไม่เก็บข้อความ ใช้ได้แม้ปิด AI",
-    "Pim checks words on this Mac without storing your text. AI features can stay off."
+    "Pim ตรวจคำบน Mac และไม่บันทึกสิ่งที่พิมพ์ลงเครื่อง จำไว้ชั่วคราวเพื่อแก้และคืนข้อความ แล้วลืมภายใน 60 วินาทีหลังหยุดพิมพ์ ใช้ได้แม้ปิด AI",
+    "Pim checks words on this Mac and doesn’t save what you type. It keeps recent typing in memory to fix and undo, and forgets it within 60 seconds after you stop. Works with AI off."
   )
 
   static let aiEnabled = Localized("เปิดใช้คำสั่ง AI", "Enable AI commands")
@@ -196,8 +196,8 @@ enum S {
   static let languageThai = Localized("ไทย", "Thai")
   static let languageEnglish = Localized("อังกฤษ", "English")
   static let languageDetail = Localized(
-    "ปุ่มในหน้าต่างลอยยังเป็นภาษาอังกฤษ",
-    "Floating controls stay in English."
+    "ปุ่มและข้อความในหน้าต่างแปล เรียบเรียงใหม่ และคำสั่งด่วนเป็นภาษาอังกฤษเสมอ",
+    "Buttons and messages in the Translate, Rewrite and Quick Actions windows stay in English."
   )
   static let loginItem = Localized("เปิด Pim เมื่อเข้าสู่ระบบ", "Open Pim at login")
   static let loginItemDetail = Localized(

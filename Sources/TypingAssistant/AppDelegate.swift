@@ -546,7 +546,10 @@ import TypingAssistantCore
     if settingsWindow.window.isVisible { settingsWindow.model.recheck() }
     updateMenu(for: NSWorkspace.shared.frontmostApplication)
     refreshModeMenu()
-    floatingButtonItem.title = Localized("แสดงปุ่มลอย", "Show floating button").s
+    floatingButtonItem.title = Localized(
+      "แสดงปุ่ม Pim เมื่อลากเลือกข้อความ",
+      "Show the Pim button when you drag to select"
+    ).s
     refreshSelectionButtonMenu()
     tutorialItem.title = Tutorial.menuTitle.s
     settingsItem.title = S.settingsMenu.s

@@ -992,7 +992,10 @@ struct SettingsItem: Identifiable {
       let floating: [SettingsItem] = [
         .init(
           id: .selectionButton,
-          title: Localized("แสดงปุ่ม Pim เมื่อเลือกข้อความ", "Show the Pim button on selection").s,
+          title: Localized(
+            "แสดงปุ่ม Pim เมื่อลากเลือกข้อความ",
+            "Show the Pim button when you drag to select"
+          ).s,
           help: Localized(
             "กดปุ่มลอยเพื่อแปลหรือเรียบเรียงใหม่",
             "Click the floating button to translate or rewrite the selection."
