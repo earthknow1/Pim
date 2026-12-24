@@ -1731,9 +1731,11 @@ struct TextReplacement {
     element.attribute(kAXSelectedTextRangeAttribute).value.flatMap { range($0) }
   }
 
-  private static func range(_ raw: CFTypeRef) -> NSRange? {
+  static func range(_ raw: CFTypeRef) -> NSRange? {
+    // The other app chooses these numbers, and callers add text lengths to them.
+    let offsets = 0...Int(Int32.max)
     guard let range = decodeValue(raw, as: .cfRange, into: CFRange()),
-      range.location >= 0, range.length >= 0
+      offsets.contains(range.location), offsets.contains(range.length)
     else { return nil }
     return NSRange(location: range.location, length: range.length)
   }

@@ -1155,3 +1155,18 @@ private func replacementWaitsForAnAcceptedResultCollapse(
   #expect(writes == 1)
   #expect(requests == (outcome == .refused ? [] : [end]))
 }
+
+@Test(
+  arguments: [
+    (CFRange(location: 4, length: 3), NSRange(location: 4, length: 3)),
+    (CFRange(location: 0, length: 0), NSRange(location: 0, length: 0)),
+    (CFRange(location: -1, length: 0), nil),
+    (CFRange(location: .max, length: 0), nil),
+    (CFRange(location: 0, length: .max), nil),
+    (CFRange(location: .max - 3, length: 3), nil),
+  ] as [(CFRange, NSRange?)]) @MainActor
+func reportedSelectionsStayWithinUsableOffsets(reported: CFRange, accepted: NSRange?) throws {
+  var reported = reported
+  let value = try #require(AXValueCreate(.cfRange, &reported))
+  #expect(AccessibilityText.range(value) == accepted)
+}
