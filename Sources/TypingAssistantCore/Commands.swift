@@ -1524,7 +1524,9 @@ extension TextAccess {
     guard recheckSelection(selection) else { return .stale }
     contextChanged()
     let token = generation
-    let result = Self.keepingEdges(of: selection.text, around: result)
+    // A terminal prompt gets the answer next to the Selection, and a line break there is Return.
+    let result =
+      field.isTerminal ? result : Self.keepingEdges(of: selection.text, around: result)
     return await replace(selection.snapshot, with: result, token: token) { _ in
       self.recheckSelection(selection) && self.isCurrent(token) && eligible()
     }

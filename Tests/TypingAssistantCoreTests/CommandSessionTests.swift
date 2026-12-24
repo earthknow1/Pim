@@ -1194,6 +1194,24 @@ func sessionUndoCancelsAIImmediately(action: ShortcutAction) async throws {
   }
 }
 
+/// The answer lands at the prompt, not over the Selection, so the line break must stay behind.
+@Test @MainActor func terminalPromptReceivesAOneLineAnswerForALineWithItsBreak() async {
+  let h = SessionHarness("echo one\n", method: .keyboard) { _, _, _ in "echo two" }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.isTerminal = true
+  h.field.selectText("echo one\n")
+  var prompt = ""
+  h.field.keyboardEvents = { event in
+    if event.type == .keyDown { prompt += NSEvent(cgEvent: event)!.characters! }
+    return true
+  }
+  await h.perform(.rewrite)
+  await h.session.replaceAIResult()
+  #expect(prompt == "echo two")
+  #expect(h.notice != CommandStatus.failed.message)
+}
+
 @Test @MainActor func retypeDoesNotRunForAutomaticDetectionOrAnUnreadableCopy() async {
   let h = SessionHarness("")
   defer { h.close() }
