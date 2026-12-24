@@ -255,7 +255,8 @@ extension NSPasteboard: CompatibilityPasteboard {
     // The write has already happened. Cancellation still leaves time for the target to paste
     // before restoring our clipboard, and cannot turn a submitted command into a stale one.
     // An app that was slow to copy reads the paste late too, and must not find the old clipboard.
-    let pasteTime = min(max(.milliseconds(150), copyTime * 3), .seconds(1))
+    // A quick Copy proves nothing about Paste, so the minimum covers a slow one.
+    let pasteTime = min(max(.milliseconds(400), copyTime * 3), .seconds(1))
     await Task.detached { try? await Task.sleep(for: pasteTime) }.value
     return .replaced
   }

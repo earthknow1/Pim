@@ -303,11 +303,15 @@ func aCopyLimitedToThisMacStaysLimitedAfterTheFix(hostOnly: Bool) async {
   #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
 }
 
-@Test @MainActor func aSlowAppNeverPastesTheClipboardFromBeforeTheFix() async throws {
+@Test(arguments: [Duration?.none, .milliseconds(200)]) @MainActor
+func aSlowAppNeverPastesTheClipboardFromBeforeTheFix(copyDelay: Duration?) async throws {
   let harness = CompatibilityHarness()
+  // The first event of a process is slow to make, and that would count as a slow Copy.
+  let source = try #require(CGEventSource(stateID: .privateState))
+  _ = KeyboardReplacement.makeEvent(8, keyDown: true, source: source)
   harness.focusAvailable = false
   harness.fallbackSelection = "l;ylfu"
-  harness.copyDelay = .milliseconds(200)
+  harness.copyDelay = copyDelay
   harness.pasteDelay = .milliseconds(300)
   #expect(harness.pasteboard.writeString("original clipboard"))
   #expect(
