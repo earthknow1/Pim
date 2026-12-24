@@ -950,7 +950,12 @@ import os
         capsLock: flags.contains(.maskAlphaShift),
         in: layout)
       : nil
-    if let text = translated ?? NSEvent(cgEvent: event)?.characters, !text.isEmpty {
+    guard let text = translated ?? NSEvent(cgEvent: event)?.characters, !text.isEmpty
+    else { return }
+    // Home, End, Page Up and function keys produce only control codes and insert no text.
+    if text.unicodeScalars.allSatisfy({ $0.properties.generalCategory == .control }) {
+      onInvalidate()
+    } else {
       onTyping(text, layout, mode)
     }
   }

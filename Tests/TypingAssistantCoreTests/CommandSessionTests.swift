@@ -5906,3 +5906,23 @@ func onlyRealInputStopsAWriteThatReachedTheField(action: ShortcutAction, event: 
   await h.perform(.undo)
   #expect(h.text == text)
 }
+
+@Test(arguments: [71, 114, 115, 116, 119, 121, 122] as [CGKeyCode]) @MainActor
+func undoSurvivesKeysThatInsertNoText(code: CGKeyCode) async throws {
+  let h = SessionHarness("wmp")
+  defer { h.close() }
+  let input = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
+    keyboardID: { KeyboardLayout.english.rawValue })
+  input.onTyping = { h.session.typed($0, layout: $1, mode: $2, asynchronous: true) }
+  input.onInvalidate = { h.session.contextChanged() }
+  await h.perform(.layout)
+  try #require(h.text == "ไทย")
+  let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+  event.flags = []
+  #expect(input.handle(.keyDown, event) != nil)
+  await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+  await h.perform(.undo)
+  #expect(h.text == "wmp")
+  #expect(h.statuses.last == CommandStatus.undone.message)
+}
