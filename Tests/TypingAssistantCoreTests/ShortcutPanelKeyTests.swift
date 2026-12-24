@@ -74,3 +74,41 @@ import Testing
   await drainInputQueue()
   #expect(moved == 1)
 }
+
+@Test @MainActor func aKeyHeldWhileItsPanelClosesStaysOutOfTheApp() throws {
+  let monitor = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
+  func event(_ down: Bool, repeats: Bool = false) throws -> Bool {
+    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down))
+    event.setIntegerValueField(.keyboardEventAutorepeat, value: repeats ? 1 : 0)
+    return monitor.handle(down ? .keyDown : .keyUp, event) != nil
+  }
+  for open in [true, false] {
+    // Return on Replace, or in the command menu, closes the panel at once.
+    if open { monitor.quickMode = .editor } else { monitor.resultHasKeyboard = true }
+    #expect(try event(true))
+    #expect(try event(true, repeats: true))
+    monitor.quickMode = nil
+    monitor.resultHasKeyboard = false
+    // Here it would replace the selected text with new lines.
+    #expect(try !event(true, repeats: true))
+    #expect(try !event(false))
+    #expect(try event(true))
+    #expect(try event(false))
+  }
+}
+
+@Test @MainActor func tabRightAfterTranslateStaysWithTheApp() async throws {
+  let restore = preserveDefaults(["shortcut.translation", "shortcut.quickActions", "aiEnabled"])
+  defer { restore() }
+  for key in ["shortcut.translation", "shortcut.quickActions"] {
+    UserDefaults.standard.removeObject(forKey: key)
+  }
+  Preferences.setAIEnabled(true)
+  let chord: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
+  for (key, passes) in [(CGKeyCode(28), true), (29, false)] {
+    let monitor = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
+    #expect(try !press(key, chord, in: monitor))
+    #expect(try press(48, in: monitor) == passes)
+    await drainInputQueue()
+  }
+}

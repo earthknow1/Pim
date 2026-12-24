@@ -749,9 +749,12 @@ import TypingAssistantCore
     Signposts.measure("ai-click-selection") {
       validateAISelection(using: commands.recheckSelection)
     }
-    guard operation == nil, !showsAIProgress, let presentation = presentedAI,
-      let snapshot = presentation.selection
-    else { return }
+    guard operation == nil, !showsAIProgress, let presentation = presentedAI else { return }
+    guard let snapshot = presentation.selection else {
+      // Replace was still offered when it was pressed.
+      showNotice(CommandStatus.stale.message, anchor: presentation.result.anchor)
+      return
+    }
     expiry?.invalidate()
     revokeAIReplace()
     let trace = presentation.trace.next(.replacement)
@@ -777,7 +780,7 @@ import TypingAssistantCore
 
   /// While a Pim panel has the keyboard, the other app may report no focus or no selection.
   /// Nothing is dropped for that. Every write still confirms the selection first.
-  private var sourceIsAway = false
+  private(set) var sourceIsAway = false
 
   func panelTookKeyboard() { sourceIsAway = true }
 

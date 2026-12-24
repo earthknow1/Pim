@@ -100,9 +100,23 @@ import TypingAssistantCore
       session.handle(
         action, settings: Settings(ai: options), anchor: anchor, invocation: .choice(selection))
     }
-    window.keyboardReturned = { [weak self] in await self?.keyboardReturns(to: $0) }
+    window.onMenuKeyboardChange = { [weak self] in self?.panelKeyboardChanged($0) }
+    window.whenKeyboardReturns = { [weak self] in self?.keyboardReturn.start(for: $0, then: $1) }
     window.onAnnounce = { [weak self] in self?.messages.say($0, interrupts: $1) }
     return window
+  }()
+  private lazy var keyboardReturn: KeyboardReturn = {
+    let keyboardReturn = KeyboardReturn()
+    keyboardReturn.isBack = { [weak self] choice in
+      guard let self, ownAppIsFrontmost == false else { return false }
+      return FocusedElement.withInputBudget {
+        // Looking for the selection forgets the field of an app that reports no focus yet.
+        field.focusedFieldSupport != .none && session.showsSource(of: choice)
+      }
+    }
+    keyboardReturn.onFinish = { [weak self] in self?.session.panelReturnedKeyboard() }
+    keyboardReturn.onHoldingChange = { [weak self] in self?.refreshCommandRouting() }
+    return keyboardReturn
   }()
   private var selectionRefresh: Task<Void, Never>?
 
@@ -284,6 +298,7 @@ import TypingAssistantCore
         cancelScreenCapture()
         return
       }
+      keyboardReturn.dropWork()
       if quickActions.dismissOnEscape(selectionActive: session.canDismissAI) { return }
       if session.cancelTranslationRewrite() { return }
       session.dismissAIResult()
@@ -316,13 +331,9 @@ import TypingAssistantCore
     resultWindow.onKeyboardChange = { [weak self] hasKeyboard in
       guard let self else { return }
       input.resultHasKeyboard = hasKeyboard
-      if hasKeyboard {
-        session.panelTookKeyboard()
-      } else {
-        Task { [weak self] in await self?.keyboardReturns() }
-      }
+      panelKeyboardChanged(hasKeyboard)
     }
-    resultWindow.keyboardReturned = { [weak self] in await self?.keyboardReturns() }
+    resultWindow.whenKeyboardReturns = { [weak self] in self?.keyboardReturn.start(then: $0) }
     input.onEnterResult = { [weak self] in self?.resultWindow.takeKeyboard() }
     resultRecovery.install(on: resultWindow)
     resultWindow.onMenuTracking = { [weak input] in input?.resultMenuTracking = $0 }
@@ -363,8 +374,9 @@ import TypingAssistantCore
 
     // Some apps report a focus change while focus stays; the Text origin check decides about Undo.
     field.onFocusChange = { [weak self] in
-      // Moving the keyboard into the result panel is not a move in the other app.
-      guard self?.resultWindow.hasKeyboard != true else { return }
+      // Moving the keyboard into a panel of Pim and back is not a move in the other app.
+      guard self?.session.sourceIsAway != true, self?.keyboardReturn.expectsFocusEvents != true
+      else { return }
       FocusedElement.withInputBudget {
         self?.session.contextChanged()
         // A new Text origin, such as a password field in the same app, ends the Undo record now.
@@ -546,6 +558,7 @@ import TypingAssistantCore
     let enabled = Preferences.assistantEnabled(in: bundle)
     indicatorState = nil
     input.activateApp(enabled: enabled, bundle: bundle)
+    keyboardReturn.dropWork()
     voice.interrupt()
     cancelScreenCapture()
     if !enabled || !Preferences.aiEnabled() {
@@ -804,9 +817,16 @@ import TypingAssistantCore
       return
     }
     if action.isAI && quickActions.shortcut(action) { return }
-    if resultWindow.hasKeyboard {
-      resultWindow.afterReturningKeyboard { [weak self] in
-        self?.runCommand(action, mouse: mouse, selection: selection, invocation: invocation)
+    if resultWindow.hasKeyboard || keyboardReturn.isHoldingWork {
+      let run = { [weak self] in
+        guard let self else { return }
+        runCommand(action, mouse: mouse, selection: selection, invocation: invocation)
+        refreshCommandRouting()
+      }
+      if resultWindow.hasKeyboard {
+        resultWindow.afterReturningKeyboard(run)
+      } else {
+        keyboardReturn.start(then: run)
       }
       return
     }
@@ -854,7 +874,11 @@ import TypingAssistantCore
   }
 
   private func refreshCommandRouting() {
-    if input.quickMode == .opening && !session.openingQuickActions { input.quickMode = nil }
+    // A command that waits for the keyboard still owns the keys pressed after its shortcut.
+    if input.quickMode == .opening && !session.openingQuickActions && !keyboardReturn.isHoldingWork
+    {
+      input.quickMode = nil
+    }
     updateEscapeCapture()
   }
 
@@ -862,7 +886,8 @@ import TypingAssistantCore
     input.trackScreenCapture(
       screenshot.activeID ?? captureText.activeID, copiesText: screenshot.destination.copiesText)
     input.dismissesAIOnEscape =
-      session.canDismissAI || quickActions.isVisible || screenshot.isActive
+      session.canDismissAI || keyboardReturn.isHoldingWork || quickActions.isVisible
+      || screenshot.isActive
       || captureText.isReading || selectionButton.isMenuVisible
   }
 
@@ -1112,6 +1137,7 @@ import TypingAssistantCore
       resultWindow.show(result, retry: resultRecovery.translationRetry(for: result))
       refreshCommandRouting()
     case .hideAIResult:
+      keyboardReturn.dropWork()
       resultWindow.hide()
       refreshCommandRouting()
     case .refreshIndicator: refreshIndicator()
@@ -1138,19 +1164,13 @@ import TypingAssistantCore
         entersPanel: !resultWindow.hasKeyboard))
   }
 
-  /// Pim confirms the selection before it writes. An app that just got its keyboard back needs a
-  /// moment to report its focus again.
-  private func keyboardReturns(to choice: CommandSession.QuickSelection? = nil) async {
-    for _ in 0..<10 {
-      if resultWindow.hasKeyboard { return }
-      if ownAppIsFrontmost == false,
-        FocusedElement.withInputBudget({ session.showsSource(of: choice) })
-      {
-        break
-      }
-      try? await Task.sleep(for: .milliseconds(30))
+  private func panelKeyboardChanged(_ hasKeyboard: Bool) {
+    if hasKeyboard {
+      keyboardReturn.stop()
+      session.panelTookKeyboard()
+    } else {
+      keyboardReturn.start()
     }
-    session.panelReturnedKeyboard()
   }
 
   private func noticeLayout(_ text: String, anchor: AIResultAnchor?) -> (

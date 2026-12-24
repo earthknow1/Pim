@@ -126,6 +126,25 @@ import TypingAssistantCore
     makeFirstResponder(scroll.documentView)
   }
 
+  /// AppKit can also pick this panel itself, when another one closes.
+  private(set) var wasGivenKeyboard = false
+
+  override func makeKeyAndOrderFront(_ sender: Any?) {
+    wasGivenKeyboard = true
+    super.makeKeyAndOrderFront(sender)
+  }
+
+  override func resignKey() {
+    wasGivenKeyboard = false
+    super.resignKey()
+  }
+
+  /// Give up the keyboard and stay on screen.
+  func releaseKeyboard() {
+    orderOut(nil)
+    orderFrontRegardless()
+  }
+
   func containsBubblePoint(_ point: NSPoint) -> Bool {
     isVisible && frame.contains(point)
   }
@@ -150,7 +169,13 @@ extension NSApplication {
   /// The same, unless closing one panel opens the next one in the same step.
   func returnKeyboardUnlessPanelOpens() {
     DispatchQueue.main.async {
-      if !(NSApp.keyWindow is AIFloatingPanel) { NSApp.returnKeyboard() }
+      if let panel = NSApp.keyWindow as? AIFloatingPanel {
+        guard !panel.wasGivenKeyboard else { return }
+        panel.releaseKeyboard()
+      } else if NSApp.keyWindow is NSPanel {
+        return
+      }
+      NSApp.returnKeyboard()
     }
   }
 }
@@ -823,6 +848,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
   private var commandStartedWithProgress = false
   private weak var scrollView: NSScrollView?
   private var mountedTextID: UUID?
+  private var enteredTextID: UUID?
   private var translationReview:
     (id: UUID, display: ResultComparison, reading: PanelReadingPosition?)?
   var onScrollTargetChange: ((frame: NSRect, id: UUID)?) -> Void = { _ in }
@@ -837,8 +863,8 @@ private struct ResultMoreMenu: NSViewRepresentable {
   /// A new answer, or a new problem with the one that is shown.
   var onAnswer: (CommandSession.AIResult) -> Void = { _ in }
   var onKeyboardChange: (Bool) -> Void = { _ in }
-  /// Waits until the other app reports its selection again.
-  var keyboardReturned: @MainActor () async -> Void = {}
+  /// Runs the work once the other app reports its selection again.
+  var whenKeyboardReturns: (_ work: @escaping () -> Void) -> Void = { $0() }
   var onEditInput: (UUID) -> Void = { _ in }
   /// Nil when the shortcut is off or Pim would not receive it.
   var shortcutTitle: (ShortcutAction) -> String? = { _ in nil }
@@ -924,22 +950,20 @@ private struct ResultMoreMenu: NSViewRepresentable {
     case .hidden, .loading: return
     }
     guard panel.isVisible else { return }
-    if panel.firstResponder === panel, let text = scrollView?.documentView, text.window === panel {
-      panel.makeFirstResponder(text)
-    }
     panel.makeKeyAndOrderFront(nil)
+    // Start in the text of a new answer. SwiftUI would start at the first button.
+    guard enteredTextID != mountedTextID, let text = scrollView?.documentView, text.window === panel
+    else { return }
+    enteredTextID = mountedTextID
+    panel.makeFirstResponder(text)
   }
 
   /// Replace and Try Again need the selection in the other app, and it needs the keyboard first.
   func afterReturningKeyboard(_ work: @escaping () -> Void) {
     guard hasKeyboard else { return work() }
-    panel.orderOut(nil)
-    panel.orderFrontRegardless()
-    NSApp.returnKeyboard()
-    Task { [weak self] in
-      await self?.keyboardReturned()
-      work()
-    }
+    panel.releaseKeyboard()
+    NSApp.returnKeyboardUnlessPanelOpens()
+    whenKeyboardReturns(work)
   }
 
   private func reflowAfterMove() {

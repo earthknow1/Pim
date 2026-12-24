@@ -385,8 +385,12 @@ extension View {
     }
   var copyResult: @MainActor (String) -> Bool = { _ in false }
   var clipboardBusy: () -> Bool = { false }
-  /// Waits until the other app reports its selection again.
-  var keyboardReturned: @MainActor (CommandSession.QuickSelection) async -> Void = { _ in }
+  /// Whether the chooser over a selection of the other app has the keyboard.
+  var onMenuKeyboardChange: (Bool) -> Void = { _ in }
+  /// Runs the work once the other app reports the selection again.
+  var whenKeyboardReturns: (CommandSession.QuickSelection, @escaping () -> Void) -> Void = {
+    $1()
+  }
   var onAnnounce: (_ text: String, _ interrupts: Bool) -> Void = { _, _ in }
   private var announced: String?
   /// The user moved the keyboard into the chooser. Until then the other app keeps it.
@@ -576,6 +580,7 @@ extension View {
     // Becoming key can synchronously deliver a queued Paste and release the editor for arrows.
     if model.phase == .editing, let editor { panel.makeFirstResponder(editor) }
     panel.makeKeyAndOrderFront(nil)
+    panel.focusText(resultScroll)
     keyboardMode = .editor
   }
 
@@ -708,7 +713,10 @@ extension View {
     editingLayout = nil
     wasWorking = false
     announced = nil
-    if menuHasKeyboard, panel.isKeyWindow { NSApp.returnKeyboardUnlessPanelOpens() }
+    if menuHasKeyboard, panel.isKeyWindow {
+      NSApp.returnKeyboardUnlessPanelOpens()
+      onMenuKeyboardChange(false)
+    }
     menuHasKeyboard = false
     selection = nil
     model.reset()
@@ -731,9 +739,12 @@ extension View {
 
   func windowDidBecomeKey(_ notification: Notification) {
     if isVisible && (!isMenu || menuHasKeyboard) { keyboardMode = .editor }
+    if isMenu && menuHasKeyboard { onMenuKeyboardChange(true) }
   }
 
   func windowDidResignKey(_ notification: Notification) {
+    // Closing forgets the chooser before AppKit takes its keyboard away.
+    if isMenu && menuHasKeyboard { onMenuKeyboardChange(false) }
     if keyboardMode == .editor { keyboardMode = nil }
   }
 
@@ -782,11 +793,8 @@ extension View {
       let options = model.options
       let hadKeyboard = menuHasKeyboard && panel.isKeyWindow
       hide()
-      guard hadKeyboard else { return onChoice(action, selection, anchor, options) }
-      Task {
-        await keyboardReturned(selection)
-        onChoice(action, selection, anchor, options)
-      }
+      let run = { [onChoice] in onChoice(action, selection, anchor, options) }
+      if hadKeyboard { whenKeyboardReturns(selection, run) } else { run() }
     } else {
       if model.phase == .editing { savedSelection = editor?.selectedRange() }
       model.run(action)

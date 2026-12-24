@@ -51,8 +51,9 @@ import Testing
   let window = AIResultWindow(panel: panel)
   defer { window.hide() }
   var steps: [String] = []
-  window.keyboardReturned = { [weak window] in
+  window.whenKeyboardReturns = { [weak window] work in
     steps.append(window?.hasKeyboard == false ? "returned" : "still inside")
+    work()
   }
   window.onReplace = { steps.append("replace") }
   let anchor = try topCenterTestAnchor()
@@ -95,6 +96,29 @@ import Testing
   #expect(said.allSatisfy { !$0.interrupts })
 }
 
+@Test @MainActor func closingAResultLeavesAnIdleDraftIdle() async throws {
+  launchTestApp()
+  let draft = makeTestPanel()
+  let quick = QuickActionsWindow(
+    model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: draft)
+  let window = AIResultWindow(panel: makeTestPanel())
+  defer {
+    window.hide()
+    quick.hide()
+  }
+  let anchor = try topCenterTestAnchor()
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  try await waitForQuickInput { draft.isKeyWindow }
+  draft.releaseKeyboard()
+  try #require(!draft.isKeyWindow)
+  window.show(.init(action: .rewrite, text: "Send it.", anchor: anchor, canReplace: true))
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  window.hide()
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(!draft.isKeyWindow && draft.isVisible)
+}
+
 @Test @MainActor func aFailedDraftInterruptsWithItsReasonOnce() async throws {
   launchTestApp()
   let model = QuickInputModel { _, _, _ in .failure(.modelFailed) }
@@ -123,7 +147,11 @@ import Testing
   var said: [String] = []
   quick.onModeChange = { modes.append($0) }
   quick.onAnnounce = { text, _ in said.append(text) }
-  quick.keyboardReturned = { _ in steps.append("returned") }
+  quick.onMenuKeyboardChange = { steps.append($0 ? "inside" : "outside") }
+  quick.whenKeyboardReturns = { _, work in
+    steps.append("returned")
+    work()
+  }
   quick.onChoice = { action, selection, _, options in
     steps.append("\(action.rawValue) \(selection.text) \(options.tone.rawValue)")
   }
@@ -139,8 +167,8 @@ import Testing
   #expect(quick.isMenu && modes.last == .editor)
   model.options.tone = .formal
   try type(36, "\r", in: panel)
-  try await waitForQuickInput { steps.count == 2 }
-  #expect(steps == ["returned", "rewrite send report formal"] && !quick.isVisible)
+  try await waitForQuickInput { !quick.isVisible }
+  #expect(steps == ["inside", "outside", "returned", "rewrite send report formal"])
 }
 
 @Test @MainActor func returnLeadsToTheMissingLanguageInsteadOfDoingNothing() async throws {

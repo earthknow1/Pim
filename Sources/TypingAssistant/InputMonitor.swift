@@ -92,6 +92,9 @@ import os
     var capturedKeys: [Int64: KeyCapture] = [:]
     var resultMenuTracking = false
     var resultHasKeyboard = false
+    /// Pressed inside a panel of Pim and not released yet.
+    var panelKeys: Set<Int64> = []
+    var panelHasKeyboard: Bool { quickMode == .editor || resultHasKeyboard }
     var scrollTargets = ScrollTargets()
     var scrollGesture: ScrollOwner?
     var selectionPointer: SelectionPointer?
@@ -105,6 +108,8 @@ import os
 
     var capturesTyping: Bool { !paused && !ownAppFrontmost && !selectingScreenText }
     var awaitingQuickAction: Bool { queuedAction?.opening != nil || quickMode == .opening }
+    /// Translate and Rewrite open no chooser, so Tab right after them stays with the app.
+    var opensChooser: Bool { quickMode == .menu || queuedAction?.action == .quickActions }
     var acceptsVoice: Bool {
       capturesTyping && quickMode == nil && !awaitingQuickAction && !dismissesAIOnEscape
     }
@@ -511,6 +516,7 @@ import os
         $0.capturedKeys = $0.capturedKeys.mapValues { _ in .command }
       } else {
         $0.capturedKeys.removeAll()
+        $0.panelKeys.removeAll()
       }
       $0.quickMode = nil
       $0.pendingQuickPaste = false
@@ -821,6 +827,17 @@ import os
     if type == .keyDown {
       if isRepeat, state.capturedKeys[key] != nil { return .suppress }
       state.capturedKeys[key] = nil
+    }
+    // Return can close its panel while it is held. The rest of the press is not for the app that
+    // gets the keyboard back, where it would replace the selected text.
+    if state.panelHasKeyboard {
+      if type == .keyDown { state.panelKeys.insert(key) }
+      if type == .keyUp { state.panelKeys.remove(key) }
+    } else if state.panelKeys.contains(key) {
+      if type == .keyUp || !isRepeat { state.panelKeys.remove(key) }
+      if type == .keyUp || isRepeat { return .suppress }
+    }
+    if type == .keyDown {
       if key == 49, state.selectingScreenText,
         modifiers.intersection([.maskControl, .maskCommand]).isEmpty
       {
@@ -836,8 +853,8 @@ import os
           case 124 where modifiers.isEmpty: .right
           case 36, 76: modifiers.isEmpty ? .confirm : nil
           case 9 where modifiers == .maskCommand: .paste
-          case 48 where modifiers.isEmpty: .enter
-          case 97 where modifiers == .maskControl: .enter
+          case 48 where modifiers.isEmpty && state.opensChooser: .enter
+          case 97 where modifiers == .maskControl && state.opensChooser: .enter
           default: nil
           }
         if let choice {
@@ -894,9 +911,7 @@ import os
     let shortcut = Shortcut(key: key, flags: modifiers)
     let matched = state.shortcuts.first { $0.shortcut == shortcut }
     // The editor owns its keystrokes. Do not feed its contents to Auto, Retype or Undo.
-    if state.quickMode == .editor || state.resultHasKeyboard, matched?.action.isAI != true,
-      matched?.action != .captureText
-    {
+    if state.panelHasKeyboard, matched?.action.isAI != true, matched?.action != .captureText {
       return .pass
     }
     if let matched, !state.paused,

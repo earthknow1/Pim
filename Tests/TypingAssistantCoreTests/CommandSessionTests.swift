@@ -261,6 +261,37 @@ func sessionConvertsAndUndoesThroughTheSameInterface(method: ReplacementMethod) 
   #expect(h.text == "right words")
 }
 
+@Test @MainActor func aMomentWithoutFocusDoesNotEndReplace() async throws {
+  let h = SessionHarness("wrong words") { _, _, _ in "right words" }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText("wrong words")
+  await h.perform(.rewrite)
+  h.session.panelTookKeyboard()
+  // A read without a focused field forgets it, as in `AccessibilityText.context`.
+  h.field.onContextRead = { [unowned h] in
+    if !h.field.exposesContext { h.field.origin = UUID() }
+  }
+  h.field.exposesContext = false
+  var asked = 0
+  let keyboard = KeyboardReturn()
+  keyboard.isBack = { [unowned h] choice in
+    asked += 1
+    if asked == 3 { h.field.exposesContext = true }
+    return h.field.exposesContext && h.session.showsSource(of: choice)
+  }
+  keyboard.onFinish = { [unowned h] in h.session.panelReturnedKeyboard() }
+  var replaced = false
+  keyboard.start(then: {
+    Task {
+      await h.session.replaceAIResult()
+      replaced = true
+    }
+  })
+  try await waitForQuickInput { replaced }
+  #expect(asked == 3 && h.text == "right words")
+}
+
 @Test @MainActor func aSelectionLostBehindTheResultPanelIsNeverReplaced() async {
   let h = SessionHarness("wrong words") { _, _, _ in "right words" }
   defer { h.close() }
@@ -269,10 +300,12 @@ func sessionConvertsAndUndoesThroughTheSameInterface(method: ReplacementMethod) 
   await h.perform(.rewrite)
   h.session.panelTookKeyboard()
   h.range = NSRange(location: 0, length: 5)
-  await h.session.replaceAIResult()
-  #expect(h.text == "wrong words")
+  #expect(h.aiResult?.canReplace == true)
   h.session.panelReturnedKeyboard()
-  #expect(h.aiResult?.canReplace != true)
+  #expect(h.aiResult?.canReplace == false)
+  // The button was still there when it was pressed, so say why nothing happens.
+  await h.session.replaceAIResult()
+  #expect(h.text == "wrong words" && h.notice == CommandStatus.stale.message)
 }
 
 @Test(arguments: [ReplacementMethod.clipboardFree, .keyboard]) @MainActor
