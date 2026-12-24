@@ -1814,7 +1814,8 @@ func disabledTapStaysOffWithoutPermission(event: CGEventType, allowed: Bool) asy
   #expect(starts == 16)
 }
 
-@Test @MainActor func aNewListenerClosesAChooserWhoseReturnWouldReachTheEditor() throws {
+@Test(arguments: [false, true]) @MainActor
+func aNewListenerClosesAChooserWhoseReturnWouldReachTheEditor(accessLost: Bool) throws {
   launchTestApp()
   let visible = try #require(NSScreen.main?.visibleFrame)
   let anchor = AIResultAnchor(position: .topCenter, mouse: .zero, selection: nil, visible: visible)
@@ -1828,9 +1829,10 @@ func disabledTapStaysOffWithoutPermission(event: CGEventType, allowed: Bool) asy
     key.flags = []
     return monitor.handle(.keyDown, key) != nil
   }
-  /// What `InputRecovery` and `InputMonitor.start` do around a new event tap.
+  /// What `InputRecovery` and `InputMonitor.start` do around a new event tap. Without the
+  /// permission the old one only stops.
   func restartTheListener() {
-    monitor.activateApp(enabled: true)
+    if !accessLost { monitor.activateApp(enabled: true) }
     monitor.stop()
     quick.listenerRestarted()
   }

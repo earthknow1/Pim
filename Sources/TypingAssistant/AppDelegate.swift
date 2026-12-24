@@ -1035,6 +1035,8 @@ import notify
   /// Without the permission, a running event tap holds up every key and click on the Mac.
   private func stopInput() {
     input.stop()
+    // A chooser that stays open without the listener would pass its Return to the app.
+    quickActions.listenerRestarted()
     cancelScreenCapture()
   }
 
