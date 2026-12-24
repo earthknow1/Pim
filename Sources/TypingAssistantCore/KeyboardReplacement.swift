@@ -37,6 +37,8 @@ import AppKit
       tracker?.verifiedSource(snapshot.context)
     } else {
       tracker?.step = nil
+      // A refused direct write changed nothing.
+      tracker?.began = false
     }
     let held: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
     let deadline = ContinuousClock.now.advanced(by: .seconds(1))

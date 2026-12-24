@@ -319,6 +319,7 @@ import TypingAssistantCore
       )
     }
     input.trackPendingInput(for: commands)
+    input.isWriting = { [weak self] in self?.session.isWriting == true }
     input.onTyping = { [weak self] text, layout, mode in
       guard let self, !input.suspended, ownAppIsFrontmost == false else { return }
       voice.invalidateUndo()
@@ -349,7 +350,7 @@ import TypingAssistantCore
     // Some apps report a focus change while focus stays; the Text origin check decides about Undo.
     field.onFocusChange = { [weak self] in
       FocusedElement.withInputBudget {
-        self?.session.contextChanged()
+        self?.session.focusChanged()
         // A new Text origin, such as a password field in the same app, ends the Undo record now.
         _ = self?.field.context
         self?.session.textDidChange(checkingUndo: true)

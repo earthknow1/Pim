@@ -5778,3 +5778,79 @@ func retainedTranslationCanBeCopiedWhileRewriteIsDisabled(paused: Bool) async th
   #expect(h.statuses == [CommandStatus.failed.message])
   #expect(h.text == "Draft spoken")
 }
+
+@Test(
+  arguments: [ShortcutAction.layout, .rewrite, .undo],
+  ["scroll", "focus", "shortcut", "click", "other field"]
+) @MainActor
+func onlyRealInputStopsAWriteThatReachedTheField(action: ShortcutAction, event: String)
+  async throws
+{
+  let long = "l;ylfu l;ylfu l;ylfu"
+  let answer = "A rewritten sentence that needs several keyboard events."
+  let h = SessionHarness(long, method: .keyboard) { _, _, _ in answer }
+  defer { h.close() }
+  let input = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil })
+  input.trackPendingInput(for: h.commands)
+  input.isWriting = { h.session.isWriting }
+  input.onInvalidate = { h.session.contextChanged() }
+  input.hasActiveSessionWork = true
+  h.field.selectText(long)
+  if action == .undo {
+    await h.perform(.rewrite)
+    try #require(h.text == answer)
+  }
+
+  var first: String?
+  h.field.keyboardEvents = { [unowned h] event in
+    if event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters {
+      if first == nil { first = text } else { h.field.insert(text) }
+    }
+    return true
+  }
+  let work = h.session.handle(action, settings: .init())
+  try await h.waitUntil { first != nil }
+  var next: Task<Void, Never>?
+  switch event {
+  case "scroll":
+    let scroll = try #require(
+      CGEvent(
+        scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
+    _ = input.handle(.scrollWheel, scroll)
+  case "click":
+    let click = try #require(
+      CGEvent(
+        mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero,
+        mouseButton: .left))
+    _ = input.handle(.leftMouseDown, click)
+  case "shortcut":
+    next = h.session.handle(.translation, settings: .init())
+  default:
+    if event == "other field" { h.field.origin = UUID() }
+    h.session.focusChanged()
+    h.session.textDidChange(checkingUndo: true)
+  }
+  await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+  let chunk = try #require(first)
+  h.field.insert(chunk)
+  await work.value
+  await next?.value
+  if event == "click" || event == "other field" {
+    #expect(h.text == chunk)
+    #expect(!h.commands.hasUndo)
+    // The click's own focus notice arrives after the writer stopped.
+    h.session.focusChanged()
+    #expect(h.notice == CommandStatus.unverified.message)
+  } else {
+    let written =
+      switch action {
+      case .layout: "สวัสดี สวัสดี สวัสดี"
+      case .undo: long
+      default: answer
+      }
+    #expect(h.text == written)
+    #expect(h.commands.hasUndo == (action != .undo))
+    #expect(!h.session.isWriting)
+  }
+}

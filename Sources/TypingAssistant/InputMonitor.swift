@@ -99,6 +99,7 @@ import os
     var lastDeliveryID = 0
     var discardThroughDeliveryID = 0
     var queuedInvalidationID: Int?
+    var queuedScrollID: Int?
     var pendingAutoInterruptionID: Int?
     var pendingTypingUnits = 0
 
@@ -110,7 +111,7 @@ import os
   }
 
   private enum Decision {
-    case pass, suppress, invalidate, dismissAI
+    case pass, suppress, invalidate, scroll, dismissAI
     case cancelScreenCapture(UUID)
     case quickKey(QuickKey, owner: UUID)
     case shortcutPaste(UUID, owner: UUID?)
@@ -302,6 +303,7 @@ import os
     }
   }
   var onInvalidate: @MainActor () -> Void = {}
+  var isWriting: @MainActor () -> Bool = { false }
 
   private nonisolated let stateLock: OSAllocatedUnfairLock<TapState>
   private nonisolated let tapLock = OSAllocatedUnfairLock<TapResources?>(initialState: nil)
@@ -489,6 +491,7 @@ import os
     stateLock.withLock {
       $0.discardThroughDeliveryID = $0.lastDeliveryID
       $0.queuedInvalidationID = nil
+      $0.queuedScrollID = nil
       $0.pendingAutoInterruptionID = nil
       $0.pendingTypingUnits = 0
       $0.scrollGesture = nil
@@ -526,7 +529,7 @@ import os
         $0.pasteShortcut = nil
         $0.pendingQuickPaste = false
       }
-      enqueue(invalidates: true) { $0.onInvalidate() }
+      enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
       tapLock.withLock { resources in
         if let resources { CGEvent.tapEnable(tap: resources.tap, enable: true) }
       }
@@ -623,8 +626,9 @@ import os
         }
         let dismiss = moved && state.awaitsScrollAfterDrag
         if dismiss { state.awaitsScrollAfterDrag = false }
-        let invalidate = secureInput || state.hasActiveSessionWork || state.pendingTypingUnits > 0
-        return (invalidate ? .invalidate : .pass, dismiss)
+        if secureInput { return (.invalidate, dismiss) }
+        let matters = state.hasActiveSessionWork || state.pendingTypingUnits > 0
+        return (matters ? .scroll : .pass, dismiss)
       }
       if dismissSelection { enqueue { $0.onScrollAfterDrag() } }
     } else if !secureInput && (type == .keyDown || type == .keyUp || type == .flagsChanged) {
@@ -669,7 +673,10 @@ import os
     case .suppress:
       return nil
     case .invalidate:
-      enqueue(invalidates: true) { $0.onInvalidate() }
+      enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
+    case .scroll:
+      // Its own queue entry, so a scroll can never stand in for a click or key behind it.
+      enqueue(coalescing: \TapState.queuedScrollID) { if !$0.isWriting() { $0.onInvalidate() } }
     case .dismissAI:
       enqueue { monitor in
         monitor.onDismissAI()
@@ -942,15 +949,16 @@ import os
   }
 
   private nonisolated func enqueue(
-    typingUnits: Int = 0, invalidates: Bool = false, shortcut: Bool = false,
+    typingUnits: Int = 0, coalescing queued: (WritableKeyPath<TapState, Int?> & Sendable)? = nil,
+    shortcut: Bool = false,
     _ deliver: @escaping @MainActor @Sendable (InputMonitor) -> Void
   ) {
     let deliveryID = stateLock.withLock { state -> Int? in
       // A shortcut breaks coalescing, but the earlier movement still awaits delivery.
-      guard !invalidates || state.queuedInvalidationID != state.lastDeliveryID else { return nil }
+      if let queued, state[keyPath: queued] == state.lastDeliveryID { return nil }
       state.lastDeliveryID += 1
-      if invalidates { state.queuedInvalidationID = state.lastDeliveryID }
-      if invalidates || shortcut { state.pendingAutoInterruptionID = state.lastDeliveryID }
+      if let queued { state[keyPath: queued] = state.lastDeliveryID }
+      if queued != nil || shortcut { state.pendingAutoInterruptionID = state.lastDeliveryID }
       state.pendingTypingUnits += typingUnits
       return state.lastDeliveryID
     }
@@ -959,7 +967,7 @@ import os
       guard let self,
         self.stateLock.withLock({ state in
           guard deliveryID > state.discardThroughDeliveryID else { return false }
-          if state.queuedInvalidationID == deliveryID { state.queuedInvalidationID = nil }
+          if let queued, state[keyPath: queued] == deliveryID { state[keyPath: queued] = nil }
           if state.pendingAutoInterruptionID == deliveryID { state.pendingAutoInterruptionID = nil }
           state.pendingTypingUnits -= typingUnits
           return true

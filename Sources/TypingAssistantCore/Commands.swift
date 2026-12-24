@@ -181,7 +181,10 @@ public struct TextSnapshot: Sendable {
     step = .settled
   }
 
+  var began = false
+
   func beginWrite(_ result: NSRange, caret: CaretTarget) {
+    began = true
     guard case .prepareIndexed(let range) = step else {
       step = .write(result)
       return
@@ -730,6 +733,8 @@ extension TextAccess {
   private var smartFixTarget: (id: UUID, context: TextContext)?
   private var layoutWrite: LayoutWrite?
   package var hasSubmittedLayout: Bool { layoutWrite?.submitted == true }
+  /// Layout, AI or Undo text has reached the field, or is about to in this same step.
+  package var hasSubmittedWrite: Bool { hasSubmittedLayout || restoreSelection?.began == true }
   package var typedDuringLayout: Bool { (layoutWrite?.typedUnits ?? 0) > 0 }
   private var pending: TextSnapshot?
   private var candidate: (snapshot: TextSnapshot, window: TextSnapshot, result: LayoutCandidate)?
