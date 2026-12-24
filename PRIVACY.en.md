@@ -100,7 +100,7 @@ When you use Apple's systems, that part is Apple's code and Pim cannot inspect i
 ## Turning it off and removing it
 
 - **Pause everywhere:** P menu in the menu bar → **Pause Pim**.
-- **Turn it off for the app you are in:** P menu → **Turn off assistance in…**.
+- **Turn it off for the app you are in:** P menu → **Turn off Pim assistance in…**.
 - While paused or off, macOS still delivers your keys to Pim, but Pim passes them on at once and remembers none. If you do not want them delivered at all, quit Pim.
 - **Clear the counts** in Settings → General → Usage statistics. This does not delete the diagnostic log.
 - **Delete the diagnostic log** by moving the folder `~/Library/Logs/Pim` to the Trash.

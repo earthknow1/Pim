@@ -32,7 +32,7 @@ If you have already typed on, press ⌃⌥⌘6 instead. Both work for 60 seconds
 Be careful pressing it when the text was already right: Pim converts the last word to the other keyboard. Pressing it again brings the word back.
 While Pim is running, ⇧⌫ no longer deletes a character.
 
-If you would rather not press anything, turn on **Auto-correct keyboard layout mistakes** in Settings.
+If you would rather not press anything, turn on **Auto-fix wrong keyboard layout** in Settings.
 Pim then fixes a word after you press Space, when it is confident the keyboard was wrong.
 This is off until you turn it on.
 
@@ -49,7 +49,7 @@ This is off until you turn it on.
 | Undo Pim's last change: a fix, or a translation or rewrite put in place of your text | ⌃⌥⌘6 |
 
 ⌃ is Control, ⌥ is Option and ⌘ is Command. Every shortcut can be changed in Settings.
-When you select text, a small P button also appears beside it for translating and rewriting. You can hide it from the P menu in the menu bar.
+When you drag to select text, a small P button also appears beside it for translating and rewriting. You can hide it from the P menu in the menu bar.
 
 Translation uses Apple's own system and needs macOS 15 or later.
 Rewriting uses Apple Intelligence on macOS 26 or later.
