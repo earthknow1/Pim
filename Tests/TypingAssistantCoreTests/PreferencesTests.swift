@@ -1690,6 +1690,73 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   #expect(starts == 4 && running && !monitor.paused)
 }
 
+@Test @MainActor func inputRecoveryRestartsAListenerThatEndedWithoutANotice() {
+  let monitor = simulatedInputMonitor()
+  var recovery = InputRecovery()
+  var running = false
+  var starts = 0
+  var refused = false
+  var works = true
+  func recover(_ trigger: InputRecovery.Trigger) -> String? {
+    recovery.enable(monitor, on: trigger, trusted: true, running: running, bundle: nil) {
+      starts += 1
+      running = works && !refused
+      return !refused
+    }
+  }
+  /// The listener ends while the permission stays, then the poll runs every second.
+  func pollAfterItEnds() -> [String?] {
+    running = false
+    return (0..<4).map { _ in recover(.poll) }
+  }
+
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  #expect(starts == 1)
+
+  // One that is only off between two polls comes back by itself.
+  running = false
+  #expect(recover(.poll) == nil)
+  running = true
+  #expect(recover(.poll) == nil)
+  #expect(starts == 1)
+
+  // Every end gets one new start.
+  for restart in 2...3 {
+    #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+    #expect(starts == restart && running)
+  }
+
+  // A listener that starts but does not work is not started again every second.
+  works = false
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 4)
+
+  // Neither is a refused one. The menu offers Try again.
+  works = true
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  refused = true
+  #expect(pollAfterItEnds() == [nil, S.stopped.s, nil, nil])
+  #expect(starts == 6)
+
+  // Pause keeps the listener off until the user resumes.
+  refused = false
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  monitor.paused = true
+  #expect(pollAfterItEnds() == [nil, nil, nil, nil])
+  #expect(starts == 7 && monitor.paused)
+  #expect(recover(.request) == S.ready.s)
+  #expect(starts == 8 && !monitor.paused)
+
+  // A listener can end before the first poll sees it work.
+  recovery = InputRecovery()
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 9)
+}
+
 @Test @MainActor func resumeRestoresCapsLockChangedWhilePaused() async throws {
   let restore = preserveDefaults(["shortcut.layout"])
   defer { restore() }

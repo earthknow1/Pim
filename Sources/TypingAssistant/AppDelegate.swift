@@ -7,6 +7,8 @@ import TypingAssistantCore
 @MainActor struct InputRecovery {
   enum Trigger { case request, poll }
   private var wasTrusted = false
+  /// Polls in a row that found no working listener.
+  private var missedPolls = 0
 
   mutating func enable(
     _ input: InputMonitor, on trigger: Trigger, trusted: @autoclosure () -> Bool,
@@ -15,7 +17,12 @@ import TypingAssistantCore
     if trigger == .poll {
       let previous = wasTrusted
       wasTrusted = trusted()
-      guard !previous, wasTrusted, !input.paused, !running() else { return nil }
+      let runs = running()
+      missedPolls = runs ? 0 : missedPolls + 1
+      // macOS can end a listener without telling Pim, but one that was only slow comes back by
+      // itself. Try only once, so that a start that does not help is not repeated every second.
+      let ended = missedPolls == 2
+      guard wasTrusted, !input.paused, !runs, !previous || ended else { return nil }
     }
 
     let bundle = bundle()
@@ -978,6 +985,8 @@ import TypingAssistantCore
         bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, start: input.start)
     else { return "" }
     appKeyboard.start(in: input.activeBundle)
+    // A new listener has lost the key routing of an open Quick Actions panel.
+    quickActions.targetChanged()
     relabelMenu()
     logLifecycle()
     return status
