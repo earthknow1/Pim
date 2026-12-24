@@ -92,6 +92,16 @@ public enum TranslationRules {
     Content(text).prose.rangeOfCharacter(from: .letters) != nil
   }
 
+  /// A model can stop right after a greeting. The shortest good rewrites that were measured kept
+  /// half of the letters, the broken ones less than a tenth.
+  package static func losesMostText(source: String, output: String) -> Bool {
+    func letters(_ text: String) -> Int {
+      Content(text).prose.unicodeScalars.filter(CharacterSet.letters.contains).count
+    }
+    let count = letters(source)
+    return count >= 20 && letters(output) * 4 < count
+  }
+
   package static func validateTranslation(
     source: String, output: String, expected: Language
   ) throws {

@@ -131,11 +131,20 @@ import TypingAssistantCore
           instructions: tone.instructions(for: language) ?? instructions, prompt: prompt,
           source: text, generating: RewrittenText.self,
           extract: \.rewrittenText)
-        try TranslationRules.validateRewrite(source: text, output: output, expected: source)
+        try checkRewrite(output, of: text, expected: source)
         return output
       }
     #endif
     throw TranslationFailure.aiUnavailable
+  }
+
+  /// An answer that lost most of the text passes here, also without the numbers of that text, so
+  /// that the caller can try again by paragraph.
+  static func checkRewrite(
+    _ output: String, of text: String, expected: TranslationLanguage?
+  ) throws {
+    guard !TranslationRules.losesMostText(source: text, output: output) else { return }
+    try TranslationRules.validateRewrite(source: text, output: output, expected: expected)
   }
 
   #if canImport(FoundationModels)
@@ -302,6 +311,10 @@ import TypingAssistantCore
       } else {
         try TranslationRules.validateRewrite(
           source: text, output: output, expected: rewriteLanguage)
+        // Short parts are not checked one by one, so together they can still lose the body.
+        if TranslationRules.losesMostText(source: text, output: output) {
+          throw TranslationFailure.invalidResult
+        }
       }
     }
 
@@ -426,7 +439,14 @@ import TypingAssistantCore
     case .rewrite:
       guard fmAvailable() else { throw TranslationFailure.aiUnavailable }
       let output = try await AdaptiveAIRequest.run(text, validateJoined: validateJoined) {
-        try await fmRewrite($0, options.tone, source)
+        let answer = try await fmRewrite($0, options.tone, source)
+        // Guided generation can end at the line break after a greeting. Retry once by paragraph,
+        // since smaller parts would hide the same loss.
+        guard !TranslationRules.losesMostText(source: $0, output: answer) else {
+          if $0 == text { throw CommandStatus.modelInputTooLong }
+          throw TranslationFailure.invalidResult
+        }
+        return answer
       }
       return (output, foundation)
     }

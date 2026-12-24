@@ -17,6 +17,51 @@ import Testing
     fallbackTranslate: { text, _ in try await fallbackTranslate(text) })
 }
 
+@Test @MainActor func rewriteRetriesByParagraphWhenTheAnswerStopsAfterTheGreeting() async throws {
+  let text = """
+    Hello Somchai,
+    We will ship order 4417 on Monday. Please confirm the delivery address before then.
+
+    If anything is missing, do not sign for it. Call me first.
+
+    Regards,
+    John
+    """
+  var parts: [String] = []
+  let service = makeTestAIService(
+    fmAvailable: { true },
+    fmRewrite: { part in
+      parts.append(part)
+      let answer = part == text ? "Dear Somchai," : part
+      try AppleFoundationAI.checkRewrite(answer, of: part, expected: nil)
+      return answer
+    })
+  #expect(try await service.process(.rewrite, text: text) == text)
+  #expect(parts.count > 1 && parts.first == text)
+  let broken = makeTestAIService(fmAvailable: { true }, fmRewrite: { _ in "Dear Somchai," })
+  await #expect(throws: TranslationFailure.invalidResult) {
+    try await broken.process(.rewrite, text: text)
+  }
+  // Parts too short to check one by one can lose the body together.
+  let bill = "Please pay bill 4417 now.\nThen call me back soon."
+  let short = makeTestAIService(
+    fmAvailable: { true },
+    fmRewrite: { $0 == bill ? "OK." : $0.contains("4417") ? "Pay 4417." : "OK." })
+  await #expect(throws: TranslationFailure.invalidResult) {
+    try await short.process(.rewrite, text: bill)
+  }
+}
+
+@Test(arguments: [
+  ("Hi team, could you please send me the final report?", "Send the final report.", false),
+  ("เรียนคุณสมชาย\nรบกวนส่งรายงานให้ผมภายในวันศุกร์นี้ด้วยครับ ขอบคุณครับ", "เรียนคุณ", true),
+  ("Hello Somchai,\nWe ship the order on Monday. Call me first.", "Dear Som,", true),
+  ("Hi John,", "Hi", false),
+])
+func onlyAnAnswerWithoutTheBodyCountsAsLost(source: String, output: String, lost: Bool) {
+  #expect(TranslationRules.losesMostText(source: source, output: output) == lost)
+}
+
 @Test @MainActor func aiServiceUsesFoundationModelsFirstAndFallsBackOnTranslationError()
   async throws
 {
