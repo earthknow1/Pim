@@ -91,6 +91,10 @@ enum ScreenshotTable {
         left.map(\.box.maxX).max()! < right.map(\.box.minX).min()!
       })
     else { return nil }
+    // Two full rows under a shorter one are a table with an empty corner, not a header.
+    let rows = bands(lines)
+    guard rows[0].count == columns.count || rows.count(where: { $0.count == columns.count }) < 2
+    else { return nil }
     return render([
       columns.map { column in
         column.sorted { $0.box.midY > $1.box.midY }.map(\.text).joined(separator: " ")

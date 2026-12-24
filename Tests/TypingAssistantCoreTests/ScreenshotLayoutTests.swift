@@ -221,6 +221,24 @@ func screenshotHeaderKeepsAVersionThatLooksLikeAnAmount(version: String) {
   #expect(!QuickInput.screenshotText(missingCorner).contains("\t"))
 }
 
+@Test(arguments: [30, 20] as [CGFloat])
+func screenshotNeverJoinsRowsUnderAnEmptyCorner(pitch: CGFloat) {
+  let missingCorner = [
+    cell("Storage", 0, pitch), cell("Members", 0, 0),
+    cell("Basic", 130, 2 * pitch), cell("50 GB", 130, pitch), cell("12 seats", 130, 0),
+    cell("Pro", 260, 2 * pitch), cell("200 GB", 260, pitch), cell("45 seats", 260, 0),
+  ]
+  #expect(!QuickInput.screenshotText(missingCorner).contains("\t"))
+}
+
+@Test func screenshotHeaderStillJoinsAWrappedRowLabel() {
+  let header = [
+    cell("Model", 0, 40), cell("name", 0, 20), cell("StarModel", 130, 40), cell("V3.1", 130, 20),
+    cell("GPT", 260, 40), cell("3.2 Pro", 260, 20),
+  ]
+  #expect(QuickInput.screenshotText(header) == "Model name\tStarModel V3.1\tGPT 3.2 Pro")
+}
+
 @Test func screenshotKeepsTwoThaiColumnsAsText() {
   let columns = [
     cell("สมัครสมาชิกวันนี้", 0, 50, width: 100), cell("ลงทะเบียนเป็นกลุ่ม", 200, 50, width: 100),
