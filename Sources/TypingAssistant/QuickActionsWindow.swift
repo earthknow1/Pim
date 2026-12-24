@@ -395,6 +395,8 @@ extension View {
   private var announced: String?
   /// The user moved the keyboard into the chooser. Until then the other app keeps it.
   private var menuHasKeyboard = false
+  /// What `onMenuKeyboardChange` said last. Paste turns the chooser into a draft in between.
+  private var reportedMenuKeyboard = false
 
   var isVisible: Bool { panel.isVisible }
   var isMenu: Bool { isVisible && selection != nil }
@@ -717,10 +719,8 @@ extension View {
     editingLayout = nil
     wasWorking = false
     announced = nil
-    if menuHasKeyboard, panel.isKeyWindow {
-      NSApp.returnKeyboardUnlessPanelOpens()
-      onMenuKeyboardChange(false)
-    }
+    if menuHasKeyboard, panel.isKeyWindow { NSApp.returnKeyboardUnlessPanelOpens() }
+    reportMenuKeyboard(false)
     menuHasKeyboard = false
     selection = nil
     model.reset()
@@ -743,13 +743,18 @@ extension View {
 
   func windowDidBecomeKey(_ notification: Notification) {
     if isVisible && (!isMenu || menuHasKeyboard) { keyboardMode = .editor }
-    if isMenu && menuHasKeyboard { onMenuKeyboardChange(true) }
+    if isMenu && menuHasKeyboard { reportMenuKeyboard(true) }
   }
 
   func windowDidResignKey(_ notification: Notification) {
-    // Closing forgets the chooser before AppKit takes its keyboard away.
-    if isMenu && menuHasKeyboard { onMenuKeyboardChange(false) }
+    reportMenuKeyboard(false)
     if keyboardMode == .editor { keyboardMode = nil }
+  }
+
+  private func reportMenuKeyboard(_ inside: Bool) {
+    guard inside != reportedMenuKeyboard else { return }
+    reportedMenuKeyboard = inside
+    onMenuKeyboardChange(inside)
   }
 
   func handle(_ key: InputMonitor.QuickKey) {

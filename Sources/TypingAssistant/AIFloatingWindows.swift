@@ -889,7 +889,11 @@ private struct ResultMoreMenu: NSViewRepresentable {
       model: viewModel,
       onCopy: { [weak self] in self?.onCopy() },
       onReplace: { [weak self] in
-        self?.afterReturningKeyboard { [weak self] in self?.onReplace() }
+        let answer = self?.displayedResultID
+        self?.afterReturningKeyboard { [weak self] in
+          // Back can show another answer meanwhile.
+          if self?.displayedResultID == answer { self?.onReplace() }
+        }
       },
       onCompare: { [weak self] in self?.updateComparison() },
       onCompared: { [weak self] id in self?.updateComparison(completed: id) },

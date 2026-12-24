@@ -72,6 +72,37 @@ import Testing
   #expect(steps == ["replace"])
 }
 
+@Test @MainActor func replaceBelongsToTheAnswerItWasPressedFor() async throws {
+  launchTestApp()
+  let window = AIResultWindow(panel: makeTestPanel())
+  defer { window.hide() }
+  var waiting: (() -> Void)?
+  var replaced = 0
+  window.whenKeyboardReturns = { waiting = $0 }
+  window.onReplace = { replaced += 1 }
+  let anchor = try topCenterTestAnchor()
+  func press() throws {
+    let replace = try #require(
+      SettingsAX.application.windows.first { $0.id == "ai.result.window" }?
+        .find("ai.result.replace"))
+    #expect(replace.pressInEventLoop() == .success)
+  }
+  for back in [true, false] {
+    window.show(.init(action: .rewrite, text: "Rewritten.", anchor: anchor, canReplace: true))
+    window.takeKeyboard()
+    try await waitForQuickInput { window.hasKeyboard }
+    try press()
+    try await waitForQuickInput { waiting != nil }
+    // Back shows the translation again while the app still gets its keyboard.
+    if back {
+      window.show(.init(action: .translation, text: "Before.", anchor: anchor, canReplace: true))
+    }
+    waiting?()
+    waiting = nil
+    #expect(replaced == (back ? 0 : 1))
+  }
+}
+
 @Test @MainActor func anAnswerThatArrivesInAKeyPanelIsReadable() async throws {
   launchTestApp()
   let panel = makeTestPanel()
@@ -221,6 +252,34 @@ import Testing
   try type(36, "\r", in: panel)
   try await waitForQuickInput { !quick.isVisible }
   #expect(steps == ["inside", "outside", "returned", "rewrite send report formal"])
+}
+
+@Test @MainActor func pasteInTheChooserStillGivesTheKeyboardBackOnce() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let pasteboard = NSPasteboard.withUniqueName()
+  let quick = QuickActionsWindow(
+    model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: panel,
+    pasteboard: { pasteboard })
+  defer {
+    quick.hide()
+    pasteboard.releaseGlobally()
+  }
+  pasteboard.setString("another text", forType: .string)
+  var steps: [Bool] = []
+  quick.onMenuKeyboardChange = { steps.append($0) }
+  quick.show(
+    preferred: .quickActions, selection: .init(text: "send report", writable: nil),
+    anchor: try topCenterTestAnchor())
+  quick.handle(.enter)
+  try await waitForQuickInput { panel.isKeyWindow }
+  quick.handle(.paste)
+  #expect(!quick.isMenu && steps == [true])
+  panel.releaseKeyboard()
+  try await waitForQuickInput { !panel.isKeyWindow }
+  #expect(steps == [true, false])
+  quick.hide()
+  #expect(steps == [true, false])
 }
 
 @Test @MainActor func returnLeadsToTheMissingLanguageInsteadOfDoingNothing() async throws {
