@@ -404,6 +404,7 @@ final class CompatibilityHarness {
   var keyboardID = KeyboardLayout.english.rawValue
   var secureInput = false
   var trusted = true
+  var isTerminal = false
   var subrole: String?
   var selectedRange: NSRange?
   var onWindowRead: () -> Void = {}
@@ -445,6 +446,7 @@ final class CompatibilityHarness {
         return (.attributeUnsupported, nil)
       },
       selectedRange: { [unowned self] _ in self.selectedRange },
+      isTerminal: { [unowned self] _ in self.isTerminal },
       keyboardID: { [unowned self] in self.keyboardID },
       selectKeyboard: { [unowned self] requested in
         self.keyboardID = requested

@@ -1155,3 +1155,38 @@ private func replacementWaitsForAnAcceptedResultCollapse(
   #expect(writes == 1)
   #expect(requests == (outcome == .refused ? [] : [end]))
 }
+
+@Test(
+  arguments: [
+    (CFRange(location: 4, length: 3), NSRange(location: 4, length: 3)),
+    (CFRange(location: 0, length: 0), NSRange(location: 0, length: 0)),
+    (CFRange(location: -1, length: 0), nil),
+    (CFRange(location: .max, length: 0), nil),
+    (CFRange(location: 0, length: .max), nil),
+    (CFRange(location: .max - 3, length: 3), nil),
+  ] as [(CFRange, NSRange?)]) @MainActor
+func reportedSelectionsStayWithinUsableOffsets(reported: CFRange, accepted: NSRange?) throws {
+  var reported = reported
+  let value = try #require(AXValueCreate(.cfRange, &reported))
+  #expect(AccessibilityText.range(value) == accepted)
+}
+
+@Test(arguments: [
+  (CGRect(x: -1_200, y: 40, width: 0, height: 16), true),
+  (CGRect(x: CGFloat.nan, y: 40, width: 1, height: 16), false),
+  (CGRect(x: 10, y: CGFloat.infinity, width: 1, height: 16), false),
+  (CGRect(x: 10, y: 40, width: 1, height: CGFloat.nan), false),
+  (CGRect(x: 1e300, y: 40, width: 1, height: 16), false),
+]) @MainActor
+func reportedBoundsCanPlaceAWindow(rect: CGRect, accepted: Bool) throws {
+  var (rect, origin, size) = (rect, rect.origin, rect.size)
+  let bounds = try #require(AXValueCreate(.cgRect, &rect))
+  #expect(
+    AccessibilityText.decodeValue(bounds, as: .cgRect, into: CGRect.zero)
+      == (accepted ? rect : nil))
+  let position = AccessibilityText.decodeValue(
+    AXValueCreate(.cgPoint, &origin), as: .cgPoint, into: CGPoint.zero)
+  let extent = AccessibilityText.decodeValue(
+    AXValueCreate(.cgSize, &size), as: .cgSize, into: CGSize.zero)
+  #expect((position != nil && extent != nil) == accepted)
+}

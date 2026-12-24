@@ -370,11 +370,25 @@ struct TextReplacement {
   static func allowsRetype(role: String, bundle: String?) -> Bool {
     if acceptsFieldRole(role, hasSelectionRange: false) { return true }
     guard role == kAXWindowRole, let bundle else { return false }
-    return [
-      "com.github.wez.wezterm", "org.wezfurlong.wezterm", "com.apple.Terminal",
-      "com.googlecode.iterm2", "com.mitchellh.ghostty",
-    ].contains(bundle)
+    return retypeTerminals.contains(bundle)
   }
+
+  private static let retypeTerminals: Set = [
+    "com.github.wez.wezterm", "org.wezfurlong.wezterm", "com.apple.Terminal",
+    "com.googlecode.iterm2", "com.mitchellh.ghostty",
+  ]
+
+  package static func isTerminal(pid: pid_t) -> Bool {
+    isTerminal(bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+  }
+
+  static func isTerminal(bundle: String?) -> Bool {
+    guard let bundle else { return false }
+    return retypeTerminals.contains(bundle)
+      || ["net.kovidgoyal.kitty", "org.alacritty", "dev.warp.Warp-Stable"].contains(bundle)
+  }
+
+  public var isTerminal: Bool { Self.isTerminal(pid: pid) }
 
   /// Inspects focus and capability once. Only commands may test the source with a text read.
   public func inspectForCommand(selectionOnly: Bool = false, captureContext: Bool = false) -> (
@@ -1731,20 +1745,31 @@ struct TextReplacement {
     element.attribute(kAXSelectedTextRangeAttribute).value.flatMap { range($0) }
   }
 
-  private static func range(_ raw: CFTypeRef) -> NSRange? {
+  static func range(_ raw: CFTypeRef) -> NSRange? {
+    // The other app chooses these numbers, and callers add text lengths to them.
+    let offsets = 0...Int(Int32.max)
     guard let range = decodeValue(raw, as: .cfRange, into: CFRange()),
-      range.location >= 0, range.length >= 0
+      offsets.contains(range.location), offsets.contains(range.length)
     else { return nil }
     return NSRange(location: range.location, length: range.length)
   }
 
-  private static func decodeValue<T>(_ raw: CFTypeRef?, as type: AXValueType, into initial: T) -> T?
-  {
+  static func decodeValue<T>(_ raw: CFTypeRef?, as type: AXValueType, into initial: T) -> T? {
     guard let raw, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
     var value = initial
-    return withUnsafeMutablePointer(to: &value) {
-      AXValueGetValue(unsafeDowncast(raw, to: AXValue.self), type, $0) ? $0.pointee : nil
-    }
+    guard
+      withUnsafeMutablePointer(
+        to: &value, { AXValueGetValue(unsafeDowncast(raw, to: AXValue.self), type, $0) })
+    else { return nil }
+    let geometry: [CGFloat] =
+      switch value {
+      case let point as CGPoint: [point.x, point.y]
+      case let size as CGSize: [size.width, size.height]
+      case let rect as CGRect: [rect.minX, rect.minY, rect.width, rect.height]
+      default: []
+      }
+    // AppKit refuses windows placed outside the 32-bit range. NaN fails the comparison too.
+    return geometry.allSatisfy { abs($0) <= CGFloat(Int32.max / 2) } ? value : nil
   }
 
   private func setRange(_ range: NSRange, element: AXUIElement) -> Bool {

@@ -12,6 +12,11 @@ public enum Command: String, CaseIterable, Sendable {
   package static func acceptsReplacement(_ text: String) -> Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf16.count <= 32_768
   }
+
+  /// At a terminal prompt a line break is the Return key, not text.
+  package static func acceptsTerminalText(_ text: String) -> Bool {
+    !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
+  }
 }
 
 package enum RewriteTone: String, CaseIterable, Sendable {
@@ -289,6 +294,8 @@ public struct TextReadObserver {
   /// Report existing field reads synchronously, before reducing a value to a match or a window.
   var readObserver: TextReadObserver? { get set }
   var context: TextContext? { get }
+  /// Whether written text lands at a terminal prompt instead of over the Selection.
+  var isTerminal: Bool { get }
   var keyboardID: String { get }
   /// Let an active write validate the context already queried by the adapter.
   func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String?
@@ -498,6 +505,8 @@ extension TextAccess {
   ) -> Bool {
     select(range, from: expected, maySelect: { true }, onMismatch: onMismatch)
   }
+
+  public var isTerminal: Bool { false }
 
   public func characterCount(in origin: UUID) -> Int? { nil }
 
@@ -1617,6 +1626,9 @@ extension TextAccess {
     }
     pending = nil
     guard Command.acceptsReplacement(result) else { return .failed }
+    guard !field.isTerminal || Command.acceptsTerminalText(result) else {
+      return isLayout ? .unconvertibleSelection : .failed
+    }
     var source = snapshot
     if isLayout {
       source.layoutWrite = LayoutWrite(
