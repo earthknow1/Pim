@@ -77,7 +77,11 @@ enum MenuBarIcon: Equatable {
     button.setAccessibilityHelp(label)
   }
 
-  func image(dark: Bool) -> NSImage {
+  /// With Differentiate Without Color on, green, gray and red also get their own shapes.
+  func image(
+    dark: Bool,
+    shapes: Bool = NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor
+  ) -> NSImage {
     let ink = dark ? "#FFFFFF" : "#242226"
     let waiting = """
       <g fill="\(ink)">
@@ -98,8 +102,16 @@ enum MenuBarIcon: Equatable {
       badge =
         switch state {
         case .editable: dot("#04C755")
-        case .noField, .unsupported, .disabledInApp: dot("#929298")
-        case .needsAccessibility, .stopped: dot("#F5234B")
+        case .noField, .unsupported, .disabledInApp:
+          shapes
+            ? "<circle cx=\"22\" cy=\"9\" r=\"2.6\" stroke=\"\(ink)\" fill=\"none\" stroke-width=\"1.3\"/>"
+            : dot("#929298")
+        case .needsAccessibility, .stopped:
+          shapes
+            ? """
+            <path d="M19.6 6.6l4.8 4.8m0-4.8l-4.8 4.8" stroke="#F5234B" fill="none"
+              stroke-width="2" stroke-linecap="round"/>
+            """ : dot("#F5234B")
         // Pim works here but will not read. A lock says so without relying on red and green.
         case .secure:
           """

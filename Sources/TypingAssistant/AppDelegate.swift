@@ -156,6 +156,7 @@ import TypingAssistantCore
   private lazy var quitItem = menuItem(#selector(quit), key: "q")
   private var indicatorState: MenuBarIcon?
   private var darkMenuBar = false
+  private var menuBarShapes = false
   private var timers: [Timer] = []
   private var workspaceObservers: NotificationObservers?
   private var keyboardObserver: NotificationObservers?
@@ -958,8 +959,10 @@ import TypingAssistantCore
     guard let button = item?.button else { return }
     let state = currentIndicator()
     let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    guard state != indicatorState || dark != darkMenuBar else { return }
+    let shapes = NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor
+    guard state != indicatorState || dark != darkMenuBar || shapes != menuBarShapes else { return }
     darkMenuBar = dark
+    menuBarShapes = shapes
     indicatorState = state
     state.apply(to: button, dark: dark)
   }

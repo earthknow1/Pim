@@ -416,6 +416,7 @@ extension NSApplication {
   let help: String
   let identifier: String
   let action: () -> Void
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
     Button(action: action) {
@@ -424,6 +425,9 @@ extension NSApplication {
         .foregroundStyle(.primary.opacity(0.84))
         .frame(width: 24, height: 24)
         .background(.primary.opacity(0.07), in: Circle())
+        .overlay {
+          if contrast == .increased { Circle().strokeBorder(.primary.opacity(PanelContrast.edge)) }
+        }
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -615,9 +619,11 @@ struct AIAnswerView: View {
 }
 
 struct PanelDivider: View {
+  @Environment(\.colorSchemeContrast) private var contrast
+
   var body: some View {
     Rectangle()
-      .fill(Color.primary.opacity(0.10))
+      .fill(Color.primary.opacity(contrast == .increased ? PanelContrast.edge : 0.10))
       .frame(height: 0.5)
       .padding(.horizontal, 14)
   }

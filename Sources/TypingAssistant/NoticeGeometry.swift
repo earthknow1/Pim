@@ -38,7 +38,9 @@ import AppKit
       solid.layer?.cornerRadius = cornerRadius
       solid.layer?.masksToBounds = true
       solid.layer?.borderWidth = 1
-      solid.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
+      let edge =
+        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? PanelContrast.edge : 0.18
+      solid.layer?.borderColor = NSColor.labelColor.withAlphaComponent(edge).cgColor
       solid.addSubview(label)
       return solid
     }

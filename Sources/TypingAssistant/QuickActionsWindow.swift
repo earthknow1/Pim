@@ -77,6 +77,7 @@ private struct DraftEditor: NSViewRepresentable {
   let compact: Bool
   let selectionText: String?
   @State private var source: TranslationLanguage?
+  @Environment(\.colorSchemeContrast) private var contrast
   private var width: CGFloat { attachment.width }
   let attachment: QuickAttachment
   let edit: () -> Void
@@ -328,7 +329,7 @@ private struct DraftEditor: NSViewRepresentable {
     .overlay {
       if selected && enabled {
         RoundedRectangle(cornerRadius: 12).strokeBorder(
-          Color.accentColor.opacity(0.7), lineWidth: 1.5
+          Color.accentColor.opacity(contrast == .increased ? 1 : 0.7), lineWidth: 1.5
         )
         .allowsHitTesting(false)
       }
