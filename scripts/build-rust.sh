@@ -13,11 +13,11 @@ if [ "$(uname -s)" = Darwin ]; then
   # Match Package.swift; a newer precompiled standard library cannot be lowered by this flag.
   export MACOSX_DEPLOYMENT_TARGET=14.0
 fi
-if [ "$profile" = release ]; then
-  cargo build --release --locked --offline --target-dir "$target_dir"
-else
-  cargo build --locked --offline --target-dir "$target_dir"
-fi
+# With rust-src installed, panic locations name the toolchain folder inside the user's home.
+set -- --locked --offline --target-dir "$target_dir" \
+  --config "build.rustflags=['--remap-path-prefix=$("${RUSTC:-rustc}" --print sysroot)=/rust']"
+if [ "$profile" = release ]; then set -- "$@" --release; fi
+cargo build "$@"
 if [ "$(uname -s)" = Darwin ] && xcrun otool -l "$target_dir/$profile/libtyping_assistant_core.a" \
   | awk '$1 == "minos" && $2 + 0 > 14.0 { newer = 1 } END { exit !newer }'; then
   echo 'error: Rust library requires macOS newer than 14; use the official rustup toolchain' >&2
