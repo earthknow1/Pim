@@ -1,8 +1,10 @@
 import AppKit
 import CryptoKit
 import Foundation
+import Network
 import Testing
 import TypingAssistantCore
+import os
 
 @testable import TypingAssistant
 
@@ -51,6 +53,57 @@ import TypingAssistantCore
 
   await #expect(throws: CommandStatus.modelUnavailable) { try await store.remove(model) }
   #expect(try Data(contentsOf: file) == unrelated)
+}
+
+/// Sends the first half of a file at once and the rest when the test asks for it.
+private func serveInTwoHalves(_ body: Data) async throws
+  -> (url: URL, finish: @Sendable () -> Void, listener: NWListener)
+{
+  let parameters = NWParameters.tcp
+  parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+  let listener = try NWListener(using: parameters)
+  let connection = OSAllocatedUnfairLock<NWConnection?>(uncheckedState: nil)
+  let half = body.count / 2
+  listener.newConnectionHandler = { client in
+    connection.withLock { $0 = client }
+    client.start(queue: .global())
+    client.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
+      let head = Data(
+        "HTTP/1.1 200 OK\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+      client.send(content: head + body.prefix(half), completion: .idempotent)
+    }
+  }
+  let port = await withCheckedContinuation { ready in
+    listener.stateUpdateHandler = {
+      if case .ready = $0 { ready.resume(returning: listener.port!.rawValue) }
+    }
+    listener.start(queue: .global())
+  }
+  return (
+    URL(string: "http://127.0.0.1:\(port)/model.gguf")!,
+    { connection.withLock { $0?.send(content: body.suffix(from: half), completion: .idempotent) } },
+    listener
+  )
+}
+
+@Test @MainActor func modelDownloadShowsProgressBeforeItEnds() async throws {
+  let body = Data("GGUF".utf8) + Data(repeating: 7, count: 400_000)
+  let server = try await serveInTwoHalves(body)
+  defer { server.listener.cancel() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let model = LocalModel(
+    id: "fixture", title: "Fixture", url: server.url, bytes: Int64(body.count),
+    sha256: SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined())
+  let store = LocalModelStore(directory: root)
+  let install = store.install(model)
+  defer { install.cancel() }
+  try await waitForQuickInput {
+    if case .downloading(let part) = store.state(of: model) { part > 0 } else { false }
+  }
+  server.finish()
+  await install.value
+  #expect(store.state(of: model) == .installed)
 }
 
 @Test @MainActor func switchingToCustomDuringRepairKeepsTheSavedLanguageOverride() async throws {
