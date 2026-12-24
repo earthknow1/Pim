@@ -790,11 +790,26 @@ import TypingAssistantCore
     validateAISelection(using: commands.stillSelects)
   }
 
+  private var source: AISelection? { presentedAI?.selection ?? presentedFailure?.selection }
+
   /// Whether the other app shows the selection of this answer or choice again.
   func showsSource(of choice: QuickSelection? = nil) -> Bool {
-    guard let selection = choice?.writable ?? presentedAI?.selection ?? presentedFailure?.selection
-    else { return true }
+    guard let selection = choice?.writable ?? source else { return true }
     return commands.stillSelects(selection)
+  }
+
+  /// A shortcut pressed inside the panel of an answer is for the text of that answer. While it waits
+  /// for the keyboard another text can get selected, and the command would read and replace that.
+  func onlyForSource(_ command: @escaping () -> Void) -> () -> Void {
+    guard source != nil else { return command }
+    return { [weak self] in
+      guard let self else { return }
+      if source != nil, FocusedElement.withInputBudget({ self.showsSource() }) {
+        command()
+      } else {
+        showNotice(CommandStatus.stale.message)
+      }
+    }
   }
 
   private func validateAISelection(using matches: (AISelection) -> Bool) {

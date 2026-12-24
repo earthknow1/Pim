@@ -292,6 +292,47 @@ func sessionConvertsAndUndoesThroughTheSameInterface(method: ReplacementMethod) 
   #expect(asked == 3 && h.text == "right words")
 }
 
+@Test(arguments: [false, true]) @MainActor
+func aShortcutThatWaitsNeverRunsOnAnotherSelection(moved: Bool) async throws {
+  var generated: [String] = []
+  let h = SessionHarness("first second") { _, source, _ in
+    generated.append(source)
+    return "better"
+  }
+  defer { h.close() }
+  func select(_ text: String) {
+    h.field.selectText(text)
+    h.readableSelection = text
+    h.hasSelection = true
+  }
+  select("first")
+  h.resultMode = .suggestFirst
+  await h.perform(.translation)
+  #expect(generated == ["first"])
+  h.resultMode = .replaceWhenPossible
+  h.session.panelTookKeyboard()
+  // Rewrite is pressed inside the result. Its text is selected no more when the app is back.
+  if moved { select("second") }
+  let keyboard = KeyboardReturn()
+  var asked = 0
+  keyboard.isBack = { [unowned h] choice in
+    asked += 1
+    return h.session.showsSource(of: choice)
+  }
+  keyboard.onFinish = { [unowned h] in h.session.panelReturnedKeyboard() }
+  var running: Task<Void, Never>?
+  keyboard.start(
+    then: h.session.onlyForSource { [unowned h] in
+      running = h.session.handle(.rewrite, invocation: .shortcut)
+    })
+  try await waitForQuickInput { !keyboard.isHoldingWork }
+  await running?.value
+  #expect(asked == (moved ? 10 : 1))
+  #expect(generated == (moved ? ["first"] : ["first", "first"]))
+  #expect(h.text == (moved ? "first second" : "better second"))
+  #expect((h.notice == CommandStatus.stale.message) == moved)
+}
+
 @Test @MainActor func aSelectionLostBehindTheResultPanelIsNeverReplaced() async {
   let h = SessionHarness("wrong words") { _, _, _ in "right words" }
   defer { h.close() }

@@ -346,6 +346,7 @@ import TypingAssistantCore
     }
     input.trackPendingInput(for: commands)
     input.onTyping = { [weak self] text, layout, mode in
+      self?.keyboardReturn.dropWork()
       guard let self, !input.suspended, ownAppIsFrontmost == false else { return }
       voice.invalidateUndo()
       guard input.quickMode != .editor else { return }
@@ -360,6 +361,8 @@ import TypingAssistantCore
     input.onInvalidate = { [weak self] in
       Signposts.measure("tap-context-changed") {
         guard let self else { return }
+        // A click or key in the other app can select another text for the command that waits.
+        self.keyboardReturn.dropWork()
         self.voice.invalidateUndo()
         self.session.contextChanged()
         let mouse = NSEvent.mouseLocation
@@ -818,7 +821,7 @@ import TypingAssistantCore
     }
     if action.isAI && quickActions.shortcut(action) { return }
     if resultWindow.hasKeyboard || keyboardReturn.isHoldingWork {
-      let run = { [weak self] in
+      let run = session.onlyForSource { [weak self] in
         guard let self else { return }
         runCommand(action, mouse: mouse, selection: selection, invocation: invocation)
         refreshCommandRouting()
