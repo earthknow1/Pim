@@ -21,8 +21,8 @@ struct ExceptionsSheet: View {
       Text(S.exceptions.s).font(SettingsStyle.title).accessibilityAddTraits(.isHeader)
       Text(
         Localized(
-          "Auto และ Smart Fix เว้นคำทั้งคำโดยไม่แยกตัวพิมพ์ เช่น คง df ใน df -h แต่ยังแก้เป็น กด ในประโยคไทยได้",
-          "Auto and Smart Fix ignore case and match whole words. Pim keeps df in df -h but can correct it to กด in Thai."
+          "การแก้อัตโนมัติและ Smart Fix จะไม่แก้คำในรายการนี้ ไม่ว่าพิมพ์ตัวเล็กหรือตัวใหญ่",
+          "Auto-fix and Smart Fix leave these words alone, in upper or lower case."
         ).s
       ).settingsDetail()
       HStack(spacing: SettingsStyle.controlGap) {

@@ -223,7 +223,7 @@ extension SettingsView {
       )
     ) {
       if canInherit {
-        Text(Localized("ใช้ค่าหลัก", "Use task model").s).tag(nil as String?)
+        Text(Localized("ใช้โมเดลหลัก", "Use main model").s).tag(nil as String?)
           .disabled(!model.canInheritModel(for: route))
       }
       Text(model.modelTitle(LocalModel.appleID, for: route)).tag(Optional(LocalModel.appleID))
@@ -242,8 +242,8 @@ extension SettingsView {
     VStack(alignment: .leading, spacing: SettingsStyle.headingGap) {
       Text(
         Localized(
-          "เลือก “ใช้ค่าหลัก” เพื่อให้ภาษานั้นใช้โมเดลเดียวกับงานหลัก",
-          "“Use task model” follows the model you chose for that task."
+          "เลือก “ใช้โมเดลหลัก” ถ้าไม่ต้องการแยกโมเดลให้ภาษานั้น",
+          "Choose “Use main model” if a language doesn’t need its own model."
         ).s
       ).settingsDetail()
       VStack(alignment: .leading, spacing: SettingsStyle.headingGap) {
@@ -253,7 +253,7 @@ extension SettingsView {
             taskTitle(task)
             Spacer()
             let name = model.modelTitle(model.taskModel(task), for: task.primary)
-            Text(Localized("ค่าหลัก · \(name)", "Task model · \(name)").s).settingsDetail()
+            Text(Localized("โมเดลหลัก · \(name)", "Main model · \(name)").s).settingsDetail()
           }
           ForEach(task.routes, id: \.self) {
             route in

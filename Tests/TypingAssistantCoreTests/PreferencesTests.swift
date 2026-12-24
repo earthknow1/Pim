@@ -1446,7 +1446,7 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
   #expect(S.undoHint("แทนแล้ว", "⌃⌥⌘6") == "✓ แทนแล้ว · กด ⌃⌥⌘6 เพื่อคืนข้อความ")
   Preferences.setLanguage(.english)
   #expect(otherKey.title == "⌘Key 96")
-  #expect(S.autoFix.s == "Auto-correct keyboard layout mistakes")
+  #expect(S.autoFix.s == "Auto-fix wrong keyboard layout")
   #expect(ShortcutAction.undo.title.hasPrefix("Undo"))
 }
 

@@ -908,7 +908,8 @@ import TypingAssistantCore
     let override = bundle.flatMap { Preferences.appModes()[$0] }
     autoFixItem.title =
       override == nil
-      ? S.autoFixMenu.s : Localized("แก้ผิดแป้นอัตโนมัติในแอปนี้", "Auto-correct typing in this app").s
+      ? S.autoFixMenu.s
+      : Localized("แก้ผิดแป้นอัตโนมัติในแอปนี้", "Auto-fix wrong keyboard layout in this app").s
     autoFixItem.state = Preferences.mode(in: bundle) == "Auto" ? .on : .off
     autoFixItem.isEnabled = bundle == input.activeBundle && Preferences.assistantEnabled(in: bundle)
   }

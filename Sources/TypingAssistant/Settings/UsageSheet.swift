@@ -13,7 +13,7 @@ struct UsageSheet: View {
     panel.nameFieldStringValue = "Pim-diagnostics-\(Date().ISO8601Format().prefix(10)).jsonl"
     panel.message =
       Localized(
-        "ตรวจไฟล์ก่อนส่งให้นักพัฒนา มีเวลา รหัสแอป คู่ภาษา รุ่นโมเดล และสถานะคำสั่ง",
+        "ตรวจไฟล์ก่อนส่งให้นักพัฒนา มีเวลา แอปที่ใช้ คู่ภาษา รุ่นโมเดล และผลของคำสั่ง",
         "Review before sharing. Includes timestamps, app IDs, language pairs, models and command status."
       ).s
     exporting = true
@@ -124,8 +124,8 @@ struct UsageSheet: View {
       }
       Text(
         Localized(
-          "บันทึกวินิจฉัยบน Mac นี้เก็บเวลา รหัสแอป และผลการทำงานสูงสุด 30 วัน ไม่มีข้อความหรือรูปภาพ การล้างสถิติไม่ลบบันทึกนี้",
-          "Local diagnostics include times, app IDs and outcomes for up to 30 days, without text or images. Clearing statistics keeps these logs."
+          "บันทึกวินิจฉัยไว้ช่วยหาปัญหา เก็บบน Mac นี้ไม่เกิน 30 วัน มีเวลา แอปที่ใช้ ภาษา โมเดล และผลของคำสั่ง แต่ไม่มีข้อความหรือรูปภาพ การล้างสถิติไม่ลบบันทึกนี้",
+          "Diagnostic logs help track down problems. They stay on this Mac for up to 30 days and include times, apps, languages, models and results, but no text or images. Clearing statistics doesn’t delete them."
         ).s
       ).settingsDetail()
       HStack {
