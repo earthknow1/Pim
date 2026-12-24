@@ -50,6 +50,8 @@ extension CaptureText.Status {
 
 enum MenuBarIcon: Equatable {
   case field(MenuBarIndicator)
+  /// The padlock, closed since a person used this app.
+  case secure(since: String)
   case voice(VoiceStatus)
   case captureText(CaptureText.Status)
 
@@ -57,6 +59,12 @@ enum MenuBarIcon: Equatable {
     if secureInput { return .field(.secure) }
     if case .field(let field) = previous, field.winks { return .field(field) }
     return .field(.noField)
+  }
+
+  /// Adds the app's name to the padlock, and asks for it only while the padlock shows.
+  func naming(_ app: () -> String?) -> Self {
+    guard self == .field(.secure), let app = app() else { return self }
+    return .secure(since: app)
   }
 
   @MainActor func apply(to button: NSStatusBarButton, dark: Bool) {
@@ -72,7 +80,7 @@ enum MenuBarIcon: Equatable {
     }
     switch self {
     case .voice, .captureText: button.setAccessibilityLabel(label)
-    case .field: button.setAccessibilityLabel("Pim")
+    case .field, .secure: button.setAccessibilityLabel("Pim")
     }
     button.setAccessibilityHelp(label)
   }
@@ -90,6 +98,7 @@ enum MenuBarIcon: Equatable {
     let badge: String
     var letter = ink
     switch self {
+    case .secure: return Self.field(.secure).image(dark: dark)
     case .field(let state):
       winks = state.winks
       func dot(_ color: String) -> String {
@@ -177,6 +186,7 @@ enum MenuBarIcon: Equatable {
         "\(label) กด Esc เพื่อหยุดและเก็บข้อความที่แสดงไว้",
         "\(label). Press Esc to stop and keep the text shown."
       ).s
+    case .secure(let app): return S.fieldSecureSince(app)
     case .field(let state):
       return switch state {
       case .editable: S.fieldEditable.s

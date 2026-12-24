@@ -63,6 +63,9 @@ enum S {
   static let fieldSecure = Localized(
     "Pim ไม่อ่านข้อความในช่องรหัสผ่านหรือเมื่อเปิด Secure Input",
     "Pim doesn’t read password fields or text protected by Secure Input.")
+  static let fieldSecureSince = Localized(
+    "Pim ช่วยไม่ได้ตอนนี้ เพราะ Secure Input เปิดค้างมาตั้งแต่ตอนใช้ %@",
+    "Pim can’t help right now. Secure Input has been on since you used %@.")
 
   // Command results
   static let replaced = Localized("แทนที่แล้ว", "Replaced")

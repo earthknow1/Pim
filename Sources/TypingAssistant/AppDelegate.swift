@@ -942,6 +942,10 @@ import TypingAssistantCore
   }
 
   private func currentIndicator() -> MenuBarIcon {
+    probedIndicator().naming { SecureInputOrigin.appName() }
+  }
+
+  private func probedIndicator() -> MenuBarIcon {
     if let voiceStatus { return .voice(voiceStatus) }
     if let inactiveState { return .field(inactiveState) }
     if let status = captureText.status { return .captureText(status) }
