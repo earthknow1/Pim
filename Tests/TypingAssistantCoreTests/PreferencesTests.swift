@@ -1780,6 +1780,39 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   #expect(starts == 16)
 }
 
+@Test @MainActor func aNewListenerClosesAChooserWhoseReturnWouldReachTheEditor() throws {
+  launchTestApp()
+  let visible = try #require(NSScreen.main?.visibleFrame)
+  let anchor = AIResultAnchor(position: .topCenter, mouse: .zero, selection: nil, visible: visible)
+  let monitor = simulatedInputMonitor()
+  let model = QuickInputModel { _, _, _ in .failure(.unavailable) }
+  let quick = QuickActionsWindow(model: model, panel: makeTestPanel())
+  defer { quick.hide() }
+  quick.onModeChange = { monitor.quickMode = $0 }
+  func returnReachesTheEditor() throws -> Bool {
+    let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+    key.flags = []
+    return monitor.handle(.keyDown, key) != nil
+  }
+  /// What `InputRecovery` and `InputMonitor.start` do around a new event tap.
+  func restartTheListener() {
+    monitor.activateApp(enabled: true)
+    monitor.stop()
+    quick.listenerRestarted()
+  }
+
+  quick.show(
+    preferred: .quickActions, selection: .init(text: "Original", writable: nil), anchor: anchor)
+  #expect(try quick.isMenu && !returnReachesTheEditor())
+  restartTheListener()
+  #expect(try !quick.isVisible && returnReachesTheEditor())
+
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  model.edit("Keep this draft")
+  restartTheListener()
+  #expect(quick.isVisible && model.text == "Keep this draft")
+}
+
 @Test @MainActor func resumeRestoresCapsLockChangedWhilePaused() async throws {
   let restore = preserveDefaults(["shortcut.layout"])
   defer { restore() }

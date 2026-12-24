@@ -989,8 +989,7 @@ import TypingAssistantCore
         bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, start: input.start)
     else { return "" }
     appKeyboard.start(in: input.activeBundle)
-    // A new listener has lost the key routing of an open Quick Actions panel.
-    quickActions.targetChanged()
+    quickActions.listenerRestarted()
     relabelMenu()
     logLifecycle()
     return status
