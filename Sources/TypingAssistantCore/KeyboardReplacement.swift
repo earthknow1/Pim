@@ -32,13 +32,13 @@ import AppKit
     let origin = snapshot.context.origin
     let originalSelection = snapshot.context.selection
     let tracker = snapshot.restoreSelection
+    // A refused direct write changed nothing.
+    tracker?.began = false
     if case .select(let range, _) = tracker?.step, range == snapshot.context.selection {
       // The source check above confirms AX cleanup even if its notification is still queued.
       tracker?.verifiedSource(snapshot.context)
     } else {
       tracker?.step = nil
-      // A refused direct write changed nothing.
-      tracker?.began = false
     }
     let held: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
     let deadline = ContinuousClock.now.advanced(by: .seconds(1))

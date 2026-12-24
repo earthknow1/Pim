@@ -325,7 +325,9 @@ import os
   }
 
   var hasPendingInput: Bool {
-    stateLock.withLock { $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil }
+    stateLock.withLock {
+      $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil || $0.queuedScrollID != nil
+    }
   }
 
   func trackPendingInput(for commands: CommandController) {
