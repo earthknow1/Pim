@@ -532,6 +532,8 @@ extension View {
       announceChooser()
     } else {
       focusDraft()
+      // A screenshot is being read before its panel is up.
+      announceState()
     }
   }
 
@@ -559,7 +561,9 @@ extension View {
           (
             "answer \(id)",
             Announcement.answer(
-              model.answer?.text ?? "", for: model.action, entersPanel: !panel.isKeyWindow), false
+              model.answer?.text ?? "", for: model.action,
+              entry: panel.isKeyWindow
+                ? nil : .quickActions(Preferences.shortcut(.quickActions))), false
           )
         }
       }

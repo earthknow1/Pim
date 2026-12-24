@@ -66,6 +66,26 @@ import TypingAssistantCore
     )(action.title)
   }
 
+  /// How the keyboard gets into the panel that shows an answer.
+  enum Entry {
+    case result
+    case quickActions(Shortcut)
+
+    @MainActor var hint: String? {
+      switch self {
+      case .result:
+        Localized(
+          "กด Control F6 เพื่อเข้าไปในหน้าต่างผลลัพธ์", "Press Control F6 to go to the result"
+        ).s
+      case .quickActions(.unassigned): nil
+      case .quickActions(let shortcut):
+        spoken(
+          Localized("กด %@ เพื่อกลับไปที่คำสั่งด่วน", "Press %@ to go back to Quick Actions")(
+            shortcut.title))
+      }
+    }
+  }
+
   static func ready(_ action: ShortcutAction) -> String {
     action == .translation
       ? Localized("คำแปลพร้อมแล้ว", "Translation ready").s
@@ -75,7 +95,7 @@ import TypingAssistantCore
   /// An answer waits in a panel the keyboard is not in, so say what can be done with it.
   static func answer(
     _ text: String, for action: ShortcutAction, use: CommandSession.ResultUse? = nil,
-    shortcut: Shortcut = .unassigned, entersPanel: Bool = true
+    shortcut: Shortcut = .unassigned, entry: Entry? = .result
   ) -> String {
     var parts = [ready(action)]
     if text.count <= longestSpokenAnswer { parts.append(text) }
@@ -86,12 +106,7 @@ import TypingAssistantCore
         : Localized("กด %@ อีกครั้งเพื่อคัดลอก", "Press %@ again to copy it")
       parts.append(spoken(hint(shortcut.title)))
     }
-    if entersPanel {
-      parts.append(
-        Localized(
-          "กด Control F6 เพื่อเข้าไปในหน้าต่างผลลัพธ์", "Press Control F6 to go to the result"
-        ).s)
-    }
+    if let hint = entry?.hint { parts.append(hint) }
     return sentences(parts)
   }
 

@@ -38,8 +38,15 @@ import Testing
   // A long answer is read in its panel. A shortcut that is off is not offered.
   let long = String(repeating: "ยาว", count: 100)
   #expect(
-    Announcement.answer(long, for: .translation, use: .replace, entersPanel: false)
-      == "คำแปลพร้อมแล้ว.")
+    Announcement.answer(long, for: .translation, use: .replace, entry: nil) == "คำแปลพร้อมแล้ว.")
+  // Control-F6 leads to the result only. Quick Actions has its own shortcut.
+  Preferences.setLanguage(.english)
+  #expect(
+    Announcement.answer("Done!", for: .rewrite, entry: .quickActions(shortcut))
+      == "Rewrite ready. Done! Press Control Option Command 8 to go back to Quick Actions.")
+  #expect(
+    Announcement.answer("Done!", for: .rewrite, entry: .quickActions(.unassigned))
+      == "Rewrite ready. Done!")
 }
 
 @Test @MainActor func theChooserNamesItsKeysAndAMissingLanguage() {

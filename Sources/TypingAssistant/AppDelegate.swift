@@ -1161,7 +1161,7 @@ import TypingAssistantCore
         result.text, for: result.action, use: result.repeatUses,
         shortcut: input.allowsCommand(result.command)
           ? Preferences.shortcut(result.command) : .unassigned,
-        entersPanel: !resultWindow.hasKeyboard))
+        entry: resultWindow.hasKeyboard ? nil : .result))
   }
 
   private func panelKeyboardChanged(_ hasKeyboard: Bool) {

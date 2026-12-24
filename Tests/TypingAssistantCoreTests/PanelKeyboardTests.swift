@@ -91,9 +91,34 @@ import Testing
   #expect(
     said.map(\.text) == [
       Announcement.progress(.rewrite),
-      Announcement.answer("Send the report.", for: .rewrite, entersPanel: false),
+      Announcement.answer("Send the report.", for: .rewrite, entry: nil),
     ])
   #expect(said.allSatisfy { !$0.interrupts })
+}
+
+@Test @MainActor func anAnswerBehindAnotherAppNamesTheWayBackToQuickActions() async throws {
+  let restore = preserveDefaults(["appLanguage", "shortcut.quickActions"])
+  defer { restore() }
+  UserDefaults.standard.removeObject(forKey: "shortcut.quickActions")
+  Preferences.setLanguage(.english)
+  launchTestApp()
+  let panel = makeTestPanel()
+  let model = QuickInputModel { _, _, _ in .success(("Send the report.", "Local")) }
+  let quick = QuickActionsWindow(model: model, panel: panel)
+  defer { quick.hide() }
+  var said: [String] = []
+  quick.onAnnounce = { text, _ in said.append(text) }
+  quick.show(preferred: .rewrite, selection: nil, anchor: try topCenterTestAnchor())
+  try await waitForQuickInput { panel.isKeyWindow }
+  model.edit("send report")
+  panel.releaseKeyboard()
+  try #require(!panel.isKeyWindow)
+  model.run(.rewrite)
+  try await waitForQuickInput { model.phase == .ready }
+  try await waitForQuickInput { said.count == 2 }
+  #expect(said.last?.contains("Control F6") == false)
+  #expect(
+    said.last?.hasSuffix("Press Control Option Command 0 to go back to Quick Actions.") == true)
 }
 
 @Test @MainActor func closingAResultLeavesAnIdleDraftIdle() async throws {
