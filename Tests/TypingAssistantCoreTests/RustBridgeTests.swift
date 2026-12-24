@@ -98,7 +98,7 @@ private func installedLayout(_ name: String) throws -> Keyboard.InstalledLayout 
   let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource]
   let source = try #require(sources?.first)
   let pointer = try #require(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData))
-  return (source, Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue())
+  return Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue()
 }
 
 @Test func rustTypingRunKeepsOneTrailingNBSPAndClearsOnTheNextSpace() {

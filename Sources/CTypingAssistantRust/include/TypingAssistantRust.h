@@ -14,12 +14,12 @@ typedef struct {
     TAOwnedBytes text;
     size_t location;
     size_t length;
-    uint32_t layout; // 0 none, 1 ABC, 2 Thai.
+    uint32_t layout; // 0 none, 1 English, 2 Thai.
     uint32_t flags;  // Bit 0 valid, bit 1 extended manual span.
 } TAResult;
 typedef struct {
     uint32_t suggest, truncated, on_space;
-    uint32_t active_layout; // Manual caret direction: 0 unspecified, 1 ABC, 2 Thai.
+    uint32_t active_layout; // Manual caret direction: 0 unspecified, 1 English, 2 Thai.
     double auto_margin, suggest_margin, cut_penalty;
 } TAOptions;
 

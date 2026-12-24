@@ -248,7 +248,7 @@ enum AppKeyboard: CaseIterable {
   @MainActor var title: String {
     switch self {
     case .inherited: S.keyboardDefault.s
-    case .english: "ABC"
+    case .english: Keyboard.name(of: .english) ?? "ABC"
     case .thai: "Thai"
     case .lastUsed: Localized("ที่ใช้ล่าสุด", "Last used").s
     }
@@ -695,7 +695,8 @@ enum AppKeyboard: CaseIterable {
       return nil
     }
     return keyboardOnActivation(
-      of: bundle, table: perAppKeyboards(defaults: defaults), paused: paused)?.rawValue
+      of: bundle, table: perAppKeyboards(defaults: defaults), paused: paused
+    ).map(Keyboard.sourceID(for:))
   }
 
   // Explicit On keeps a row visible even when its keyboard is set to Default.

@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistantCore/Layout.swift",
+  "boundary": "From reading which input source is on, through automatic or manual correction on ABC, U.S. or Canadian, to selecting the enabled Thai or English source.",
+  "noLogReason": "Accepting two more layouts adds no command and no new way to end one. A fix on U.S. goes through the same command as on ABC, and that command already records its status. Its event does not say which layout was on, so a fix that did nothing on a layout Pim does not know, such as British, is explained by the input sources in System Settings.",
+  "metadata": [],
+  "privacy": "Keep input source identifiers, layout names, the layout used last, the list of enabled sources and typed keys out of daily files and exports. Only an app rule set to Last Used stores an identifier, in preferences as before.",
+  "test": "Tests/TypingAssistantCoreTests/EnglishLayoutTests.swift#autoAndManualWorkOnAUSLayout",
+  "verification": "Type synthetic text into a test field that reports U.S. as its source. Correction must change the text and select Thai, and Undo must return to U.S. instead of ABC. On an isolated Mac also enable ABC, U.S. and Thai, remove U.S. while the code runs and compare the source it selects. DiagnosticEvent has no field for a layout."
+}

@@ -49,6 +49,6 @@ extension KeyboardLayout {
     if scalars.contains(where: { InsertionPointText.script(of: $0) == .english }) {
       return .english
     }
-    return activeKeyboardID.flatMap(Self.init(rawValue:)) ?? .english
+    return activeKeyboardID.flatMap(Self.init(sourceID:)) ?? .english
   }
 }

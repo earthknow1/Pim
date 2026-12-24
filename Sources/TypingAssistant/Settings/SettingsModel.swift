@@ -911,8 +911,8 @@ struct SettingsItem: Identifiable {
         help: S.perAppKeyboardDetail.s,
         keywords: [
           S.perAppAssistant.s, S.perAppKeyboardAdd.s, S.perAppKeyboardRow.s,
-          "terminal", "keyboard", "input source", "mode", "Last Used", "ABC", "Thai",
-          AppKeyboard.lastUsed.title,
+          "terminal", "keyboard", "input source", "mode", "Last Used", "ABC", "U.S.",
+          "Thai", AppKeyboard.lastUsed.title,
         ] + apps + apps.map(Self.displayName))
       let system: [SettingsItem] = [
         .init(
