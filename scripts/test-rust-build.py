@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(prefix="typing-assistant-rust-build-") as direc
         "Sources/TypingAssistantCore/Resources/Langslip/LICENSE.txt",
         "Sources/TypingAssistantCore/Resources/Langslip/NOTICE.md",
         "Tests/TypingAssistantCoreTests/Fixtures/layout-detection.tsv",
+        "Tests/TypingAssistantCoreTests/Fixtures/layout-engine.tsv",
     ]:
         destination = root / name
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +61,7 @@ public func probe() -> UInt32 {
         path = root / "Sources/TypingAssistantCore/Resources" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(bytes([84, 65, 76, 77, 0, 255]))
+    write("Sources/TypingAssistantCore/Resources/LayoutEngine/engine.bin", "Build-only fixture.\n")
 
     def rust(value):
         write("rust/src/lib.rs", f'''#[no_mangle]

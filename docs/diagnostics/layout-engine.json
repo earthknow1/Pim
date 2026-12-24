@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistantCore/LayoutEngine.swift",
+  "boundary": "From loading engine.bin to the answer for one question. Nothing in the app loads or asks the engine yet, so no command starts or ends here.",
+  "noLogReason": "The engine is only in the build and no command reaches it, so there is no event to record. The change that first asks it has to record whether it loaded and why it did not.",
+  "metadata": [],
+  "privacy": "Questions and answers hold typed text, app and field names. They stay in memory, and neither the engine nor its wrapper writes any of them to a file, a log or the network. Only the message of an internal Rust failure goes to standard error, and it could quote text.",
+  "test": "Tests/TypingAssistantCoreTests/LayoutEngineTests.swift#layoutEngineIsOffWithoutIntactData",
+  "verification": "Load the shipped file, an empty one, a truncated one, one with a single changed bit and a bundle without the file. Only the first gives an engine, and the recorded answers of the frozen engine come back unchanged through Swift, C and Rust."
+}

@@ -20,7 +20,7 @@ let package = Package(
         .copy("Resources/layout-english.lm"), .copy("Resources/layout-thai.lm"),
         .copy("Resources/en_words.txt"), .copy("Resources/RightType-LICENSE.txt"),
         .copy("Resources/DATA-NOTICE.md"),
-        .copy("Resources/Langslip"),
+        .copy("Resources/Langslip"), .copy("Resources/LayoutEngine"),
       ],
       linkerSettings: [
         .unsafeFlags(["-L", rustLibraryDirectory]),
@@ -31,7 +31,9 @@ let package = Package(
     .executableTarget(name: "TypingAssistant", dependencies: ["TypingAssistantCore", "PimVision"]),
     .testTarget(
       name: "TypingAssistantCoreTests", dependencies: ["TypingAssistantCore", "TypingAssistant"],
-      resources: [.copy("Fixtures/layout-detection.tsv")]),
+      resources: [
+        .copy("Fixtures/layout-detection.tsv"), .copy("Fixtures/layout-engine.tsv"),
+      ]),
   ]
 )
 
