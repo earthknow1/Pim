@@ -903,3 +903,96 @@ fn mixed_repair_protects_complete_fenced_blocks_and_inline_code_spans() {
         None
     );
 }
+
+#[test]
+fn generated_text_keeps_the_promises_swift_relies_on() {
+    const PARTS: &[&str] = &[
+        "l;ylfu",
+        "8iy[",
+        "hello",
+        "me",
+        "]'",
+        "สวัสดี",
+        "ครับ",
+        "กกีหำพ",
+        "้ำสสน",
+        "12:30",
+        "-12.5%",
+        "-",
+        "/",
+        "`",
+        "```\n",
+        "://",
+        " ",
+        " ",
+        " ",
+        "\u{a0}",
+        "\t",
+        "\n",
+        "\u{200b}",
+        "\u{fffc}",
+        "🙂",
+        "e\u{301}",
+        "\0",
+    ];
+    let fixture = LayoutFixture::new(synthetic_engine());
+    // A fixed xorshift sequence, so every failure repeats.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as usize % bound
+    };
+    let mut seen = [0; 4];
+    for _ in 0..20_000 {
+        let text: String = (0..random(12))
+            .map(|_| PARTS[random(PARTS.len())])
+            .collect();
+        let units: Vec<u16> = text.encode_utf16().collect();
+        // Swift slices the original by this range, where a bad range stops the app.
+        let source = |range: TextRange| {
+            assert_eq!(range.location + range.length, units.len(), "{text:?}");
+            String::from_utf16(&units[range.location..]).expect("range splits a character")
+        };
+        let truncated = random(2) == 1;
+        let active = Layout::from_id(random(3) as u32);
+        if let Some(range) = insertion_range(&text, truncated) {
+            source(range);
+            seen[0] += 1;
+        }
+        if let Some(found) = fixture.detect(&text) {
+            let mapping = [&fixture.english, &fixture.thai][found.layout as usize - 1];
+            let expected = convert(&source(found.range), mapping, false);
+            assert_eq!(expected, Some(found.converted), "{text:?}");
+            seen[1] += 1;
+        }
+        if let Some(span) = fixture.span(&text, truncated, active) {
+            let source = source(span.range);
+            let changes = [&fixture.english, &fixture.thai]
+                .map(|mapping| convert(&source, mapping, false).is_some_and(|new| new != source));
+            assert!(changes.contains(&true), "{text:?}");
+            seen[2] += 1;
+        }
+        if let Some((repaired, _)) = fixture.repair(&text) {
+            assert_eq!(
+                text.split_whitespace().count(),
+                repaired.split_whitespace().count()
+            );
+            for (old, new) in text.split_whitespace().zip(repaired.split_whitespace()) {
+                assert!(old == new || !matches!(old, "12:30" | "-12.5%"), "{text:?}");
+            }
+            seen[3] += 1;
+        }
+        // Keystrokes arrive in any grouping.
+        let layout = Layout::English;
+        let whole = append_run("", None, &text, layout);
+        let single = text
+            .chars()
+            .fold((String::new(), None), |(run, current), c| {
+                append_run(&run, current, &c.to_string(), layout)
+            });
+        assert_eq!(single, whole, "{text:?}");
+    }
+    assert!(seen.iter().all(|&count| count > 100), "{seen:?}");
+}
