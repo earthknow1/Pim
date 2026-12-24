@@ -130,7 +130,7 @@ func voiceShortcutTypingOrReturnForwardsAndRejectsLateWrites(
   }
   await keyboard.drain()
   try #require(keyboard.actions == [held ? .startHold : .start])
-  for key: CGKeyCode in [51, 117, 123, 124, 125, 126] {
+  for key: CGKeyCode in [51, 117, 123, 124, 125, 126, 115, 116, 119, 121] {
     let flags: CGEventFlags =
       key >= 123 ? [.maskSecondaryFn, .maskNumericPad] : (held ? .maskSecondaryFn : [])
     #expect(keyboard.send(.keyDown, key, flags))
@@ -142,7 +142,7 @@ func voiceShortcutTypingOrReturnForwardsAndRejectsLateWrites(
   #expect(keyboard.mouse(.leftMouseDown))
   #expect(keyboard.mouse(.leftMouseUp))
   await keyboard.drain()
-  #expect(keyboard.actions == [held ? .startHold : .start] + Array(repeating: .edit, count: 13))
+  #expect(keyboard.actions == [held ? .startHold : .start] + Array(repeating: .edit, count: 21))
   #expect(keyboard.input.voiceIsActive)
   if held { keyboard.send(.flagsChanged, 63) } else { keyboard.tapFn() }
   await keyboard.drain()
