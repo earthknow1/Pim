@@ -1,0 +1,11 @@
+[package]
+name = "layout-engine"
+version = "0.10.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "Stateful Auto and Suggest engine for text typed in the wrong keyboard layout"
+
+[dependencies]
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl"] }
+thaibreak = { path = "../thaibreak" }

@@ -1,0 +1,8 @@
+[package]
+name = "thaibreak"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+license = "Unicode-3.0"
+description = "Word boundaries of ICU 79.1 for Thai and everything that needs no other dictionary"

@@ -15,6 +15,19 @@ crate-type = ["rlib", "staticlib"]
 name = "core"
 path = "rust/tests/core.rs"
 
+[workspace]
+members = ["rust/layout-engine", "rust/thaibreak"]
+
+[dependencies]
+layout-engine = { path = "rust/layout-engine" }
+
 [profile.release]
 lto = true
 codegen-units = 1
+
+# Without optimization one question takes many milliseconds and the recorded answers take minutes.
+[profile.dev.package.layout-engine]
+opt-level = 2
+
+[profile.dev.package.thaibreak]
+opt-level = 2

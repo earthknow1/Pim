@@ -19,7 +19,9 @@ FEATURE = re.compile(r"^(?:feat|feature)\b", re.I)
 MAINTENANCE = re.compile(
     r"^(?:fix|perf|refactor|chore|build|ci|test|docs|style|revert)(?:\([^)]+\))?!?: ", re.I
 )
-PRODUCTION = ("Sources/", "rust/src/", "native/", "Resources/")
+PRODUCTION = (
+    "Sources/", "rust/src/", "rust/layout-engine/src/", "rust/thaibreak/src/", "native/", "Resources/",
+)
 TEST = re.compile(
     r"(?:Tests/.+\.swift|rust/(?:src|tests)/.+\.(?:rs|c)|scripts/test-[\w.-]+\.(?:sh|py))#(\w+)"
 )
