@@ -648,8 +648,8 @@ struct SettingsView: View {
       if !model.models.runtimeAvailable {
         Text(
           Localized(
-            "Pim ยังใช้โมเดลเสริมไม่ได้ โปรดตรวจการติดตั้งแอป",
-            "Pim can’t run optional models. Check the app installation."
+            "Pim ใช้โมเดลเสริมไม่ได้ เพราะไฟล์ของแอปไม่ครบ ลองติดตั้ง Pim ใหม่",
+            "Add-on models can’t run because part of Pim is missing. Try installing Pim again."
           ).s
         )
         .settingsDetail()

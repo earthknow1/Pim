@@ -89,7 +89,7 @@ enum ComparisonMode: String, CaseIterable {
       if review {
         body.append(
           NSAttributedString(
-            string: "Check the wording of instructions and conditions.\n\n",
+            string: "Compare with the original. An instruction or condition may have changed.\n\n",
             attributes: [
               .font: NSFont.systemFont(ofSize: 13, weight: .medium),
               .foregroundColor: NSColor.labelColor,

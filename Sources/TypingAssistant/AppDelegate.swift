@@ -718,8 +718,8 @@ import TypingAssistantCore
       trace.end(.draftOpen)
       session.showNotice(
         Localized(
-          "คัดลอกร่างที่ต้องการเก็บแล้วปิดคำสั่งด่วนก่อนแปลจากหน้าจอ",
-          "Close your Quick Actions draft before translating a screenshot."
+          "คำสั่งด่วน (Quick Actions) ยังมีข้อความที่พิมพ์ค้างอยู่ คัดลอกข้อความนั้นถ้าอยากเก็บ แล้วปิดหน้าต่างก่อนแปลจากหน้าจอ",
+          "Quick Actions still holds your unfinished text. Copy it if you need it, then close Quick Actions and try again."
         ).s)
       return
     }

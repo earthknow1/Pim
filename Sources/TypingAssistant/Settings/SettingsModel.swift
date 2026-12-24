@@ -1186,8 +1186,8 @@ struct SettingsItem: Identifiable {
     let error =
       voiceRemovalFailed
       ? Localized(
-        "ย้ายไฟล์ไม่ได้ ต้องหยุดใช้งานและตรวจสอบไฟล์ให้ผ่านก่อน",
-        "Files must be idle and pass verification before they can be moved to the Trash."
+        "ย้ายไฟล์ไม่ได้ เพราะไฟล์กำลังใช้งานอยู่หรือไม่สมบูรณ์ ถ้ากำลังพิมพ์ด้วยเสียง ให้หยุดแล้วลองอีกครั้ง",
+        "Couldn’t move the files because they are in use or damaged. If you are dictating, stop and try again."
       ).s : nil
     return .init(
       id: .lomasubModel, title: VoiceEngine.lomasub.title,

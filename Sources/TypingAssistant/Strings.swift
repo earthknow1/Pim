@@ -32,7 +32,8 @@ enum S {
     "เปิดการตั้งค่าการช่วยการเข้าถึง…", "Open Accessibility Settings…")
   static let retry = Localized("ลองเริ่ม Pim อีกครั้ง", "Retry starting Pim")
   static let stopped = Localized(
-    "Pim ยังไม่พร้อมรับปุ่มลัด ลองเริ่มอีกครั้ง", "Pim couldn’t start listening for shortcuts. Try again.")
+    "Pim ยังรับปุ่มลัดไม่ได้ กด “ลองเริ่ม Pim อีกครั้ง” ในเมนู Pim",
+    "Pim isn’t receiving shortcuts. Choose “Retry starting Pim” in the Pim menu.")
   static let disabledInApp = Localized("ปิดผู้ช่วยสำหรับแอปนี้อยู่", "Assistance is off for this app")
   static let disableIn = Localized("ปิดผู้ช่วยใน %@", "Turn off assistance in %@")
   static let enableIn = Localized("เปิดผู้ช่วยใน %@", "Turn on assistance in %@")
@@ -68,8 +69,8 @@ enum S {
   static let replaced = Localized("แทนที่แล้ว", "Replaced")
   static let undone = Localized("คืนข้อความเดิมแล้ว", "Restored")
   static let unavailable = Localized(
-    "Pim อ่านข้อความในช่องนี้ไม่ได้ หรือช่องนี้ไม่รองรับคำสั่งนี้",
-    "Pim can’t read this field or use this command here.")
+    "ใช้คำสั่งนี้กับข้อความหรือช่องนี้ไม่ได้ ถ้าเลือกไว้ยาวมาก ลองเลือกให้สั้นลง",
+    "Pim can’t use this command on this text or field. If you selected a lot, try a shorter part.")
   static let noSelection = Localized(
     "เลือกข้อความก่อนใช้คำสั่งนี้", "Select text before using this command.")
   static let nothingToConvert = Localized(
@@ -90,28 +91,29 @@ enum S {
     "Pim ยังระบุภาษาไม่ได้ ลองเลือกข้อความให้ยาวขึ้น",
     "Pim couldn’t identify the language. Try selecting more text.")
   static let quickActionsDraftOpen = Localized(
-    "คัดลอกสิ่งที่ต้องการเก็บแล้วปิดร่างในคำสั่งด่วนก่อนแก้ข้อความหรือแปลซ้ำ",
-    "Copy what you want to keep and close the Quick Actions draft before editing or translating again."
+    "คำสั่งด่วน (Quick Actions) ยังมีข้อความที่พิมพ์ค้างอยู่ คัดลอกข้อความนั้นถ้าอยากเก็บ ปิดหน้าต่างคำสั่งด่วน แล้วลองอีกครั้ง",
+    "Quick Actions still holds your unfinished text. Copy it if you need it, then close Quick Actions and try again."
   )
   static let translationUnsupported = Localized(
-    "Mac เครื่องนี้ยังแปลระหว่างสองภาษานี้ไม่ได้ ลองเลือกภาษาอื่น",
-    "This language pair isn’t available on this Mac. Try another language.")
+    "แปลระหว่างสองภาษานี้ไม่ได้ ถ้าเป็นไทยกับอังกฤษ ลองเปลี่ยนโมเดลที่การตั้งค่า Pim › แปลและเรียบเรียงใหม่",
+    "Pim can’t translate between these languages. For Thai and English, try another model in Pim Settings › Translate & Rewrite.")
   static let preparingLanguages = Localized(
-    "กำลังเตรียมชุดภาษา เมื่อดาวน์โหลดเสร็จให้เลือกข้อความแล้วแปลอีกครั้ง",
-    "Preparing language files. Select the text and try again after the download finishes.")
+    "ต้องดาวน์โหลดชุดภาษาก่อน ถ้า macOS ถาม ให้กดอนุญาต แล้วแปลอีกครั้งเมื่อเสร็จ",
+    "Language files need to download first. If macOS asks, allow it, then translate again when it finishes.")
   static let prepareTranslationTitle = Localized(
     "ดาวน์โหลดชุดภาษาสำหรับแปล", "Download translation languages")
   static let prepareTranslationDetail = Localized(
     "อนุญาตให้ macOS ดาวน์โหลดชุดภาษา แล้วลองแปลอีกครั้ง",
     "Allow macOS to download the language files, then try translating again.")
   static let aiUnavailable = Localized(
-    "Apple Intelligence ยังไม่พร้อมบน Mac เครื่องนี้ ลองเลือกโมเดลอื่นในการตั้งค่า",
-    "Apple Intelligence isn’t available on this Mac. Try another model in Settings.")
+    "Apple Intelligence ยังไม่พร้อมบน Mac เครื่องนี้ ลองเลือกโมเดลอื่นที่การตั้งค่า Pim › แปลและเรียบเรียงใหม่",
+    "Apple Intelligence isn’t available on this Mac. Try another model in Pim Settings › Translate & Rewrite.")
   static let stale = Localized(
     "ยกเลิกแล้ว เพราะข้อความหรือตำแหน่งเปลี่ยนไป ลองเลือกข้อความอีกครั้ง",
     "The text or selection changed. Select the text again to retry.")
   static let failed = Localized(
-    "ทำคำสั่งนี้ไม่สำเร็จ ตรวจข้อความแล้วลองอีกครั้ง", "The command failed. Check the text and try again.")
+    "ทำคำสั่งนี้ไม่สำเร็จ ข้อความยังเหมือนเดิม ลองอีกครั้ง",
+    "The command failed. Your text wasn’t changed. Try again.")
   static let unverified = Localized(
     "Pim ยืนยันผลไม่ได้ ตรวจข้อความก่อนลองใหม่ ครั้งนี้ใช้ Undo ของ Pim ไม่ได้",
     "Pim couldn’t verify the edit. Check the text before retrying. Pim can’t undo this change.")
@@ -253,13 +255,13 @@ extension CommandStatus {
     case .resultReady: Localized("ผลลัพธ์พร้อมแล้ว", "Result ready").s
     case .modelUnavailable:
       Localized(
-        "โมเดลที่เลือกยังใช้ไม่ได้ ตรวจที่การตั้งค่า › แปลและเรียบเรียงใหม่",
-        "The selected model isn’t available. Check Settings › Translate & Rewrite."
+        "โมเดล AI ที่เลือกยังใช้ไม่ได้ ตรวจที่การตั้งค่า Pim › แปลและเรียบเรียงใหม่",
+        "The selected AI model isn’t available. Check Pim Settings › Translate & Rewrite."
       ).s
     case .modelFailed:
       Localized(
-        "โมเดลนี้ประมวลผลไม่สำเร็จ ลองแก้ข้อความหรือเปลี่ยนโมเดล",
-        "This model couldn’t produce a usable result. Edit the text or try another model."
+        "โมเดล AI ทำข้อความนี้ไม่สำเร็จ ลองใช้ข้อความสั้นลง หรือเปลี่ยนโมเดลที่การตั้งค่า Pim › แปลและเรียบเรียงใหม่",
+        "The AI model’s result wasn’t usable. Try a shorter text, or another model in Pim Settings › Translate & Rewrite."
       ).s
     case .modelInputTooLong:
       Localized(
@@ -289,8 +291,8 @@ extension CommandStatus {
       ).s
     case .translationMismatch:
       Localized(
-        "ตรวจตัวเลข ลิงก์ รหัส และคำในคลังศัพท์ แล้วลองแปลทีละย่อหน้า",
-        "Check numbers, links, codes, and glossary terms. Try translating one paragraph at a time."
+        "ยังใช้ผลนี้ไม่ได้ เพราะบางอย่างไม่ตรงกับต้นฉบับ เช่น ตัวเลข ลิงก์ หรือคำในคลังศัพท์ ลองทำทีละย่อหน้า",
+        "Pim didn’t use this result. A number, link or glossary term doesn’t match the original. Try one paragraph at a time."
       ).s
     case .preparingLanguages: S.preparingLanguages.s
     case .aiUnavailable: S.aiUnavailable.s
@@ -310,16 +312,17 @@ extension CommandStatus {
     case .modelInputTooLong:
       "This text is too long for the model. Try a shorter passage."
     case .modelUnavailable, .aiUnavailable:
-      "The model isn’t available. Check Settings › Translate & Rewrite."
-    case .preparingLanguages: "Preparing language files. Try again shortly."
+      "The AI model isn’t available. Check Pim Settings › Translate & Rewrite."
+    case .preparingLanguages:
+      "Language files need to download first. If macOS asks, allow it, then try again."
     case .translationUnsupported:
-      "This model can’t translate this language pair. Choose another model in Settings."
+      "This model can’t translate between these two languages. Choose another model in Pim Settings › Translate & Rewrite."
     case .alreadyInTargetLanguage:
       "This text is already in the selected language. Choose the other language under To."
     case .translationMismatch:
       fromImage
-        ? "Check the text read from the image, including numbers, links, codes, and glossary terms."
-        : "Check numbers, links, codes, and glossary terms. Try one paragraph at a time."
+        ? "Pim didn’t use this result. Numbers, links, codes or glossary terms don’t match the text read from the image. Check that text, then try again."
+        : "Pim didn’t use this result. Numbers, links, codes or glossary terms don’t match the original. Try one paragraph at a time."
     case .modelFailed, .failed:
       "The model couldn’t produce a usable result. Try a shorter passage or a different model."
     default: "Couldn’t process this text. Edit it or try again."

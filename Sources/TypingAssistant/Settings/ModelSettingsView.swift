@@ -117,8 +117,8 @@ extension SettingsView {
       let text: String = {
         guard model.models.runtimeAvailable else {
           return Localized(
-            "Pim ใช้โมเดลเสริมไม่ได้ โปรดตรวจการติดตั้งแอป",
-            "Check the app installation to use add-on models."
+            "Pim ใช้โมเดลเสริมไม่ได้ เพราะไฟล์ของแอปไม่ครบ ลองติดตั้ง Pim ใหม่",
+            "Add-on models can’t run because part of Pim is missing. Try installing Pim again."
           ).s
         }
         switch model.models.state(of: .chinda4) {
