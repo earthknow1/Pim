@@ -1,8 +1,8 @@
 import AppKit
 import Testing
-import TypingAssistantCore
 
 @testable import TypingAssistant
+@testable import TypingAssistantCore
 
 @Test @MainActor func voiceCancellationIgnoresLateResults() async throws {
   let field = TestField("Private draft 👩🏽‍💻 ")
@@ -62,6 +62,37 @@ import TypingAssistantCore
   // A repeated result counts once, also when its utterance has no length.
   transcript = AppleTranscript()
   for _ in 0..<2 { #expect(transcript.add("ครับ", spoken: 5..<5) == "ครับ") }
+}
+
+@Test(arguments: [false, true]) @MainActor
+func voiceKeepsListeningWhenTheAppAnswersTooLate(afterEdit: Bool) async throws {
+  let field = TestField("draft ")
+  let voice = VoiceSession(field: field)
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("first"), for: id)
+  if afterEdit { voice.followCaret() }
+  func check(late: Bool) {
+    FocusedElement.withInputBudget {
+      if late {
+        _ = FocusedElement.withTimeoutThresholds(command: .zero, input: .zero) {
+          FocusedElement.query(AXUIElementCreateApplication(999_995)) { .cannotComplete }
+        }
+      }
+      field.exposesContext = !late
+      voice.validateContext()
+      field.exposesContext = true
+    }
+  }
+  check(late: true)
+  try #require(voice.isActive)
+  check(late: false)
+  await voice.receive(.partial(afterEdit ? " second" : "first second"), for: id)
+  #expect(field.view.string == "draft first second")
+  field.origin = UUID()
+  check(late: true)
+  #expect(voice.isActive)
+  check(late: false)
+  #expect(!voice.isActive)
 }
 
 @Test @MainActor func voiceRevisesOnlyTheChangingSuffixAndIgnoresLateText() async throws {

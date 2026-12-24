@@ -59,15 +59,20 @@ enum VoiceSpeechError: String, Error, Sendable {
   }
 
   func validateContext() {
+    let valid: Bool
     if let following {
-      if insertion(in: following) == nil { interrupt() }
+      valid = insertion(in: following) != nil
     } else if let owned {
       // A write can temporarily change the selection, never the target field.
-      let valid =
+      valid =
         writing || editPending
         ? field.context?.origin == owned.context.origin : field.matches(owned)
-      if !valid { interrupt() }
+    } else {
+      return
     }
+    // A read that ran out of time says nothing about the field. Every write checks it again.
+    if valid || (FocusedElement.isInputQuery && FocusedElement.timedOutInCurrentBudget) { return }
+    interrupt()
   }
 
   private func insertion(in origin: UUID? = nil) -> TextSnapshot? {
