@@ -2,13 +2,14 @@
 
 # Pim
 
-**You meant to type สวัสดี, but the keyboard was still in English and you got `l;ylfu`. Press ⇧⌫ and Pim fixes it where it stands.**
+**You meant to type สวัสดี (hello), but the keyboard was still in English and you got `l;ylfu`. Press Shift and Delete (⇧⌫) and Pim turns it into สวัสดี.**
 
 Pim is a Mac menu bar app for people who type in both Thai and English and forget to switch.
-Press Shift and Delete (⇧⌫) once: the text is corrected and the keyboard moves to the right language, so you can keep typing.
+It also switches the keyboard to the right language, so you can keep typing.
+It can translate, rewrite and take dictation too.
 
-- **Your text stays on your Mac.** Fixing, translating and transcribing all happen on the machine. There is no account.
-- **Runs on macOS 14 or later**, with the ABC and Thai (Kedmanee) keyboards only.
+- **Pim does not send your text off your Mac.** Everything runs on the machine, and there is no account.
+- **Made for macOS 14 or later**, with the ABC and Thai (Kedmanee) keyboards only, not U.S. or British. The automated tests run only on macOS 26 so far.
 - **There is no download yet.** For now you have to [build it from source](#install).
 
 [ภาษาไทย](README.md) · [Privacy](PRIVACY.en.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/earthknow1/Pim/issues)
@@ -23,11 +24,16 @@ Press Shift and Delete (⇧⌫) once: the text is corrected and the keyboard mov
 
 Pim fixes the last word, or the whole sentence if all of it was typed on the wrong keyboard.
 To choose the part yourself, select it first and then press the shortcut.
-If the result is not what you wanted, press ⇧⌫ again within 60 seconds to get the original back.
+
+If the result is not what you wanted, press ⇧⌫ again before typing anything else and the original comes back.
+If you have already typed on, press ⌃⌥⌘6 instead. Both work for 60 seconds, and in some apps neither can ([rough edges](#rough-edges)).
+
+Be careful pressing it when the text was already right: Pim converts the last word to the other keyboard. Pressing it again brings the word back.
+While Pim is running, ⇧⌫ no longer deletes a character.
 
 If you would rather not press anything, turn on **Auto-correct keyboard layout mistakes** in Settings.
 Pim then fixes a word after you press Space, when it is confident the keyboard was wrong.
-This is off on a new install.
+This is off until you turn it on.
 
 ## What else it does
 
@@ -38,22 +44,27 @@ This is off on a new install.
 | Drag over text on screen to copy it, even inside a picture | ⌃⌥⌘7 |
 | Drag over text on screen to translate it | ⌃⌥⌘5 |
 | Open a box to type or paste text or an image, then translate or rewrite it | ⌃⌥⌘0 |
-| Dictate, once you turn on Voice in Settings | Hold Fn |
-| Get back the text from before the last change, within 60 seconds | ⌃⌥⌘6 |
+| Dictate, after turning it on in Settings | Hold Fn |
+| Undo Pim's last change: a fix, or a translation or rewrite put in place of your text | ⌃⌥⌘6 |
 
 ⌃ is Control, ⌥ is Option and ⌘ is Command. Every shortcut can be changed in Settings.
+When you select text, a small P button also appears beside it for translating and rewriting. You can hide it from the P menu in the menu bar.
 
 Translation uses Apple's own system and needs macOS 15 or later.
 Rewriting uses Apple Intelligence on macOS 26 or later.
-If your Mac has neither, or Apple does not support the language yet, you can choose to download an optional 3.07 GB model instead.
+If your Mac has neither, or Apple does not support the language yet, you can download an optional 3.07 GB AI model and run that on your Mac instead.
 Fixing the keyboard mistake needs none of this.
 
 ## Install
 
-There is no installer on the [Releases](https://github.com/earthknow1/Pim/releases) page yet.
-If you have never used Terminal, it is better to wait: choose **Watch → Custom → Releases** at the top of this GitHub page and GitHub will tell you when there is one.
+**If you are not a programmer,** wait for an installer on the [Releases](https://github.com/earthknow1/Pim/releases) page. There is none yet.
+With a GitHub account you can choose **Watch → Custom → Releases** at the top of this page, and GitHub will tell you when there is.
+Meanwhile you can check your Mac:
 
-To build the app yourself you need a current Xcode, Rust from [rustup](https://rustup.rs) and [Homebrew](https://brew.sh). Then run:
+- For the macOS version, open the Apple menu → About This Mac.
+- For the keyboards, open System Settings → Keyboard → Input Sources. You need both **ABC** and **Thai**. If you use the U.S. keyboard, add ABC.
+
+**To build the app yourself** you need a current Xcode, Rust from [rustup](https://rustup.rs) and [Homebrew](https://brew.sh). Then run:
 
 ```sh
 brew install cmake
@@ -63,12 +74,14 @@ ALLOW_ADHOC_SIGNING=1 sh scripts/release.sh --no-install
 ```
 
 1. Open the DMG in `dist/` and drag Pim to Applications.
-2. In **System Settings → Keyboard → Input Sources**, make sure both **ABC** and **Thai** are in the list, and add whichever is missing.
-3. Open Pim, click **Allow** in the window that appears, and turn on Pim in the macOS Accessibility list.
-4. A practice window opens by itself. Type `l;ylfu` there and press ⇧⌫.
+2. Open Pim, click **Allow** in the window that appears, and turn on Pim in the macOS Accessibility list.
+3. A practice window opens by itself. Type `l;ylfu` there and press ⇧⌫.
 
-macOS asks for the Accessibility permission again after every build you sign this way.
-[CONTRIBUTING.md](CONTRIBUTING.md#build-the-app) explains why and how to avoid it.
+**Before the first launch, know this:** Pim makes the Caps Lock key respond faster across the whole Mac, and quitting does not restore it.
+If you do not want that, turn off **Reduce Caps Lock delay** in Settings.
+
+`ALLOW_ADHOC_SIGNING=1` builds without an Apple certificate, so macOS asks for the Accessibility permission again after every build.
+[CONTRIBUTING.md](CONTRIBUTING.md#build-the-app) explains how to avoid that. To take Pim off your Mac, see [turning it off and removing it](PRIVACY.en.md#turning-it-off-and-removing-it).
 
 ## Permissions
 
@@ -79,19 +92,19 @@ macOS asks for the Accessibility permission again after every build you sign thi
 | Microphone | The first time you dictate | Listen while you are dictating |
 | Speech Recognition | Dictation on macOS before 26 | Transcribe with Apple's on-device recogniser |
 
-If you only want to fix keyboard mistakes, the first one is enough.
-Some Macs may also ask for Input Monitoring, because Pim has to know which keys you press.
+If you only want to fix keyboard mistakes, the first one is enough, unless macOS also asks for Input Monitoring. That one is for receiving key presses too.
 
 ## What Pim does with what you type
 
-Pim has to see your keys. Without that it could not fix the word you just typed.
+Pim sees the keys you press in every app where it is on. It has to wait for its shortcuts, and because some apps do not let it read their text fields, it has to remember the last word itself.
 
-- **It remembers only the latest stretch** of typing without a space. That lives in memory and is dropped when you start a new word, click, switch app, or after 60 seconds. The text from before a fix is kept for undo, also for no more than 60 seconds.
-- **It does not write your text to disk**, except words you add yourself to the exception list or the glossary.
-- **It does not send your text anywhere.** There are no accounts and no analytics. Pim itself goes online only when you click to download an optional model.
-- **It keeps an activity log on your Mac** for 30 days: which command, in which app, when, and whether it worked. The log has no text in it.
+- **It remembers only what you typed since the last space.** Thai has no spaces between words, so that can be a whole sentence. It stays in memory and is dropped when you start a new word, click, switch app, or type nothing for 60 seconds.
+- **It reads the text field when you ask it to**, or after you pause if automatic correction is on: only the current line before the insertion point, up to 512 characters, or only what you selected.
+- **It does not save your text to a file**, except words you add yourself to the exception list or the glossary.
+- **It does not send your text or your usage anywhere.** Pim itself goes online only when you click to download an optional model. macOS may fetch Apple's language files.
+- **It keeps usage counts and a diagnostic log on your Mac:** which command, in which app, when, and whether it worked. There is no text in them. The log is kept for 30 days, the counts until you clear them.
 - **Password fields:** Pim stops when macOS says a field is for a password. If an app does not tell macOS, Pim cannot tell either.
-- **Clipboard:** in some apps Pim cannot read the text field directly. There, ⇧⌫ briefly copies and pastes through the clipboard and then puts back what you had.
+- **Clipboard:** in some apps Pim cannot read the text field directly. There, ⇧⌫ briefly copies and pastes through the clipboard and then puts back what you had. In that moment a clipboard history app, or your other Apple devices, may pick up the text.
 
 You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 [Privacy](PRIVACY.en.md) has the full account, including which files it keeps and how to delete them.
@@ -99,20 +112,20 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 ## Rough edges
 
 - The app is not notarised by Apple.
-- It has been used for real on one Mac, the developer's. The automated tests run on macOS 26. There are no test results for macOS 14, macOS 15 or Intel Macs.
-- The U.S., British and Thai Pattachote keyboards do not work yet.
+- It has been tried in real use on one Mac only, the developer's. The automated tests run only on macOS 26. Nobody knows yet how well it works on macOS 14, macOS 15 or Intel Macs.
+- Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel. To see whether the field you are in works, look at the dot beside the P in the menu bar: green means Pim can edit it.
 - Where Pim cannot find the insertion point, as in some terminal apps, a fix may delete the wrong characters and cannot be undone.
+- The U.S., British and Thai Pattachote keyboards do not work yet.
 - Automatic correction can guess short words wrong, such as `ทำ` and `me`.
-- From the first launch Pim shortens the Caps Lock delay for the whole Mac, and quitting does not restore it. If you do not want this, turn off **Reduce Caps Lock delay** in Settings.
-- The detailed [user guide](docs/guide.md) and most design notes are in Thai only.
+- Settings and menus are in Thai and English. The floating windows are in English only. The detailed [user guide](docs/guide.md) and most design notes are in Thai only.
 
 **Next:** a new version of automatic correction that can show a suggestion first is being designed. It is not in this version.
 
 ## Taking part
 
-- Found a problem? [Open an issue](https://github.com/earthknow1/Pim/issues/new/choose), in Thai or English. Made-up text is fine in place of your own.
-- Found a security hole? Please read [SECURITY.md](SECURITY.md) before opening an issue.
-- Want to change the code? Start with [CONTRIBUTING.md](CONTRIBUTING.md). The part that converts between keyboards is written in Rust and can be tested on Linux.
+- Found a problem? [Open an issue](https://github.com/earthknow1/Pim/issues/new/choose), in Thai or English. Please use made-up text, not real messages.
+- Found a security hole? Do not open an issue. Report it privately as described in [SECURITY.md](SECURITY.md).
+- Interested in the code? Read [CONTRIBUTING.md](CONTRIBUTING.md). The part that converts between keyboards is written in Rust and can be tested on Linux. Before you send code, please wait for the licence below to be chosen.
 
 ## Licence
 

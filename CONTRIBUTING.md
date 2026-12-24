@@ -1,32 +1,33 @@
 # Contributing to Pim
 
-เขียน issue และ pull request เป็นภาษาไทยหรืออังกฤษก็ได้
+Issues and pull requests can be in Thai or English. เขียนเป็นภาษาไทยหรืออังกฤษก็ได้
 
-Bug reports, small fixes and tests are all welcome.
-For a new feature or a large change, please open an issue first, so that nobody builds something that will not be merged.
+> **Please hold code until there is a licence.** None has been chosen yet, so there are no agreed terms for using what you send. Bug reports and ideas are welcome now. You can already build Pim and run its tests with the steps below. This note goes away when the README names a licence.
 
-> **The licence has not been chosen.** Until the README names one, it is not settled on what terms your contribution would be used. If that matters to you, wait for the licence before sending code.
+For a new feature or a large change, open an issue first, so that nobody builds something that will not be merged.
 
 ## Pick your route
 
 | You have | You can work on | Start with |
 | --- | --- | --- |
-| Linux, or a Mac without Xcode | The Rust engine that converts between keyboards and decides whether a word was typed on the wrong one, plus the Python checks | [Test the engine](#test-the-engine) |
+| Linux, or a Mac without Xcode | The Rust engine, which converts between keyboards and decides whether a word was typed on the wrong one | [Test the engine](#test-the-engine) |
 | A Mac with Xcode | Everything | [Build the app](#build-the-app) |
 
-Get the code:
+Get the code. The clone is about 11 MB:
 
 ```sh
 git clone https://github.com/earthknow1/Pim.git
 cd Pim
 ```
 
+To send a change, fork the repository on GitHub and clone your fork instead. The steps are in [Send a change](#send-a-change).
+
 The language models (`*.lm`) are ordinary files in the repository. You do not need Git LFS, although some messages in the scripts still mention it.
 
 ## Test the engine
 
-You need Python 3, a C compiler and stable Rust from [rustup](https://rustup.rs) with `rustfmt` and `clippy`.
-There are no crates to download.
+You need Python 3, a C compiler and current stable Rust from [rustup](https://rustup.rs), which includes `rustfmt` and `clippy`.
+There are no crates to download. Rust 1.101.0 is known to pass on Linux; the 1.85 named in `Cargo.toml` is out of date.
 
 ```sh
 sh scripts/test-local.sh
@@ -35,7 +36,8 @@ sh scripts/test-local.sh
 This runs the Python checks, `cargo fmt`, `clippy`, the Rust tests, the tests against the real language models, and a small C program that calls the engine the way Swift does.
 On a Mac it also checks the UI rules and Swift formatting, which needs Xcode. Without Xcode, use `sh scripts/test-rust.sh` instead.
 It does not open windows, launch Pim or touch your settings.
-A successful run ends with `C ABI smoke passed` on Linux.
+On Linux a successful run ends with `C ABI smoke passed`.
+On a Mac more checks follow that line, so go by the exit status: `echo $?` prints `0`.
 
 While you work, you can run the Rust part alone:
 
@@ -43,20 +45,22 @@ While you work, you can run the Rust part alone:
 sh scripts/test-rust.sh
 ```
 
-`Cargo.toml` names Rust 1.85 as the minimum, but that version is reported not to compile the code. Use current stable.
-
 ## Build the app
 
-You need a Mac with a current Xcode (Swift 6), stable Rust from [rustup](https://rustup.rs), and CMake.
+You need a Mac with a current Xcode (Swift 6), current stable Rust from [rustup](https://rustup.rs), and CMake, installed below with [Homebrew](https://brew.sh).
+CI builds with the default Xcode on GitHub's `macos-26` image. Other combinations have not been tried.
 Do not use Homebrew's Rust: its standard library may require a newer macOS than 14, and the build script refuses it.
 
 ```sh
 brew install cmake
 ALLOW_ADHOC_SIGNING=1 sh scripts/build-app.sh
+open dist/Pim.app
 ```
 
-The result is `dist/Pim.app`.
+The build is finished when it prints the path of `dist/Pim.app`.
+The [README](README.en.md#install) says which permission to grant, and that Pim changes the Caps Lock delay on first launch.
 The first build downloads the llama.cpp source and, on Apple silicon, the MLX library. Both are pinned by version and SHA-256.
+Everything it makes or downloads goes into `.build/`, `target/` and `dist/` in the repository, so you can move those to the Trash to clean up.
 To get a DMG as well, run `ALLOW_ADHOC_SIGNING=1 sh scripts/release.sh --no-install`.
 
 **Signing.** With `ALLOW_ADHOC_SIGNING=1`, macOS treats every build as a different app, and you have to grant Accessibility again each time.
@@ -65,17 +69,19 @@ If you have an Apple Development certificate in your Keychain, leave the variabl
 **Do not run `scripts/release.sh` without `--no-install`.** That is the maintainer's install command: it quits the running Pim and replaces the copy in `/Applications`.
 
 Your build uses the same bundle identifier and settings as any Pim you already have installed, so run only one at a time.
+To undo what running Pim did to your Mac, follow [turning it off and removing it](PRIVACY.en.md#turning-it-off-and-removing-it).
 
 ## Run the Swift tests
 
 These tests open real windows, take keyboard focus and may switch your input source.
-**The easiest way is to let GitHub Actions run them:** open a pull request and the full set runs on macOS 26.
+**The easiest way is to let GitHub Actions run them.** A pull request, draft or not, runs the full set on macOS 26. Recent runs took about 20 to 30 minutes, and your first one may wait until the maintainer approves it.
+A Swift-only change made on Linux can rely on this too. Say so in the pull request.
 
 | Command | What it does to your Mac |
 | --- | --- |
 | `sh scripts/test-local.sh` | Nothing visible. Safe on the Mac you work on |
-| `sh scripts/test.sh --filter <test name>` | Runs the matching tests only. Whether windows appear depends on the test |
-| `sh scripts/test.sh` | Opens windows and takes focus for the whole run. Save your work and leave the Mac alone |
+| `sh scripts/test.sh --filter <test name>` | Runs only the tests whose function name matches, for example `rustTypingRun`. Read the test first: names do not tell you which ones open a window |
+| `sh scripts/test.sh` | Opens windows and takes focus during the run. Save your work and leave the Mac alone until it ends |
 | `PIM_ISOLATED_MAC=1 sh scripts/test-isolated.sh` | Also changes the display resolution and input sources. Only on a spare Mac or a CI runner |
 | `sh scripts/test-cloud.sh` | For the maintainer. It sends the tests to a cloud Mac through the Grok CLI, and you do not need it |
 
@@ -88,7 +94,17 @@ Changes to how text is replaced behave differently from app to app, and the test
 Try your build in at least TextEdit and one browser or Electron app, using made-up text, and list the apps and macOS version you used.
 [Typing checks](docs/verification/typing-reliability.md) (Thai) has the cases worth trying.
 
-## Commits
+## Send a change
+
+1. Fork the repository on GitHub, clone your fork, and make a branch from `main`, for example `git switch -c fix/short-name`.
+2. Make the change and add or update a test for it.
+3. Run `sh scripts/test-local.sh`, or `sh scripts/test-rust.sh` on a Mac without Xcode.
+4. Commit in the format below, push the branch to your fork, and open a pull request against `main`.
+5. Fill in the short template: what changed, how you checked it, and what you did not check.
+
+There is no promised review time.
+
+### Commit messages
 
 ```
 <type>: <subject>
@@ -98,7 +114,7 @@ Use `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `
 Code, comments and identifiers are in English. Most documents are in Thai.
 
 **A `feat:` commit needs a diagnostics plan**, a short JSON file in `docs/diagnostics/` that says how anyone could tell where the feature stopped working without seeing the user's text.
-CI rejects the commit without one.
+CI rejects the commit without one. Other types, such as `fix:`, do not need it.
 [The format](docs/diagnostics.md) is described in Thai, and [screenshot-ocr.json](docs/diagnostics/screenshot-ocr.json) is a complete example. If you get stuck, open the pull request anyway and ask.
 Check it yourself after committing:
 
@@ -115,7 +131,7 @@ Pim sees what people type, so these are not negotiable:
 - Never write typed text, selections, clipboard contents, images, prompts or model answers to a log, a file or an error message.
 - Never send any of it over the network.
 - Use invented text in tests, issues and screenshots. No real messages or recordings.
-- If you change what Pim reads, keeps or sends, update [PRIVACY.md](PRIVACY.md) and [PRIVACY.en.md](PRIVACY.en.md) in the same pull request.
+- If you change what Pim reads, keeps or sends, update [PRIVACY.md](PRIVACY.md) and [PRIVACY.en.md](PRIVACY.en.md) in the same pull request. If you do not write Thai, update the English one and say so.
 
 ## Find your way around
 
