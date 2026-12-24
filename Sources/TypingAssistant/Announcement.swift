@@ -1,9 +1,8 @@
 import AppKit
 import TypingAssistantCore
 
-/// What VoiceOver is asked to say. Floating panels and notices never take focus, so nothing else
-/// tells someone who cannot see the screen that they opened or changed. Never pass text from a
-/// secure field here.
+/// What VoiceOver is asked to say. VoiceOver drops it while its cursor is in another app, so a
+/// posted announcement is no proof that anyone heard it. Never pass text from a secure field here.
 @MainActor enum Announcement {
   /// About fifteen seconds of speech. A longer answer is read in its panel instead.
   static let longestSpokenAnswer = 200

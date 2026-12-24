@@ -107,7 +107,7 @@ import TypingAssistantCore
 
   enum Effect {
     case showNotice(String, NoticeKind, anchor: AIResultAnchor?)
-    /// The change is plain to see, so only VoiceOver is told.
+    /// The change is plain to see, so it goes to VoiceOver only, which may drop it.
     case announce(String)
     case hideNotice
     case showQuickActions(
