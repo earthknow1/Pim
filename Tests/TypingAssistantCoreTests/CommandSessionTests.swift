@@ -5632,6 +5632,31 @@ func aLineAfterAFullChunkArrivesInAWebPage(answer: String) async {
   #expect(h.statuses.last == CommandStatus.replaced.message && h.commands.hasUndo)
 }
 
+@Test(arguments: [
+  ("first\nsource", "\nsource", "firstbetter"),
+  ("first\r\n\n\tsource\n", "\r\n\n\tsource\n", "firstbetter\n"),
+  ("first\n  source ", "\n  source ", "first  better "),
+]) @MainActor
+func aTypedAnswerLeavesOutTheLineBreakItsSelectionStartsWith(
+  text: String, selection: String, expected: String
+) async {
+  let h = SessionHarness(text, method: .keyboard) { _, _, _ in "better" }
+  defer { h.close() }
+  h.resultMode = .replaceWhenPossible
+  h.field.selectText(selection)
+  h.field.keyboardEvents = { [unowned h] event in
+    guard event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters else {
+      return true
+    }
+    // Measured in Chrome 159 and WebKit: the line break counts as Return, its chunk is lost.
+    h.field.insert(text.first?.isNewline == true ? "\n" : text)
+    return true
+  }
+  await h.perform(.rewrite)
+  #expect(h.text == expected)
+  #expect(h.statuses.last == CommandStatus.replaced.message && h.commands.hasUndo)
+}
+
 @Test(arguments: [AIResultMode.replaceWhenPossible, .suggestFirst]) @MainActor
 func unverifiedAIWriteLeavesOnlyOneCopyableAnswer(mode: AIResultMode) async {
   let h = SessionHarness("source") { _, _, _ in "answer" }
@@ -5980,6 +6005,7 @@ func aQueuedCommandDoesNotFollowAWriteThatLostItsField(action: ShortcutAction) a
   ("first\nsecond", "first\n", "result", "result\nsecond"),
   ("  indented\r\nnext", "  indented\r\n", "result\n", "  result\r\nnext"),
   ("a b c", "b", " result ", "a result c"),
+  ("first\nsource", "\nsource", "better", "first\nbetter"),
 ])
 @MainActor func aiReplacementKeepsTheWhitespaceAroundTheSelection(
   text: String, selection: String, answer: String, expected: String

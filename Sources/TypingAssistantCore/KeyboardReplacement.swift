@@ -21,6 +21,8 @@ import AppKit
     eventSource: @MainActor () -> CGEventSource? = { CGEventSource(stateID: .privateState) },
     mayBegin: @MainActor (NSRange) -> Bool = { _ in true }, post: @MainActor (CGEvent) -> Bool
   ) async -> WriteResult {
+    let isAnswer = !forDictation && caret == .endOfResult && snapshot.layoutWrite == nil
+    let text = isAnswer ? withoutLeadingBreak(text) : text
     let accepts =
       forDictation
       ? text.utf16.count <= 32_768 && (!text.isEmpty || snapshot.range.length > 0)
@@ -307,6 +309,14 @@ import AppKit
         caret: caret, expectedCharacterCount: finalCount, source: snapshot,
         placeholder: placeholder)?.snapshot
     )
+  }
+
+  /// The line break in front of a selection has no grapheme to travel behind. Typed first, it
+  /// costs a web page the start of the answer, and in a chat box it can send the message.
+  static func withoutLeadingBreak(_ text: String) -> String {
+    guard text.first?.isNewline == true else { return text }
+    let answer = text.drop { $0.isNewline || $0 == "\t" }
+    return answer.isEmpty ? text : String(answer)
   }
 
   // Unicode payloads keep whole grapheme clusters and never send a virtual Return or Tab.
