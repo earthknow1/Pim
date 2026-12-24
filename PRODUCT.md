@@ -57,7 +57,7 @@ Capture Text to Clipboard คัดลอกข้อความต้นฉบ
 ## Evidence on Hand
 
 - ภาพอ้างอิง Vorssaint Settings เดิมอยู่ที่ [General](docs/design/general.png) และ [Shortcuts](docs/design/shortcuts.png).
-- ดู [ข้อกำหนดปัจจุบัน](.scratch/typing-assistant/spec.md) และ [วิธีตรวจการพิมพ์](docs/verification/typing-reliability.md).
+- ดู [วิธีตรวจการพิมพ์](docs/verification/typing-reliability.md).
 - [บันทึกการตัดสินใจเชิงสถาปัตยกรรม](docs/adr/)
 
 ## Product Principles
