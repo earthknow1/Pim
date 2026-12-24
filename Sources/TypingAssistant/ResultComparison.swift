@@ -146,6 +146,26 @@ enum ComparisonMode: String, CaseIterable {
     return (body, changes.edits.first?.range)
   }
 
+  /// VoiceOver reads a struck-through word like any other word, so each mark also gets a name.
+  static func namingChanges(_ spoken: NSAttributedString, from display: NSAttributedString)
+    -> NSAttributedString
+  {
+    guard spoken.length == display.length else { return spoken }
+    let named = NSMutableAttributedString(attributedString: spoken)
+    let all = NSRange(location: 0, length: display.length)
+    for (mark, name) in [
+      (NSAttributedString.Key.strikethroughStyle, "Removed"), (.underlineStyle, "Added"),
+    ] {
+      display.enumerateAttribute(mark, in: all) { value, range, _ in
+        guard value != nil else { return }
+        named.addAttribute(
+          .accessibilityAnnotationTextAttribute,
+          value: [[NSAccessibility.AnnotationAttributeKey.label: name]], range: range)
+      }
+    }
+    return named
+  }
+
   private static func spaceLines(_ body: NSMutableAttributedString) {
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = AIResultWindow.resultLineSpacing

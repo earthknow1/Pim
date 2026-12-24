@@ -205,7 +205,7 @@ import Testing
       } else if action == .translation, selection != nil {
         session.showNotice(S.undeterminedLanguage.s, anchor: anchor)
       }
-    case .hideNotice, .refreshIndicator, .refreshIndicatorSoon:
+    case .announce, .hideNotice, .refreshIndicator, .refreshIndicatorSoon:
       break
     }
   }

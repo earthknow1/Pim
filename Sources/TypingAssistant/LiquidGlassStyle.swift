@@ -122,6 +122,11 @@ struct VisualEffectBackground: NSViewRepresentable {
   }
 }
 
+/// Increase Contrast asks for edges that stand out by at least 3 to 1, on light and dark panels.
+enum PanelContrast {
+  static let edge = 0.6
+}
+
 private struct LiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
   let shape: S
   let interactive: Bool
@@ -137,7 +142,10 @@ private struct LiquidGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
             .fill(Color(nsColor: .windowBackgroundColor))
             .overlay {
               shape.strokeBorder(
-                Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.16), lineWidth: 1)
+                Color.primary.opacity(
+                  contrast == .increased
+                    ? PanelContrast.edge : colorScheme == .dark ? 0.22 : 0.16),
+                lineWidth: 1)
             }
         }
     } else if #available(macOS 26, *) {
@@ -176,6 +184,7 @@ private struct WritingToolsButtonSurface: ViewModifier {
   let kind: Kind
   let isPressed: Bool
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var hovering = false
 
@@ -197,6 +206,11 @@ private struct WritingToolsButtonSurface: ViewModifier {
     return
       content
       .background(shape.fill(Color.primary.opacity(opacity)))
+      .overlay {
+        if contrast == .increased {
+          shape.strokeBorder(Color.primary.opacity(PanelContrast.edge)).allowsHitTesting(false)
+        }
+      }
       .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
       .contentShape(shape)
       .onHover { hovering = $0 }

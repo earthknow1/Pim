@@ -28,6 +28,7 @@ import Testing
   var copiedResult: String?
   var hiddenNotices: Set<ShortcutAction> = []
   var seenNotices: [String] = []
+  var announced: [String] = []
   var expiry: Timer?
   var prepareTarget: @MainActor () async -> Void = {}
   var targetReads = 0
@@ -95,6 +96,7 @@ import Testing
         case .showNotice(let text, _, _):
           notice = text
           seenNotices.append(text)
+        case .announce(let text): announced.append(text)
         case .hideNotice: notice = nil
         case .showQuickActions(let action, let selection, _, let onPresented):
           quickActions = (action, selection)
@@ -248,6 +250,131 @@ func sessionConvertsAndUndoesThroughTheSameInterface(method: ReplacementMethod) 
   await h.perform(.undo)
   #expect(h.text == "ก่อน wmp" && h.keyboard == KeyboardLayout.english.rawValue)
   #expect(h.statuses.last == CommandStatus.undone.message)
+}
+
+@Test @MainActor func aCorrectionWithoutANoticeIsStillAnnounced() async {
+  let h = SessionHarness("ก่อน wmp")
+  defer { h.close() }
+  await h.perform(.layout)
+  #expect(h.text == "ก่อน ไทย" && h.notice == nil)
+  #expect(h.announced == [CommandStatus.replaced.message])
+  // Undo shows a notice, which is announced on its own.
+  await h.perform(.undo)
+  #expect(h.notice != nil && h.announced.count == 1)
+  h.hiddenNotices.insert(.layout)
+  h.field.selectText("wmp")
+  await h.perform(.layout)
+  #expect(h.text == "ก่อน ไทย" && h.announced.count == 1)
+}
+
+@Test @MainActor func replaceSurvivesWhileTheResultPanelHasTheKeyboard() async {
+  let h = SessionHarness("wrong words") { _, _, _ in "right words" }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText("wrong words")
+  await h.perform(.rewrite)
+  #expect(h.aiResult?.canReplace == true)
+  let selection = h.range
+  // An app whose window is no longer key can report no selection.
+  h.session.panelTookKeyboard()
+  h.range = NSRange(location: 0, length: 0)
+  h.session.validateContext()
+  h.session.textDidChange()
+  #expect(h.aiResult?.canReplace == true && !h.session.showsSource())
+  h.range = selection
+  #expect(h.session.showsSource())
+  h.session.panelReturnedKeyboard()
+  #expect(h.aiResult?.canReplace == true)
+  await h.session.replaceAIResult()
+  #expect(h.text == "right words")
+}
+
+@Test @MainActor func aMomentWithoutFocusDoesNotEndReplace() async throws {
+  let h = SessionHarness("wrong words") { _, _, _ in "right words" }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText("wrong words")
+  await h.perform(.rewrite)
+  h.session.panelTookKeyboard()
+  // A read without a focused field forgets it, as in `AccessibilityText.context`.
+  h.field.onContextRead = { [unowned h] in
+    if !h.field.exposesContext { h.field.origin = UUID() }
+  }
+  h.field.exposesContext = false
+  var asked = 0
+  let keyboard = KeyboardReturn()
+  keyboard.isBack = { [unowned h] choice in
+    asked += 1
+    if asked == 3 { h.field.exposesContext = true }
+    return h.field.exposesContext && h.session.showsSource(of: choice)
+  }
+  keyboard.onFinish = { [unowned h] in h.session.panelReturnedKeyboard() }
+  var replaced = false
+  keyboard.start(then: {
+    Task {
+      await h.session.replaceAIResult()
+      replaced = true
+    }
+  })
+  try await waitForQuickInput { replaced }
+  #expect(asked == 3 && h.text == "right words")
+}
+
+@Test(arguments: [false, true]) @MainActor
+func aShortcutThatWaitsNeverRunsOnAnotherSelection(moved: Bool) async throws {
+  var generated: [String] = []
+  let h = SessionHarness("first second") { _, source, _ in
+    generated.append(source)
+    return "better"
+  }
+  defer { h.close() }
+  func select(_ text: String) {
+    h.field.selectText(text)
+    h.readableSelection = text
+    h.hasSelection = true
+  }
+  select("first")
+  h.resultMode = .suggestFirst
+  await h.perform(.translation)
+  #expect(generated == ["first"])
+  h.resultMode = .replaceWhenPossible
+  h.session.panelTookKeyboard()
+  // Rewrite is pressed inside the result. Its text is selected no more when the app is back.
+  if moved { select("second") }
+  let keyboard = KeyboardReturn()
+  var asked = 0
+  keyboard.isBack = { [unowned h] choice in
+    asked += 1
+    return h.session.showsSource(of: choice)
+  }
+  keyboard.onFinish = { [unowned h] in h.session.panelReturnedKeyboard() }
+  var running: Task<Void, Never>?
+  keyboard.start(
+    then: h.session.onlyForSource { [unowned h] in
+      running = h.session.handle(.rewrite, invocation: .shortcut)
+    })
+  try await waitForQuickInput { !keyboard.isHoldingWork }
+  await running?.value
+  #expect(asked == (moved ? 10 : 1))
+  #expect(generated == (moved ? ["first"] : ["first", "first"]))
+  #expect(h.text == (moved ? "first second" : "better second"))
+  #expect((h.notice == CommandStatus.stale.message) == moved)
+}
+
+@Test @MainActor func aSelectionLostBehindTheResultPanelIsNeverReplaced() async {
+  let h = SessionHarness("wrong words") { _, _, _ in "right words" }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText("wrong words")
+  await h.perform(.rewrite)
+  h.session.panelTookKeyboard()
+  h.range = NSRange(location: 0, length: 5)
+  #expect(h.aiResult?.canReplace == true)
+  h.session.panelReturnedKeyboard()
+  #expect(h.aiResult?.canReplace == false)
+  // The button was still there when it was pressed, so say why nothing happens.
+  await h.session.replaceAIResult()
+  #expect(h.text == "wrong words" && h.notice == CommandStatus.stale.message)
 }
 
 @Test(arguments: [ReplacementMethod.clipboardFree, .keyboard]) @MainActor

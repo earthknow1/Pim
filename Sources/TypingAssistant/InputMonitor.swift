@@ -6,7 +6,7 @@ import os
 
 @MainActor final class InputMonitor {
   enum QuickMode: Sendable { case opening, menu, editor, picking }
-  enum QuickKey: Sendable { case left, right, confirm, paste }
+  enum QuickKey: Sendable { case left, right, confirm, paste, enter }
 
   private enum CapsShortcut: Sendable {
     case idle, held, restoring
@@ -85,12 +85,18 @@ import os
         }
       }
     }
+    /// The command that `quickMode` is opening for.
+    var openingAction: ShortcutAction?
     var quickOwner: UUID?
     var menuOwner: UUID?
     var pasteShortcut: UUID?
     var pendingQuickPaste = false
     var capturedKeys: [Int64: KeyCapture] = [:]
     var resultMenuTracking = false
+    var resultHasKeyboard = false
+    /// Pressed inside a panel of Pim and not released yet.
+    var panelKeys: Set<Int64> = []
+    var panelHasKeyboard: Bool { quickMode == .editor || resultHasKeyboard }
     var scrollTargets = ScrollTargets()
     var scrollGesture: ScrollOwner?
     var selectionPointer: SelectionPointer?
@@ -105,6 +111,12 @@ import os
 
     var capturesTyping: Bool { !paused && !ownAppFrontmost && !selectingScreenText }
     var awaitingQuickAction: Bool { queuedAction?.opening != nil || quickMode == .opening }
+    /// Translate and Rewrite open no chooser, so Tab right after them stays with the app.
+    var opensChooser: Bool {
+      if quickMode == .menu { return true }
+      let opening = quickMode == .opening ? openingAction : nil
+      return (queuedAction?.action ?? opening) == .quickActions
+    }
     var acceptsVoice: Bool {
       capturesTyping && quickMode == nil && !awaitingQuickAction && !dismissesAIOnEscape
     }
@@ -116,6 +128,7 @@ import os
     case quickKey(QuickKey, owner: UUID)
     case shortcutPaste(UUID, owner: UUID?)
     case resultScroll(UUID)
+    case enterResult
     case typing(mode: String)
     case action(ShortcutAction, restoreCapsLock: Bool? = nil)
   }
@@ -245,6 +258,8 @@ import os
           state.quickOwner = state.menuOwner
         } else if newValue == .editor {
           state.menuOwner = nil
+        } else if newValue == .opening {
+          state.openingAction = .quickActions
         }
         state.quickMode = newValue
         defer { state.pendingQuickPaste = false }
@@ -258,6 +273,12 @@ import os
     get { stateLock.withLock { $0.resultMenuTracking } }
     set { stateLock.withLock { $0.resultMenuTracking = newValue } }
   }
+  /// The user moved the keyboard into the result panel, so its keys are not typing.
+  var resultHasKeyboard: Bool {
+    get { stateLock.withLock { $0.resultHasKeyboard } }
+    set { stateLock.withLock { $0.resultHasKeyboard = newValue } }
+  }
+  var onEnterResult: @MainActor () -> Void = {}
   var onResultScroll: @MainActor (CGEvent, UUID) -> Void = { _, _ in }
   var scrollTargets: ScrollTargets {
     get { stateLock.withLock { $0.scrollTargets } }
@@ -528,6 +549,7 @@ import os
         $0.capturedKeys = $0.capturedKeys.mapValues { _ in .command }
       } else {
         $0.capturedKeys.removeAll()
+        $0.panelKeys.removeAll()
       }
       $0.quickMode = nil
       $0.pendingQuickPaste = false
@@ -743,6 +765,9 @@ import os
       }
       // Do not let the same gesture scroll the app behind the non-activating panel.
       return nil
+    case .enterResult:
+      enqueue { $0.onEnterResult() }
+      return nil
     case .action(let action, let lock):
       let id = action.isScreenCapture || action.isAI ? UUID() : nil
       stateLock.withLock { state in
@@ -764,6 +789,7 @@ import os
           monitor.stateLock.withLock { state in
             if state.queuedAction?.id == id, state.queuedAction?.opening == .queued {
               state.queuedAction?.opening = .delivering
+              state.openingAction = action
               if state.quickMode == nil { state.quickMode = .opening }
             }
           }
@@ -843,6 +869,17 @@ import os
     if type == .keyDown {
       if isRepeat, state.capturedKeys[key] != nil { return .suppress }
       state.capturedKeys[key] = nil
+    }
+    // Return can close its panel while it is held. The rest of the press is not for the app that
+    // gets the keyboard back, where it would replace the selected text.
+    if state.panelHasKeyboard {
+      if type == .keyDown { state.panelKeys.insert(key) }
+      if type == .keyUp { state.panelKeys.remove(key) }
+    } else if state.panelKeys.contains(key) {
+      if type == .keyUp || !isRepeat { state.panelKeys.remove(key) }
+      if type == .keyUp || isRepeat { return .suppress }
+    }
+    if type == .keyDown {
       if key == 49, state.selectingScreenText,
         modifiers.intersection([.maskControl, .maskCommand]).isEmpty
       {
@@ -858,6 +895,8 @@ import os
           case 124 where modifiers.isEmpty: .right
           case 36, 76: modifiers.isEmpty ? .confirm : nil
           case 9 where modifiers == .maskCommand: .paste
+          case 48 where modifiers.isEmpty && state.opensChooser: .enter
+          case 97 where modifiers == .maskControl && state.opensChooser: .enter
           default: nil
           }
         if let choice {
@@ -914,7 +953,7 @@ import os
     let shortcut = Shortcut(key: key, flags: modifiers)
     let matched = state.shortcuts.first { $0.shortcut == shortcut }
     // The editor owns its keystrokes. Do not feed its contents to Auto, Retype or Undo.
-    if state.quickMode == .editor, matched?.action.isAI != true, matched?.action != .captureText {
+    if state.panelHasKeyboard, matched?.action.isAI != true, matched?.action != .captureText {
       return .pass
     }
     if let matched, !state.paused,
@@ -946,6 +985,13 @@ import os
       state.capsShortcut = .idle
     }
     guard matched == nil, !state.paused, type == .keyDown else { return .pass }
+    // ⌃F6 is the macOS shortcut for the floating window. An app cannot offer it for a panel of Pim.
+    if key == 97, modifiers == .maskControl, state.scrollTargets.result != nil,
+      !state.ownAppFrontmost
+    {
+      state.capturedKeys[key] = .command
+      return isRepeat ? .suppress : .enterResult
+    }
     if state.capturesTyping,
       modifiers.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty,
       ![36, 48, 51, 53, 76, 117, 123, 124, 125, 126].contains(key)

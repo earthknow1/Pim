@@ -107,6 +107,8 @@ import TypingAssistantCore
 
   enum Effect {
     case showNotice(String, NoticeKind, anchor: AIResultAnchor?)
+    /// The change is plain to see, so it goes to VoiceOver only, which may drop it.
+    case announce(String)
     case hideNotice
     case showQuickActions(
       ShortcutAction, selection: QuickSelection?, anchor: AIResultAnchor?,
@@ -763,9 +765,12 @@ import TypingAssistantCore
     Signposts.measure("ai-click-selection") {
       validateAISelection(using: commands.recheckSelection)
     }
-    guard operation == nil, !showsAIProgress, let presentation = presentedAI,
-      let snapshot = presentation.selection
-    else { return }
+    guard operation == nil, !showsAIProgress, let presentation = presentedAI else { return }
+    guard let snapshot = presentation.selection else {
+      // Replace was still offered when it was pressed.
+      showNotice(CommandStatus.stale.message, anchor: presentation.result.anchor)
+      return
+    }
     expiry?.invalidate()
     revokeAIReplace()
     let trace = presentation.trace.next(.replacement)
@@ -790,7 +795,42 @@ import TypingAssistantCore
     }.value
   }
 
+  /// While a Pim panel has the keyboard, the other app may report no focus or no selection.
+  /// Nothing is dropped for that. Every write still confirms the selection first.
+  private(set) var sourceIsAway = false
+
+  func panelTookKeyboard() { sourceIsAway = true }
+
+  func panelReturnedKeyboard() {
+    guard sourceIsAway else { return }
+    sourceIsAway = false
+    validateAISelection(using: commands.stillSelects)
+  }
+
+  private var source: AISelection? { presentedAI?.selection ?? presentedFailure?.selection }
+
+  /// Whether the other app shows the selection of this answer or choice again.
+  func showsSource(of choice: QuickSelection? = nil) -> Bool {
+    guard let selection = choice?.writable ?? source else { return true }
+    return commands.stillSelects(selection)
+  }
+
+  /// A shortcut pressed inside the panel of an answer is for the text of that answer. While it waits
+  /// for the keyboard another text can get selected, and the command would read and replace that.
+  func onlyForSource(_ command: @escaping () -> Void) -> () -> Void {
+    guard source != nil else { return command }
+    return { [weak self] in
+      guard let self else { return }
+      if source != nil, FocusedElement.withInputBudget({ self.showsSource() }) {
+        command()
+      } else {
+        showNotice(CommandStatus.stale.message)
+      }
+    }
+  }
+
   private func validateAISelection(using matches: (AISelection) -> Bool) {
+    guard !sourceIsAway else { return }
     if let pendingAI, !matches(pendingAI) {
       self.pendingAI = nil
     }
@@ -1028,6 +1068,8 @@ import TypingAssistantCore
           } else {
             showNotice(result.message, .done, anchor: anchor)
           }
+        } else if regularNotices {
+          emit(.announce(result.message))
         }
         if !regularNotices { dismissNotice() }
       } else if result == .cancelled {
@@ -1043,6 +1085,7 @@ import TypingAssistantCore
   var showsUndoNotice: Bool { noticeKind == .undoable && noticeTask != nil }
 
   func textDidChange(valueChanged: Bool = false, checkingUndo: Bool? = nil) {
+    guard valueChanged || !sourceIsAway else { return }
     compatibility.selectionDidChange()
     commands.textDidChange(
       valueChanged: valueChanged, checkingUndo: checkingUndo ?? showsUndoNotice)
@@ -1056,6 +1099,7 @@ import TypingAssistantCore
   }
 
   func validateContext() {
+    guard !sourceIsAway else { return }
     validateAISelection(using: commands.stillSelects)
     commands.validateContext(checkingUndo: showsUndoNotice)
     syncActiveWork()

@@ -17,7 +17,7 @@ import os
     readCapsLock: readCapsLock, restoreCapsLock: restoreCapsLock)
 }
 
-@MainActor private func drainInputQueue() async {
+@MainActor func drainInputQueue() async {
   await withCheckedContinuation { continuation in
     DispatchQueue.main.async { continuation.resume() }
   }

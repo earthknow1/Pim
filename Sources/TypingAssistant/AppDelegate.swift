@@ -120,7 +120,23 @@ import notify
       session.handle(
         action, settings: Settings(ai: options), anchor: anchor, invocation: .choice(selection))
     }
+    window.onMenuKeyboardChange = { [weak self] in self?.panelKeyboardChanged($0) }
+    window.whenKeyboardReturns = { [weak self] in self?.keyboardReturn.start(for: $0, then: $1) }
+    window.onAnnounce = { [weak self] in self?.messages.say($0, interrupts: $1) }
     return window
+  }()
+  private lazy var keyboardReturn: KeyboardReturn = {
+    let keyboardReturn = KeyboardReturn()
+    keyboardReturn.isBack = { [weak self] choice in
+      guard let self, ownAppIsFrontmost == false else { return false }
+      return FocusedElement.withInputBudget {
+        // Looking for the selection forgets the field of an app that reports no focus yet.
+        field.focusedFieldSupport != .none && session.showsSource(of: choice)
+      }
+    }
+    keyboardReturn.onFinish = { [weak self] in self?.session.panelReturnedKeyboard() }
+    keyboardReturn.onHoldingChange = { [weak self] in self?.refreshCommandRouting() }
+    return keyboardReturn
   }()
   private var selectionRefresh: Task<Void, Never>?
 
@@ -174,6 +190,7 @@ import notify
   private lazy var quitItem = menuItem(#selector(quit), key: "q")
   private var indicatorState: MenuBarIcon?
   private var darkMenuBar = false
+  private var menuBarShapes = false
   private var timers: [Timer] = []
   private lazy var contextCheck: RepeatingCheck = RepeatingCheck(
     every: 0.15,
@@ -308,6 +325,7 @@ import notify
         cancelScreenCapture()
         return
       }
+      keyboardReturn.dropWork()
       if quickActions.dismissOnEscape(selectionActive: session.canDismissAI) { return }
       if session.cancelTranslationRewrite() { return }
       session.dismissAIResult()
@@ -336,6 +354,14 @@ import notify
       guard input?.allowsCommand(action) == true, shortcut != .unassigned else { return nil }
       return shortcut.label(thai: false)
     }
+    resultWindow.onAnswer = { [weak self] in self?.announce($0) }
+    resultWindow.onKeyboardChange = { [weak self] hasKeyboard in
+      guard let self else { return }
+      input.resultHasKeyboard = hasKeyboard
+      panelKeyboardChanged(hasKeyboard)
+    }
+    resultWindow.whenKeyboardReturns = { [weak self] in self?.keyboardReturn.start(then: $0) }
+    input.onEnterResult = { [weak self] in self?.resultWindow.takeKeyboard() }
     resultRecovery.install(on: resultWindow)
     resultWindow.onMenuTracking = { [weak input] in input?.resultMenuTracking = $0 }
     resultWindow.connect(to: input, quickActions: quickActions)
@@ -359,6 +385,7 @@ import notify
       }
     }
     input.onTyping = { [weak self] text, layout, mode in
+      self?.keyboardReturn.dropWork()
       guard let self, !input.suspended, ownAppIsFrontmost == false else { return }
       voice.invalidateUndo()
       guard input.quickMode != .editor else { return }
@@ -373,6 +400,8 @@ import notify
     input.onInvalidate = { [weak self] in
       Signposts.measure("tap-context-changed") {
         guard let self else { return }
+        // A click or key in the other app can select another text for the command that waits.
+        self.keyboardReturn.dropWork()
         self.voice.invalidateUndo()
         self.session.contextChanged()
         let mouse = NSEvent.mouseLocation
@@ -387,6 +416,9 @@ import notify
 
     // Some apps report a focus change while focus stays; the Text origin check decides about Undo.
     field.onFocusChange = { [weak self] in
+      // Moving the keyboard into a panel of Pim and back is not a move in the other app.
+      guard self?.session.sourceIsAway != true, self?.keyboardReturn.expectsFocusEvents != true
+      else { return }
       FocusedElement.withInputBudget {
         self?.session.focusChanged()
         // A new Text origin, such as a password field in the same app, ends the Undo record now.
@@ -565,6 +597,7 @@ import notify
     let enabled = Preferences.assistantEnabled(in: bundle)
     indicatorState = nil
     input.activateApp(enabled: enabled, bundle: bundle)
+    keyboardReturn.dropWork()
     voice.interrupt()
     cancelScreenCapture()
     if !Preferences.aiEnabled() {
@@ -791,6 +824,7 @@ import notify
     }
     trace.end(.permissionGranted)
     dismissSelectionButton()
+    defer { if screenshot.isActive { messages.say(Announcement.capture(copying: copying)) } }
     if copying {
       quickActions.releaseMenuKeys()
       screenshot.start(
@@ -829,6 +863,19 @@ import notify
       return
     }
     if action.isAI && quickActions.shortcut(action) { return }
+    if resultWindow.hasKeyboard || keyboardReturn.isHoldingWork {
+      let run = session.onlyForSource { [weak self] in
+        guard let self else { return }
+        runCommand(action, mouse: mouse, selection: selection, invocation: invocation)
+        refreshCommandRouting()
+      }
+      if resultWindow.hasKeyboard {
+        resultWindow.afterReturningKeyboard(run)
+      } else {
+        keyboardReturn.start(then: run)
+      }
+      return
+    }
     guard ownAppIsFrontmost == false else {
       CommandTrace(action, app: input.activeBundle, record: { $0.record() }).end(.blocked)
       return
@@ -873,7 +920,11 @@ import notify
   }
 
   private func refreshCommandRouting() {
-    if input.quickMode == .opening && !session.openingQuickActions { input.quickMode = nil }
+    // A command that waits for the keyboard still owns the keys pressed after its shortcut.
+    if input.quickMode == .opening && !session.openingQuickActions && !keyboardReturn.isHoldingWork
+    {
+      input.quickMode = nil
+    }
     updateEscapeCapture()
   }
 
@@ -881,7 +932,8 @@ import notify
     input.trackScreenCapture(
       screenshot.activeID ?? captureText.activeID, copiesText: screenshot.destination.copiesText)
     input.dismissesAIOnEscape =
-      session.canDismissAI || quickActions.isVisible || screenshot.isActive
+      session.canDismissAI || keyboardReturn.isHoldingWork || quickActions.isVisible
+      || screenshot.isActive
       || captureText.isReading || selectionButton.isMenuVisible
   }
 
@@ -979,8 +1031,10 @@ import notify
     guard let button = item?.button else { return }
     let state = currentIndicator()
     let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    guard state != indicatorState || dark != darkMenuBar else { return }
+    let shapes = NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor
+    guard state != indicatorState || dark != darkMenuBar || shapes != menuBarShapes else { return }
     darkMenuBar = dark
+    menuBarShapes = shapes
     indicatorState = state
     state.apply(to: button, dark: dark)
   }
@@ -1125,6 +1179,7 @@ import notify
     case .showNotice(let text, let kind, let anchor):
       messages.post(text, kind)
       showNotice(text, anchor: anchor)
+    case .announce(let text): messages.say(text)
     case .hideNotice: notice = nil
     case .showQuickActions(let action, let selection, let anchor, let onPresented):
       dismissSelectionButton()
@@ -1137,6 +1192,7 @@ import notify
       }
     case .showAIProgress(let action, let anchor, let progress):
       messages.clear()
+      messages.say(Announcement.progress(action))
       dismissSelectionButton()
       resultWindow.showProgress(action, anchor: anchor, progress: progress)
       refreshCommandRouting()
@@ -1150,6 +1206,7 @@ import notify
       resultWindow.show(result, retry: resultRecovery.translationRetry(for: result))
       refreshCommandRouting()
     case .hideAIResult:
+      keyboardReturn.dropWork()
       resultWindow.hide()
       refreshCommandRouting()
     case .refreshIndicator: refreshIndicator()
@@ -1160,6 +1217,28 @@ import notify
         self?.indicatorRefreshQueued = false
         self?.refreshIndicator()
       }
+    }
+  }
+
+  private func announce(_ result: CommandSession.AIResult) {
+    if let error = result.inlineError {
+      messages.say(error, interrupts: true)
+      return
+    }
+    messages.say(
+      Announcement.answer(
+        result.text, for: result.action, use: result.repeatUses,
+        shortcut: input.allowsCommand(result.command)
+          ? Preferences.shortcut(result.command) : .unassigned,
+        entry: resultWindow.hasKeyboard ? nil : .result))
+  }
+
+  private func panelKeyboardChanged(_ hasKeyboard: Bool) {
+    if hasKeyboard {
+      keyboardReturn.stop()
+      session.panelTookKeyboard()
+    } else {
+      keyboardReturn.start()
     }
   }
 
