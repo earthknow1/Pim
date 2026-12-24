@@ -19,7 +19,8 @@ find Sources/TypingAssistantCore/Resources -type f -exec sh -c '
   done' sh {} +
 build=$(git rev-list --count HEAD)
 commit=$(sh scripts/source-identity.sh)
-sdk_version=$(xcrun --show-sdk-version)
+# Without --sdk, xcrun can pick the Command Line Tools SDK, which Xcode cannot look up.
+sdk_version=$(xcrun --sdk macosx --show-sdk-version)
 sh scripts/build-rust.sh release
 # SwiftPM's swiftbuild engine defaults the executable's SDK version to the 14.0 deployment
 # target, forcing macOS 26+ into legacy macOS 15 compatibility rendering without Liquid Glass.
