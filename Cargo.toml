@@ -15,6 +15,10 @@ crate-type = ["rlib", "staticlib"]
 name = "core"
 path = "rust/tests/core.rs"
 
+[[test]]
+name = "layout_engine"
+path = "rust/tests/layout_engine.rs"
+
 [workspace]
 members = ["rust/layout-engine", "rust/thaibreak"]
 

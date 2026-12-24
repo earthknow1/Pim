@@ -17,4 +17,5 @@
 
 pub mod ffi;
 pub mod layout;
+pub mod layout_engine_ffi;
 pub mod model;
