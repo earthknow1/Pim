@@ -10,7 +10,7 @@ It can translate, rewrite and take dictation too, though [some of that needs a n
 
 - **Pim does not send your text off your Mac.** Everything runs on the machine, and there is no account.
 - **Made for macOS 14 or later**, but the automated tests run only on macOS 26 so far. Nobody knows yet how well it works on older versions.
-- **Works with the ABC and Thai (Kedmanee) keyboards only**, not U.S. or British.
+- **Works with the ABC, U.S. or Canadian keyboard together with Thai (Kedmanee)**, and no others yet.
 - **There is no download yet.** For now you have to [build it from source](#install).
 
 [ภาษาไทย](README.md) · [Privacy](PRIVACY.en.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/earthknow1/Pim/issues)
@@ -63,7 +63,7 @@ With a GitHub account you can choose **Watch → Custom → Releases** at the to
 Meanwhile you can check your Mac:
 
 - For the macOS version, open the Apple menu → About This Mac.
-- For the keyboards, open System Settings → Keyboard → Input Sources. You need both **ABC** and **Thai**. If you use the U.S. keyboard, add ABC.
+- For the keyboards, open System Settings → Keyboard → Input Sources. You need **Thai** and one of **ABC**, **U.S.** or **Canadian**.
 
 **To build the app yourself** you need a current Xcode, Rust from [rustup](https://rustup.rs) and [Homebrew](https://brew.sh). Then run:
 
@@ -117,7 +117,7 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 - It has been tried in real use on one Mac only, the developer's. The automated tests run only on macOS 26. Nobody knows yet how well it works on macOS 14, macOS 15 or Intel Macs.
 - Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel. To see whether the field you are in works, look at the dot beside the P in the menu bar: green means Pim can edit it. Grey means it is not supported, so do not press ⇧⌫ on text you care about.
 - Where Pim cannot find the insertion point, as in some terminal apps, a fix may delete the wrong characters and cannot be undone.
-- The U.S., British and Thai Pattachote keyboards do not work yet.
+- The British, ABC – Extended and Thai Pattachote keyboards do not work yet.
 - Automatic correction can guess short words wrong, such as `ทำ` and `me`.
 - Settings and menus follow your Mac's language, Thai or English, and you can switch in Settings. The floating windows are in English only. The detailed [user guide](docs/guide.md) and most design notes are in Thai only.
 
