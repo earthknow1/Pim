@@ -1170,3 +1170,23 @@ func reportedSelectionsStayWithinUsableOffsets(reported: CFRange, accepted: NSRa
   let value = try #require(AXValueCreate(.cfRange, &reported))
   #expect(AccessibilityText.range(value) == accepted)
 }
+
+@Test(arguments: [
+  (CGRect(x: -1_200, y: 40, width: 0, height: 16), true),
+  (CGRect(x: CGFloat.nan, y: 40, width: 1, height: 16), false),
+  (CGRect(x: 10, y: CGFloat.infinity, width: 1, height: 16), false),
+  (CGRect(x: 10, y: 40, width: 1, height: CGFloat.nan), false),
+  (CGRect(x: 1e300, y: 40, width: 1, height: 16), false),
+]) @MainActor
+func reportedBoundsCanPlaceAWindow(rect: CGRect, accepted: Bool) throws {
+  var (rect, origin, size) = (rect, rect.origin, rect.size)
+  let bounds = try #require(AXValueCreate(.cgRect, &rect))
+  #expect(
+    AccessibilityText.decodeValue(bounds, as: .cgRect, into: CGRect.zero)
+      == (accepted ? rect : nil))
+  let position = AccessibilityText.decodeValue(
+    AXValueCreate(.cgPoint, &origin), as: .cgPoint, into: CGPoint.zero)
+  let extent = AccessibilityText.decodeValue(
+    AXValueCreate(.cgSize, &size), as: .cgSize, into: CGSize.zero)
+  #expect((position != nil && extent != nil) == accepted)
+}

@@ -1754,13 +1754,22 @@ struct TextReplacement {
     return NSRange(location: range.location, length: range.length)
   }
 
-  private static func decodeValue<T>(_ raw: CFTypeRef?, as type: AXValueType, into initial: T) -> T?
-  {
+  static func decodeValue<T>(_ raw: CFTypeRef?, as type: AXValueType, into initial: T) -> T? {
     guard let raw, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
     var value = initial
-    return withUnsafeMutablePointer(to: &value) {
-      AXValueGetValue(unsafeDowncast(raw, to: AXValue.self), type, $0) ? $0.pointee : nil
-    }
+    guard
+      withUnsafeMutablePointer(
+        to: &value, { AXValueGetValue(unsafeDowncast(raw, to: AXValue.self), type, $0) })
+    else { return nil }
+    let geometry: [CGFloat] =
+      switch value {
+      case let point as CGPoint: [point.x, point.y]
+      case let size as CGSize: [size.width, size.height]
+      case let rect as CGRect: [rect.minX, rect.minY, rect.width, rect.height]
+      default: []
+      }
+    // AppKit refuses windows placed outside the 32-bit range. NaN fails the comparison too.
+    return geometry.allSatisfy { abs($0) <= CGFloat(Int32.max / 2) } ? value : nil
   }
 
   private func setRange(_ range: NSRange, element: AXUIElement) -> Bool {
