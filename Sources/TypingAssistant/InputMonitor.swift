@@ -85,6 +85,8 @@ import os
         }
       }
     }
+    /// The command that `quickMode` is opening for.
+    var openingAction: ShortcutAction?
     var quickOwner: UUID?
     var menuOwner: UUID?
     var pasteShortcut: UUID?
@@ -109,7 +111,11 @@ import os
     var capturesTyping: Bool { !paused && !ownAppFrontmost && !selectingScreenText }
     var awaitingQuickAction: Bool { queuedAction?.opening != nil || quickMode == .opening }
     /// Translate and Rewrite open no chooser, so Tab right after them stays with the app.
-    var opensChooser: Bool { quickMode == .menu || queuedAction?.action == .quickActions }
+    var opensChooser: Bool {
+      if quickMode == .menu { return true }
+      let opening = quickMode == .opening ? openingAction : nil
+      return (queuedAction?.action ?? opening) == .quickActions
+    }
     var acceptsVoice: Bool {
       capturesTyping && quickMode == nil && !awaitingQuickAction && !dismissesAIOnEscape
     }
@@ -251,6 +257,8 @@ import os
           state.quickOwner = state.menuOwner
         } else if newValue == .editor {
           state.menuOwner = nil
+        } else if newValue == .opening {
+          state.openingAction = .quickActions
         }
         state.quickMode = newValue
         defer { state.pendingQuickPaste = false }
@@ -748,6 +756,7 @@ import os
           monitor.stateLock.withLock { state in
             if state.queuedAction?.id == id, state.queuedAction?.opening == .queued {
               state.queuedAction?.opening = .delivering
+              state.openingAction = action
               if state.quickMode == nil { state.quickMode = .opening }
             }
           }

@@ -144,6 +144,33 @@ import Testing
   #expect(!draft.isKeyWindow && draft.isVisible)
 }
 
+@Test @MainActor func replaceGetsTheKeyboardBackPastAnIdleDraft() async throws {
+  launchTestApp()
+  let draft = makeTestPanel()
+  let quick = QuickActionsWindow(
+    model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: draft)
+  let window = AIResultWindow(panel: makeTestPanel())
+  let keyboard = KeyboardReturn()
+  defer {
+    keyboard.stop()
+    window.hide()
+    quick.hide()
+  }
+  let anchor = try topCenterTestAnchor()
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  try await waitForQuickInput { draft.isKeyWindow }
+  draft.releaseKeyboard()
+  window.show(.init(action: .rewrite, text: "Send it.", anchor: anchor, canReplace: true))
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  window.onKeyboardChange = { $0 ? keyboard.stop() : keyboard.start() }
+  window.whenKeyboardReturns = { keyboard.start(then: $0) }
+  var ran = false
+  window.afterReturningKeyboard { ran = true }
+  try await waitForQuickInput { ran }
+  #expect(!window.hasKeyboard && !draft.isKeyWindow && draft.isVisible)
+}
+
 @Test @MainActor func aFailedDraftInterruptsWithItsReasonOnce() async throws {
   launchTestApp()
   let model = QuickInputModel { _, _, _ in .failure(.modelFailed) }

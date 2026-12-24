@@ -4,7 +4,9 @@ import SwiftUI
 import TypingAssistantCore
 
 @MainActor final class AIFloatingPanel: NSPanel {
-  override var canBecomeKey: Bool { true }
+  /// AppKit gives the keyboard of a window that goes away to the next one it can find.
+  private static var releasesKeyboard = false
+  override var canBecomeKey: Bool { !Self.releasesKeyboard }
   override var canBecomeMain: Bool { false }
   var dismiss: () -> Void = {}
   var handleKeyDown: ((NSEvent) -> Bool)?
@@ -139,8 +141,10 @@ import TypingAssistantCore
     super.resignKey()
   }
 
-  /// Give up the keyboard and stay on screen.
+  /// Give up the keyboard and stay on screen. No other floating panel gets it either.
   func releaseKeyboard() {
+    Self.releasesKeyboard = true
+    defer { Self.releasesKeyboard = false }
     orderOut(nil)
     orderFrontRegardless()
   }

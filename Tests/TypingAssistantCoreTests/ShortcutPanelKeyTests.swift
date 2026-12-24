@@ -110,5 +110,9 @@ import Testing
     #expect(try !press(key, chord, in: monitor))
     #expect(try press(48, in: monitor) == passes)
     await drainInputQueue()
+    // Pim still reads the selection. A Tab that got through now would replace it.
+    #expect(monitor.quickMode == .opening)
+    #expect(try press(48, in: monitor) == passes)
+    await drainInputQueue()
   }
 }
