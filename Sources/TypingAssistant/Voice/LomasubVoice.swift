@@ -21,7 +21,7 @@ private final class LomasubWorker: Sendable {
     guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
       throw VoiceSpeechError.recognitionFailed
     }
-    try process.run()
+    try BundledHelper.lomasub.run(process)
   }
 
   func abort() {
@@ -74,7 +74,7 @@ private final class LomasubWorker: Sendable {
 
   init(
     assets: VoiceAssets = .shared,
-    helper: URL = Bundle.main.bundleURL.appending(path: "Contents/Helpers/PimLomasub"),
+    helper: URL = BundledHelper.lomasub.url,
     timeout: Duration = .seconds(15)
   ) {
     self.assets = assets

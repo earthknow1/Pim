@@ -194,10 +194,17 @@ let onlyHere: [OnlyHere] = [
       "Process", "posix_spawn", "NSAppleScript", "NSUserAppleScriptTask", "system(", "popen",
     ],
     files: [
-      "CapsLockDelay.swift", "LocalModelRunner.swift", "LomasubVoice.swift", "OCRRecovery.swift",
-      "TranslationModelSession.swift",
+      "BundledHelper.swift", "CapsLockDelay.swift", "LocalModelRunner.swift", "LomasubVoice.swift",
+      "OCRRecovery.swift", "TranslationModelSession.swift",
     ],
     instead: "Use a runner that exists. It ends its helper and limits how much it may answer."),
+  OnlyHere(
+    names: ["process.run"], files: ["BundledHelper.swift", "CapsLockDelay.swift"],
+    instead: "Start it with BundledHelper.run. It checks the signature of Pim's own helpers."),
+  // The job in LocalModelRunner is a type of its own, not a process.
+  OnlyHere(
+    names: ["job.run"], files: ["LocalModelRunner.swift"],
+    instead: "Start it with BundledHelper.run. It checks the signature of Pim's own helpers."),
   OnlyHere(
     names: [
       "Logger", "OSLog", "os_log", "NSLog", "print(", "debugPrint(", "dump(", "fputs", "fopen",
@@ -300,12 +307,13 @@ let floating: Set = [
   "QuickInput.swift",
 ]
 /// Files that hold English on purpose: floating surfaces, instructions for a model, diagnostics,
-/// model names and search words. A whole English sentence anywhere else misses its Thai half.
+/// model names, search words and the rule for a signature. A whole English sentence anywhere else
+/// misses its Thai half.
 let english: Set = floating.union([
-  "AIOptions.swift", "AppleFoundationAI.swift", "Diagnostics.swift", "ModelSummary.swift",
-  "OCRPreparation.swift", "Preferences.swift", "RegionOverlay.swift", "ResultComparison.swift",
-  "SettingsModel.swift", "Strings.swift", "TranslationWorkflow.swift", "Tutorial.swift",
-  "VoiceSettings.swift",
+  "AIOptions.swift", "AppleFoundationAI.swift", "BundledHelper.swift", "Diagnostics.swift",
+  "ModelSummary.swift", "OCRPreparation.swift", "Preferences.swift", "RegionOverlay.swift",
+  "ResultComparison.swift", "SettingsModel.swift", "Strings.swift", "TranslationWorkflow.swift",
+  "Tutorial.swift", "VoiceSettings.swift",
 ])
 /// Real windows, which may take the focus.
 let windows: Set = ["PermissionSetup.swift", "SettingsWindow.swift", "Tutorial.swift"]
@@ -616,6 +624,7 @@ for example in [
   "let board = NSPasteboard.general",
   "let (data, _) = try await URLSession.shared.data(from: url)",
   "let make = Process.self",
+  "try process.run()",
   #"print("typed: \(text)")"#,
   "try data.write(to: url)",
   "NSApp.activate(ignoringOtherApps: true)",
