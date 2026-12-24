@@ -143,18 +143,20 @@ extension VoiceSpeechError {
       )
     case .speechPermission:
       Localized(
-        "อนุญาตการรู้จำเสียงพูดให้ Pim ในการตั้งค่าระบบ",
+        "อนุญาต “การรู้จำคำพูด” ให้ Pim ในการตั้งค่าระบบ",
         "Allow Speech Recognition for Pim in System Settings.")
     case .microphoneUnavailable:
       Localized(
-        "ตรวจสอบไมโครโฟนที่เลือกในพิมพ์ด้วยเสียง", "Check the microphone selected in Voice settings.")
+        "Pim ฟังเสียงไม่ได้ ตรวจไมโครโฟนที่การตั้งค่า Pim › พิมพ์ด้วยเสียง",
+        "Pim can’t hear you. Check the microphone in Pim Settings › Voice.")
     case .languageUnavailable:
       Localized(
         "ภาษานี้ยังใช้ถอดเสียงบน Mac เครื่องนี้ไม่ได้",
         "This language isn’t available for on-device dictation.")
     case .modelUnavailable:
       Localized(
-        "ตรวจสอบการดาวน์โหลด Lomasub ในพิมพ์ด้วยเสียง", "Check the Lomasub download in Voice settings.")
+        "โมเดลถอดเสียงไทย Lomasub ยังไม่พร้อม ตรวจการดาวน์โหลดที่การตั้งค่า Pim › พิมพ์ด้วยเสียง",
+        "The Thai dictation model, Lomasub, isn’t ready. Check its download in Pim Settings › Voice.")
     case .recognitionFailed:
       Localized("ถอดเสียงไม่สำเร็จ ลองอีกครั้ง", "Couldn’t transcribe the audio. Try again.")
     }

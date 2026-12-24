@@ -71,7 +71,7 @@ enum VoiceAccess: String {
       name = Localized("ไมโครโฟน", "Microphone")
       detail = Localized("รับเสียงเมื่อคุณเริ่มพิมพ์ด้วยเสียง", "Capture audio when you dictate.")
     case .speech:
-      name = Localized("การรู้จำเสียงพูด", "Speech Recognition")
+      name = Localized("การรู้จำคำพูด", "Speech Recognition")
       detail = Localized(
         "ใช้ Apple Speech ถอดเสียงบน Mac", "Transcribe on this Mac with Apple Speech.")
     }
@@ -83,7 +83,7 @@ enum VoiceAccess: String {
   @MainActor var actionTitle: String {
     switch self {
     case .microphone: Localized("เปิดการตั้งค่าไมโครโฟน…", "Open Microphone Settings…").s
-    case .speech: Localized("เปิดการตั้งค่าการรู้จำเสียง…", "Open Speech Recognition Settings…").s
+    case .speech: Localized("เปิดการตั้งค่าการรู้จำคำพูด…", "Open Speech Recognition Settings…").s
     }
   }
 
@@ -316,7 +316,7 @@ extension SettingsView {
     if doubleFnConflict {
       Label(
         Localized(
-          "กด Fn สองครั้งอาจเริ่มทั้ง Pim และ Apple Dictation เลือกปุ่มอื่นให้ Pim เช่น Option ขวา",
+          "กด Fn สองครั้งอาจเริ่มทั้ง Pim และการป้อนตามคำบอกของ Mac เลือกปุ่มอื่นให้ Pim เช่น Option ขวา",
           "Pressing Fn twice may start both Pim and Apple Dictation. Choose another key for Pim, such as Right Option."
         ).s, systemImage: "exclamationmark.triangle"
       )

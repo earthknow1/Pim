@@ -24,8 +24,8 @@ enum S {
   // Menu bar and status
   static let ready = Localized("พร้อมทำงาน", "Ready")
   static let needsAccessibility = Localized(
-    "เปิดการช่วยการเข้าถึงให้ Pim เพื่อใช้ปุ่มลัดและแก้ข้อความ",
-    "Allow Pim to use Accessibility for shortcuts and text editing.")
+    "เปิดสิทธิ์การช่วยการเข้าถึงให้ Pim ในการตั้งค่าระบบ เพื่อใช้ปุ่มลัดและแก้ข้อความ",
+    "Allow Accessibility for Pim in System Settings to use shortcuts and edit text.")
   static let pause = Localized("พัก Pim", "Pause Pim")
   static let resume = Localized("ใช้ Pim ต่อ", "Resume Pim")
   static let openPermissionMenu = Localized(
