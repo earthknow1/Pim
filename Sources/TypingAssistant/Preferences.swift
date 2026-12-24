@@ -65,13 +65,13 @@ enum ShortcutAction: String, CaseIterable, Sendable {
     switch self {
     case .layout:
       Localized(
-        "แก้ข้อความที่เลือกหรือเพิ่งพิมพ์ผิดแป้น กดซ้ำภายใน 60 วินาทีเพื่อคืนหรือใช้ผลเดิม รวมถึงเมื่อ Auto แก้ให้",
+        "แก้ข้อความที่เลือกหรือเพิ่งพิมพ์ผิดแป้น กดซ้ำภายใน 60 วินาทีเพื่อกลับเป็นข้อความเดิม กดอีกครั้งเพื่อแก้ใหม่ ใช้กับคำที่ Pim แก้ให้เองได้ด้วย",
         "Fix text you selected or just typed with the wrong keyboard layout. Press again within 60 seconds to undo or redo, including automatic corrections."
       ).s
     case .undo:
       Localized(
-        "คืนข้อความเดิมภายใน 60 วินาทีหลังแก้ผิดแป้น แปล หรือเรียบเรียงใหม่ หากข้อความที่แทนไว้ยังอยู่ครบ การพิมพ์ด้วยเสียงต้องกดคืนก่อนแก้ข้อความครั้งถัดไป",
-        "Undo within 60 seconds. Dictation requires an unchanged draft. For corrections, translation and rewrite, the replacement must still be intact."
+        "คืนข้อความเดิมได้ภายใน 60 วินาที ถ้ายังไม่ได้แก้ข้อความที่ Pim ใส่ให้ หลังพิมพ์ด้วยเสียง ต้องกดก่อนพิมพ์หรือแก้อะไรต่อ",
+        "Brings back your text within 60 seconds if you haven’t edited what Pim put in. After dictation, use it before you type or edit anything else."
       ).s
     case .quickActions:
       Localized(

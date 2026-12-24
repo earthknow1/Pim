@@ -10,7 +10,7 @@ extension CaptureText.Status {
     case .permissionDenied: Localized("ต้องขอสิทธิ์", "Access needed").s
     case .readFailed: Localized("อ่านไม่ได้", "Couldn’t read").s
     case .busy: Localized("ลองอีกครั้ง", "Try again").s
-    case .changed: Localized("คลิปบอร์ดเปลี่ยนแล้ว", "Clipboard changed").s
+    case .changed: Localized("ไม่ได้คัดลอกจากจอ", "Text not copied").s
     case .copyFailed: Localized("คัดลอกไม่ได้", "Copy failed").s
     }
   }
@@ -27,7 +27,10 @@ extension CaptureText.Status {
         "Allow Screen Recording for Pim in System Settings."
       ).s
     case .changed:
-      Localized("เก็บข้อมูลใหม่ในคลิปบอร์ดไว้แล้ว", "Pim kept your newer clipboard item.").s
+      Localized(
+        "ไม่ได้คัดลอกข้อความจากหน้าจอ เพราะมีการคัดลอกอย่างอื่นระหว่างนั้น ลองอีกครั้ง",
+        "The screen text wasn’t copied because something else was copied meanwhile. Try again."
+      ).s
     // The title is all that fits beside the icon. These also stand alone in the P menu.
     case .noText:
       Localized(

@@ -166,7 +166,7 @@ import Testing
   let text = "Do not send the contract."
   let result = ResultComparison(action: .translation, original: text, answer: text, mode: .off)
   #expect(!result.isUnchanged && result.label == "Hide Original")
-  #expect(result.content.string.contains("Check the wording"))
+  #expect(result.content.string.contains("An instruction or condition may have changed"))
   #expect(result.content.string.contains(text))
   #expect(result.firstChange == nil)
   #expect(result.toggled().label == "Show Original")

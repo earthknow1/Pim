@@ -492,7 +492,7 @@ import Testing
   draft.options.target = .english
   draft.run(.translation)
   try await waitForQuickInput { draft.phase == .failed }
-  #expect(draft.error?.contains("number") == true)
+  #expect(draft.error?.localizedCaseInsensitiveContains("number") == true)
   #expect(draft.answer == nil && draft.text == "ประชุมเวลา 16:30")
   draft.run(.translation)
   try await waitForQuickInput { draft.phase == .ready }

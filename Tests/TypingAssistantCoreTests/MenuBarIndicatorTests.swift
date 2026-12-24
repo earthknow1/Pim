@@ -52,7 +52,7 @@ import TypingAssistantCore
   #expect(!quick.isEnabled)
   #expect(!items[2].isEnabled)
   #expect(!items[4].isEnabled)
-  #expect(items[3].title == "Auto-correct typing")
+  #expect(items[3].title == "Auto-fix wrong keyboard layout")
   #expect(items[1].title == "Capture Text to Clipboard…")
   #expect(items[1].keyEquivalent == "7")
   #expect(items[2].title == "Translate Screenshot…")

@@ -297,7 +297,7 @@ extension SettingsView {
             Button(
               request.fast
                 ? Localized("เตรียมการแปลแบบเร็ว…", "Prepare fast translation…").s
-                : Localized("ขอชุดภาษา…", "Request language packs…").s
+                : Localized("ดาวน์โหลดชุดภาษา…", "Download language packs…").s
             ) {
               Task { await apple.prepare(request) }
             }.disabled(apple.preparing != nil).accessibilityIdentifier("models.translation.prepare")

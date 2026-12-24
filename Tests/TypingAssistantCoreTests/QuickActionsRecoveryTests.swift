@@ -261,7 +261,7 @@ import Testing
 }
 
 let quickActionsDraftConflictNotice =
-  "Copy what you want to keep and close the Quick Actions draft before editing or translating again."
+  "Quick Actions still holds your unfinished text. Copy it if you need it, then close Quick Actions and try again."
 
 @Test(arguments: [false, true]) @MainActor
 func draftKeepsReadyTranslationEditInputResponsiveUntilDismissed(imageDraft: Bool) async throws {

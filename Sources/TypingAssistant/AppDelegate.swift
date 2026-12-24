@@ -585,7 +585,11 @@ import notify
     if settingsWindow.window.isVisible { settingsWindow.model.recheck() }
     updateMenu(for: NSWorkspace.shared.frontmostApplication)
     refreshModeMenu()
-    floatingButtonItem.title = Localized("แสดงปุ่มลอย", "Show floating button").s
+    floatingButtonItem.title =
+      Localized(
+        "แสดงปุ่ม Pim เมื่อลากเลือกข้อความ",
+        "Show the Pim button when you drag to select"
+      ).s
     refreshSelectionButtonMenu()
     tutorialItem.title = Tutorial.menuTitle.s
     settingsItem.title = S.settingsMenu.s
@@ -754,8 +758,8 @@ import notify
       trace.end(.draftOpen)
       session.showNotice(
         Localized(
-          "คัดลอกร่างที่ต้องการเก็บแล้วปิดคำสั่งด่วนก่อนแปลจากหน้าจอ",
-          "Close your Quick Actions draft before translating a screenshot."
+          "คำสั่งด่วน (Quick Actions) ยังมีข้อความที่พิมพ์ค้างอยู่ คัดลอกข้อความนั้นถ้าอยากเก็บ แล้วปิดหน้าต่างก่อนแปลจากหน้าจอ",
+          "Quick Actions still holds your unfinished text. Copy it if you need it, then close Quick Actions and try again."
         ).s)
       return
     }
@@ -944,7 +948,8 @@ import notify
     let override = bundle.flatMap { Preferences.appModes()[$0] }
     autoFixItem.title =
       override == nil
-      ? S.autoFixMenu.s : Localized("แก้ผิดแป้นอัตโนมัติในแอปนี้", "Auto-correct typing in this app").s
+      ? S.autoFixMenu.s
+      : Localized("แก้ผิดแป้นอัตโนมัติในแอปนี้", "Auto-fix wrong keyboard layout in this app").s
     autoFixItem.state = Preferences.mode(in: bundle) == "Auto" ? .on : .off
     autoFixItem.isEnabled = bundle == input.activeBundle && Preferences.assistantEnabled(in: bundle)
   }

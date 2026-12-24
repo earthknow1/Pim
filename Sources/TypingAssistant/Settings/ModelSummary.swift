@@ -99,7 +99,7 @@ extension SettingsModel {
       let split =
         task.routes.contains { !followsTask($0) }
         || (isTranslation && usesApple.count == 2 && name(first) != name(second))
-      result.pickerLabel = split ? Localized("โมเดลหลัก", "Task model").s : languages
+      result.pickerLabel = split ? Localized("โมเดลหลัก", "Main model").s : languages
       if split {
         result.lines = task.routes.map { .init($0.languageLabel, name($0)) }
       }
@@ -162,8 +162,8 @@ extension SettingsModel {
           result.note =
             standard.contains(.missing)
             ? Localized(
-              "ยังขาดชุดภาษาของ Apple Translation ขอชุดภาษาได้ในหน้าโมเดลในเครื่อง",
-              "Apple Translation needs language packs. Request them in Local Models."
+              "ยังขาดชุดภาษาของ Apple Translation ดาวน์โหลดได้ในหน้าโมเดลในเครื่อง",
+              "Apple Translation needs language packs. Download them in Local Models."
             ).s
             : Localized(
               "Apple Translation ไม่รองรับบางคู่ภาษา ดูทางเลือกในหน้าโมเดลในเครื่อง",
