@@ -1504,9 +1504,24 @@ extension TextAccess {
     guard recheckSelection(selection) else { return .stale }
     contextChanged()
     let token = generation
+    let result = Self.keepingEdges(of: selection.text, around: result)
     return await replace(selection.snapshot, with: result, token: token) { _ in
       self.recheckSelection(selection) && self.isCurrent(token) && eligible()
     }
+  }
+
+  /// Models drop the indentation and the line break around a selected paragraph.
+  static func keepingEdges(of source: String, around result: String) -> String {
+    func edges(_ text: String) -> (leading: Substring, core: Substring, trailing: Substring) {
+      let scalars = text.unicodeScalars
+      let start = scalars.firstIndex { !$0.properties.isWhitespace } ?? scalars.endIndex
+      let end =
+        scalars.lastIndex { !$0.properties.isWhitespace }.map(scalars.index(after:)) ?? start
+      return (text[..<start], text[start..<end], text[end...])
+    }
+    let (source, result) = (edges(source), edges(result))
+    guard !source.core.isEmpty else { return String(result.core) }
+    return String(source.leading + result.core + source.trailing)
   }
 
   /// Restores the exact original of the latest Replacement from RAM, whoever issued it.

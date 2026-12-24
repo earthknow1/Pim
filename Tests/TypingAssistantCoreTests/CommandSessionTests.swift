@@ -5854,3 +5854,24 @@ func onlyRealInputStopsAWriteThatReachedTheField(action: ShortcutAction, event: 
     #expect(!h.session.isWriting)
   }
 }
+
+@Test(arguments: [
+  ("first\nsecond", "first\n", "result", "result\nsecond"),
+  ("  indented\r\nnext", "  indented\r\n", "result\n", "  result\r\nnext"),
+  ("a b c", "b", " result ", "a result c"),
+])
+@MainActor func aiReplacementKeepsTheWhitespaceAroundTheSelection(
+  text: String, selection: String, answer: String, expected: String
+) async {
+  let h = SessionHarness(text) { _, _, _ in answer }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText(selection)
+  await h.perform(.rewrite)
+  // Copy keeps the answer itself. A line break belongs to the document, not to the answer.
+  #expect(h.aiResult?.text == answer)
+  await h.session.replaceAIResult()
+  #expect(h.text == expected)
+  await h.perform(.undo)
+  #expect(h.text == text)
+}
