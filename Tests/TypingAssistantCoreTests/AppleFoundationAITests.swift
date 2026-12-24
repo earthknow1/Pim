@@ -52,8 +52,23 @@ import Testing
   }
 }
 
+@Test @MainActor func rewriteKeepsAShortAnswerToOneRepetitiveLine() async throws {
+  var parts: [String] = []
+  let service = makeTestAIService(
+    fmAvailable: { true },
+    fmRewrite: { part in
+      parts.append(part)
+      try AppleFoundationAI.checkRewrite("I will do it.", of: part, expected: nil)
+      return "I will do it."
+    })
+  let text = "ok ok ok ok ok ok ok ok ok ok I will do it I will do it I will do it"
+  #expect(try await service.process(.rewrite, text: text) == "I will do it.")
+  #expect(parts == [text])
+}
+
 @Test(arguments: [
   ("Hi team, could you please send me the final report?", "Send the final report.", false),
+  ("Hahahahahahahahahahahaha", "Haha", false),
   ("เรียนคุณสมชาย\nรบกวนส่งรายงานให้ผมภายในวันศุกร์นี้ด้วยครับ ขอบคุณครับ", "เรียนคุณ", true),
   ("Hello Somchai,\nWe ship the order on Monday. Call me first.", "Dear Som,", true),
   ("Hi John,", "Hi", false),
