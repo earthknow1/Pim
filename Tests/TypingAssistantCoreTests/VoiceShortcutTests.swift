@@ -208,6 +208,19 @@ func voiceShortcutTypingOrReturnForwardsAndRejectsLateWrites(
   #expect(keyboard.actions == [.start, .stop])
 }
 
+@Test @MainActor func voiceShortcutReleasesItsKeyAfterAMissedKeyUp() async {
+  var shortcuts = VoiceShortcuts()
+  shortcuts.single = Shortcut(key: 49, flags: .maskAlternate)
+  let keyboard = VoiceKeyboard(shortcuts: shortcuts)
+  #expect(!keyboard.send(.keyDown, 49, .maskAlternate))
+  keyboard.secure.withLock { $0 = true }
+  #expect(keyboard.send(.keyUp, 49, .maskAlternate))
+  keyboard.secure.withLock { $0 = false }
+  #expect(keyboard.send(.keyDown, 49))
+  #expect(keyboard.send(.keyDown, 49, repeated: true))
+  #expect(keyboard.send(.keyUp, 49))
+}
+
 @Test(arguments: [CGKeyCode(61), 62]) @MainActor
 func voiceShortcutRightModifierDoubleTapDoesNotCaptureOtherKeys(key: CGKeyCode) async {
   var shortcuts = VoiceShortcuts()

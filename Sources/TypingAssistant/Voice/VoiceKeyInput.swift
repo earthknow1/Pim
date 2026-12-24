@@ -57,6 +57,8 @@ struct VoiceKeyInput: Sendable {
       return (release(key, now: now), captured)
     }
     if type == .keyDown {
+      // The key-up can be missed while Pim is paused or Secure Input is on.
+      if !isRepeat, capturedKey == key { capturedKey = nil }
       if listening, capturedKey != key, isPlainEdit(key, flags: flags) {
         if phase == .handsFree { pressed = nil }
         return (.send(.edit), false)
