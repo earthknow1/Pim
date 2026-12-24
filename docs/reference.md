@@ -1,6 +1,6 @@
 # คู่มืออ้างอิง Pim
 
-ดู [การติดตั้งและวิธีใช้](../README.md) สำหรับปุ่มลัด การเปิด AI Mode และการเลือกโมเดล.
+ดู [คู่มือใช้งาน](guide.md) สำหรับการติดตั้ง ปุ่มลัด การเปิด AI Mode และการเลือกโมเดล.
 
 ## Hotkey และ Settings
 
@@ -160,7 +160,6 @@ python3 scripts/model-pack-digest.py "$models/Gemma-4-E2B-IT-ANE.pimmodel"
 กำหนด `TA_EVALUATE_MODE=apple` หรือ `TA_EVALUATE_MODE=recommended` เพื่อทดสอบตามโหมดใน Settings โดยใช้ค่าตั้งแยกจากแอปจริง.
 หากไม่กำหนด ตัวทดสอบจะเลือก ChindaMT 4B GGUF สำหรับแปลไทยกับอังกฤษ และ Gemma 4 E2B ANE สำหรับเกลาตามรุ่นที่มีอยู่ โดยใช้ Apple กับงานที่ไม่มีรุ่นดังกล่าว.
 ตัวทดสอบปิดเส้นทางสำรองที่อาจขอติดตั้งชุดภาษา Apple ระหว่างทดสอบ และไม่ได้วัดเวลา OCR หรือหน้าต่าง.
-หากต้องการวัดภาพจากหน้าจอให้ใช้[ชุดภาพยาว](evals/long-screenshots-2026-12-14/).
 แอปปกติไม่บันทึกข้อความ ส่วนตัวทดสอบนี้เขียนคำตอบและเวลาลงไฟล์ที่ผู้ทดสอบกำหนด จึงควรใช้เฉพาะข้อมูลที่สร้างเพื่อทดสอบหรือได้รับอนุญาต.
 
 ```sh
@@ -209,7 +208,7 @@ swift test --no-parallel --filter evaluateOnDeviceText
 
 ## Build และตรวจสอบ
 
-ทำตาม [ขั้นตอน build](../README.md#build-จาก-source) แล้วใช้ `sh scripts/test-local.sh` บนเครื่องทำงาน.
+ทำตาม [ขั้นตอน build](guide.md#build-จาก-source) แล้วใช้ `sh scripts/test-local.sh` บนเครื่องทำงาน.
 ใช้ [GitHub Actions หรือ Grok Cloud](../scripts/README.md) เพื่อทดสอบ Swift และหน้าต่างจริงบน macOS แยก เพราะชุดเต็มอาจเปลี่ยนโฟกัสและภาษาคีย์บอร์ด.
 ใช้ `sh scripts/release.sh --verify` เพื่อตรวจแอปที่ติดตั้งกับ HEAD รวมถึง Accessibility และ event tap.
 ดู [การตรวจหน้าต่าง AI และโมเดลในเครื่อง](verification/ai-panels-and-local-models.md) สำหรับกรณีขนาดมาตรฐานและปุ่มขยาย การตรวจคำแปล และคืนพื้นที่.
