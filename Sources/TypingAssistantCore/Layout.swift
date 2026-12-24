@@ -127,8 +127,11 @@ public enum Keyboard {
     -> [TAKeyMapping]
   {
     var mapping: [Unicode.Scalar: String] = [" ": " "]
+    // JIS keyboards have ¥ and _ keys and no key 50, whose entries would hide real keys.
+    let isJIS = KBGetLayoutType(Int16(truncatingIfNeeded: keyboardType)) == UInt32(kKeyboardJIS)
+    let keys = Array(UInt16(0)...UInt16(49)) + (isJIS ? [93, 94] : [50])
     for shift in [false, true] {
-      for key in UInt16(0)...UInt16(50) {
+      for key in keys {
         guard let before = character(key, shift: shift, data: source, keyboardType: keyboardType),
           before.unicodeScalars.count == 1,
           let scalar = before.unicodeScalars.first,
@@ -137,7 +140,8 @@ public enum Keyboard {
           !after.isEmpty,
           !after.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { continue }
-        mapping[scalar] = after
+        // ABC types `0` with and without Shift on JIS. The key without Shift comes first.
+        if mapping[scalar] == nil { mapping[scalar] = after }
       }
     }
     return mapping.compactMap { scalar, text in
