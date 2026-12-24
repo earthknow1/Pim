@@ -157,7 +157,11 @@ impl Result {
 pub unsafe extern "C" fn ta_engine_new(english: View, thai: View, words: View) -> *mut Engine {
     guarded(|| {
         // SAFETY: each borrowed input obeys the ABI view contract.
-        let engine = unsafe { Engine::new(bytes(english)?, bytes(thai)?, text(words)?) };
+        let engine = match unsafe { (bytes(english), bytes(thai), text(words)) } {
+            (Some(english), Some(thai), Some(words)) => Engine::new(english, thai, words),
+            // Unreadable data stops Auto and Suggest. Manual conversion needs no data.
+            _ => Engine::new(&[], &[], ""),
+        };
         Some(Box::into_raw(Box::new(engine)))
     })
     .unwrap_or(ptr::null_mut())
