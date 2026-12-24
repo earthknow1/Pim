@@ -891,7 +891,8 @@ struct SettingsItem: Identifiable {
       let essentials: [SettingsItem] = [
         .init(
           id: .auto, title: S.autoFix.s, detail: S.autoFixSummary.s,
-          help: S.autoFixDetail.s, keywords: ["Manual", "Auto", S.autoFix.en, S.autoFix.th]),
+          help: S.autoFixDetail.s,
+          keywords: ["Manual", "Auto", "Auto-correct", S.autoFix.en, S.autoFix.th]),
         .init(
           id: .shortcuts, title: S.shortcuts.s, keywords: [S.openShortcuts.s]),
         .init(
