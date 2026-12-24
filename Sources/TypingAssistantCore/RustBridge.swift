@@ -96,10 +96,6 @@ private final class RustEngineHandle: @unchecked Sendable {
 }
 
 extension LayoutDetection {
-  nonisolated static let resourceBundle =
-    Bundle.main.url(forResource: "TypingAssistant_TypingAssistantCore", withExtension: "bundle")
-    .flatMap(Bundle.init(url:)) ?? Bundle.module
-
   private static let handle = RustEngineHandle(
     english: resource("layout-english", extension: "lm"),
     thai: resource("layout-thai", extension: "lm"),

@@ -2,7 +2,8 @@
 """Check that a built Pim carries its licence notices and no path from the Mac that built it.
 
 usage: check-bundle.py [Pim.app]
-Without an app, only check that the notices were reviewed for every pinned version.
+Without an app, only check that the notices were reviewed for every pinned version, and that
+the Swift sources use nothing that compiles the build folder into the app.
 """
 
 import os
@@ -16,6 +17,8 @@ NOTICES = "THIRD_PARTY_NOTICES.md"
 PINNED = ("build-langslip.sh", "build-local-model.sh", "build-voice.sh")
 PIN = re.compile(r"^(?:revision|version|sha256|hash)=(\S+)$", re.M)
 CRATE = re.compile(r'^name = "(.+)"\nversion = "(.+)"\nsource = ', re.M)
+# Some SwiftPM versions build the first one with the build folder's path; the second is a path.
+BUILD_PATH = re.compile(r"\bBundle\.module\b|#filePath\b")
 HOME = rb"/(?:Users|home)/[^/\x00-\x1f]+/"
 MLX = Path("Contents/Frameworks/libmlx.dylib")
 # Apple's build server left its own path in the pinned MLX wheel.
@@ -40,6 +43,16 @@ def pin_errors(root=ROOT):
                 f"{pin}: pinned but not in Resources/{NOTICES};"
                 " read the licences of that version, then update the notices"
             )
+
+
+def source_errors(root=ROOT):
+    for file in sorted((root / "Sources").rglob("*.swift")):
+        for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
+            if match := BUILD_PATH.search(line):
+                yield (
+                    f"{file.relative_to(root)}:{number}: {match[0]} can put the build folder into"
+                    " the app; see LayoutDetection.resourceBundle"
+                )
 
 
 def same_bytes(first, second):
@@ -82,7 +95,7 @@ def path_errors(app, root=ROOT):
 def main(arguments):
     if len(arguments) > 1:
         sys.exit(__doc__)
-    errors = list(pin_errors())
+    errors = [*pin_errors(), *source_errors()]
     if arguments:
         app = Path(arguments[0])
         if not (app / "Contents").is_dir():

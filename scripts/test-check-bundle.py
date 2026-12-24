@@ -10,6 +10,7 @@ checker = runpy.run_path(Path(__file__).with_name("check-bundle.py"))
 pin_errors = checker["pin_errors"]
 notice_errors = checker["notice_errors"]
 path_errors = checker["path_errors"]
+source_errors = checker["source_errors"]
 
 
 class BundleTests(unittest.TestCase):
@@ -42,6 +43,7 @@ class BundleTests(unittest.TestCase):
     def errors(self):
         return [
             *pin_errors(self.root),
+            *source_errors(self.root),
             *notice_errors(self.app, self.root),
             *path_errors(self.app, self.root),
         ]
@@ -102,6 +104,12 @@ class BundleTests(unittest.TestCase):
             self.root, "Cargo.lock",
             '[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry"\n')
         self.assert_only("serde 1.0.0")
+
+    def test_rejects_sources_that_compile_in_the_build_folder(self):
+        for code in ("let bundle = found ?? Bundle.module", "let root = #filePath"):
+            with self.subTest(code=code):
+                self.write(self.root, "Sources/Core/A.swift", f"import Foundation\n{code}\n")
+                self.assert_only("Sources/Core/A.swift:2", "build folder")
 
     def test_rejects_a_script_without_pins(self):
         self.write(self.root, "scripts/build-voice.sh", "echo\n")
