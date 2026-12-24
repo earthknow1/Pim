@@ -303,6 +303,7 @@ import os
     }
   }
   var onInvalidate: @MainActor () -> Void = {}
+  var onAccessLost: @MainActor () -> Void = {}
   var isWriting: @MainActor () -> Bool = { false }
 
   private nonisolated let stateLock: OSAllocatedUnfairLock<TapState>
@@ -310,6 +311,7 @@ import os
   private let isOwnAppFrontmost: @MainActor () -> Bool
   private let voiceShortcuts: @MainActor () -> VoiceShortcuts?
   private nonisolated let secureInputEnabled: @Sendable () -> Bool
+  private nonisolated let mayRunTap: @Sendable () -> Bool
   private let readCapsLock: @MainActor () -> Bool
   private let keyboardID: @MainActor () -> String?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
@@ -359,6 +361,7 @@ import os
       CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
     },
     keyboardID: @escaping @MainActor () -> String? = { Keyboard.currentID },
+    mayRunTap: @escaping @Sendable () -> Bool = { InputMonitor.mayRunActiveTap() },
     restoreCapsLock: @escaping @Sendable (Bool) -> Void = { enabled in
       DispatchQueue.global(qos: .userInteractive).async { CapsLockDelay.restoreLock(enabled) }
     }
@@ -368,6 +371,7 @@ import os
     self.voiceShortcuts = voiceShortcuts
     self.readCapsLock = readCapsLock
     self.keyboardID = keyboardID
+    self.mayRunTap = mayRunTap
     self.restoreCapsLock = restoreCapsLock
     stateLock = OSAllocatedUnfairLock(initialState: TapState())
     refreshState(resetCapsLock: true)
@@ -485,6 +489,19 @@ import os
     return started
   }
 
+  /// Asks the window server, which knows about a revoke while `AXIsProcessTrusted` can still say
+  /// yes. The probe matches no real event and is removed at once.
+  nonisolated static func mayRunActiveTap() -> Bool {
+    guard AXIsProcessTrusted(),
+      let probe = CGEvent.tapCreate(
+        tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
+        eventsOfInterest: 1 << CGEventType.null.rawValue,
+        callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil)
+    else { return false }
+    CFMachPortInvalidate(probe)
+    return true
+  }
+
   func stop() {
     Self.teardownTap(tapLock: tapLock)
     resetDeliveries()
@@ -535,6 +552,10 @@ import os
         $0.pendingQuickPaste = false
       }
       enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
+      guard mayRunTap() else {
+        DispatchQueue.main.async { [weak self] in self?.onAccessLost() }
+        return pass
+      }
       tapLock.withLock { resources in
         if let resources { CGEvent.tapEnable(tap: resources.tap, enable: true) }
       }

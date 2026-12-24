@@ -3,18 +3,27 @@ import ApplicationServices
 import Carbon
 import OSLog
 import TypingAssistantCore
+import notify
 
 @MainActor struct InputRecovery {
   enum Trigger { case request, poll }
   private var wasTrusted = false
 
+  /// `AXIsProcessTrusted` can stay true after a revoke, so a new grant may not look like a change.
+  mutating func retryOnNextPoll() { wasTrusted = false }
+
   mutating func enable(
     _ input: InputMonitor, on trigger: Trigger, trusted: @autoclosure () -> Bool,
-    running: @autoclosure () -> Bool, bundle: @autoclosure () -> String?, start: () -> Bool
+    running: @autoclosure () -> Bool, bundle: @autoclosure () -> String?, start: () -> Bool,
+    stop: () -> Void
   ) -> String? {
     if trigger == .poll {
       let previous = wasTrusted
       wasTrusted = trusted()
+      if !wasTrusted, running() {
+        stop()
+        return S.needsAccessibility.s
+      }
       guard !previous, wasTrusted, !input.paused, !running() else { return nil }
     }
 
@@ -320,6 +329,17 @@ import TypingAssistantCore
     }
     input.trackPendingInput(for: commands)
     input.isWriting = { [weak self] in self?.session.isWriting == true }
+    input.onAccessLost = { [weak self] in self?.checkAccess(knownLost: true) }
+    // macOS posts this after a privacy permission of any app changed. It is not documented, so
+    // the one-second poll still checks too.
+    var token: Int32 = 0
+    notify_register_dispatch("com.apple.tcc.access.changed", &token, .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.checkAccess() }
+      // The window server can learn about the change a little later.
+      for delay in [0.5, 2, 5] {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self?.checkAccess() }
+      }
+    }
     input.onTyping = { [weak self] text, layout, mode in
       guard let self, !input.suspended, ownAppIsFrontmost == false else { return }
       voice.invalidateUndo()
@@ -972,12 +992,27 @@ import TypingAssistantCore
     guard
       let status = recovery.enable(
         input, on: trigger, trusted: AXIsProcessTrusted(), running: input.isRunning,
-        bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, start: input.start)
+        bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, start: input.start,
+        stop: stopInput)
     else { return "" }
     appKeyboard.start(in: input.activeBundle)
     relabelMenu()
     logLifecycle()
     return status
+  }
+
+  private func checkAccess(knownLost: Bool = false) {
+    recovery.retryOnNextPoll()
+    guard knownLost || (input.isRunning && !InputMonitor.mayRunActiveTap()) else { return }
+    stopInput()
+    relabelMenu()
+    logLifecycle()
+  }
+
+  /// Without the permission, a running event tap holds up every key and click on the Mac.
+  private func stopInput() {
+    input.stop()
+    cancelScreenCapture()
   }
 
   private func logLifecycle() {
