@@ -284,6 +284,25 @@ func aCopyLimitedToThisMacStaysLimitedAfterTheFix(hostOnly: Bool) async {
   }
 }
 
+@Test @MainActor func aCopyMadeInAnotherAppSurvivesAFixThatFoundNothing() async throws {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  #expect(harness.pasteboard.writeString("previous clipboard"))
+  harness.onCopyAttempt = { [unowned harness] in
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(40))
+      harness.frontmost = 42_425
+      try? await Task.sleep(for: .milliseconds(80))
+      harness.pasteboard.clearContents()
+      harness.pasteboard.setString("copied in the next app", forType: .string)
+    }
+  }
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(harness.pasteboard.copiedString() == "copied in the next app")
+  #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
+}
+
 @Test @MainActor func aSlowAppNeverPastesTheClipboardFromBeforeTheFix() async throws {
   let harness = CompatibilityHarness()
   harness.focusAvailable = false
@@ -435,6 +454,7 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
 @MainActor
 final class CompatibilityHarness {
   let pid: pid_t = 42_424
+  var frontmost: pid_t?
   var element = AXUIElementCreateApplication(811_004)
   let pasteboard = MemoryCompatibilityPasteboard()
   var fallbackSelection: String?
@@ -468,7 +488,7 @@ final class CompatibilityHarness {
       secureInputEnabled: { [unowned self] in self.secureInput },
       frontmostPID: { [unowned self] in
         self.onPIDRead()
-        return self.pid
+        return self.frontmost ?? self.pid
       },
       focusedElement: { [unowned self] _ in
         self.focusReads += 1

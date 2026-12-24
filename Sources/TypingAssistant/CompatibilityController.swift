@@ -210,7 +210,7 @@ extension NSPasteboard: CompatibilityPasteboard {
     guard post(key: 8, pid: pid, ifUnchangedSince: beforeCount) else {
       return pasteboard.changeCount == beforeCount ? .unavailable : .stale
     }
-    await waitForCopy(after: beforeCount)
+    let fromTarget = await waitForCopy(after: beforeCount, pid: pid)
     let copyTime = copyStarted.duration(to: .now)
     let copiedCount = pasteboard.changeCount
     if copiedCount == beforeCount {
@@ -218,6 +218,9 @@ extension NSPasteboard: CompatibilityPasteboard {
     }
     // Multiple owners during Copy make the selection and the restore target ambiguous.
     guard copiedCount == beforeCount &+ 1 else { return .stale }
+    // After an app switch the first change can be a copy that the user made there. Keep it, even
+    // if that leaves a very late copy of ours on the clipboard.
+    guard fromTarget else { return .stale }
     ownedCount = copiedCount
     let source = pasteboard.copiedString()
     guard stillCurrent(source) else { return .stale }
@@ -284,14 +287,17 @@ extension NSPasteboard: CompatibilityPasteboard {
       && !environment.secureInputEnabled()
   }
 
-  private func waitForCopy(after count: Int) async {
-    guard pasteboard.changeCount == count else { return }
+  /// Whether the target app was still in front when the clipboard changed.
+  private func waitForCopy(after count: Int, pid: pid_t) async -> Bool {
+    guard pasteboard.changeCount == count else { return true }
     // Some editors commit a queued Copy after 250 ms, even when focus already reads back.
     let deadline = ContinuousClock.now.advanced(by: .milliseconds(600))
     // One non-cancelling polling task lets us restore the clipboard even after cancellation.
-    await Task { @MainActor [self] in
+    return await Task { @MainActor [self] in
+      var inFront = true
       var milliseconds = 2
       while pasteboard.changeCount == count, ContinuousClock.now < deadline {
+        if environment.frontmostPID() != pid { inFront = false }
         try? await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(milliseconds))))
         milliseconds =
           switch milliseconds {
@@ -300,6 +306,7 @@ extension NSPasteboard: CompatibilityPasteboard {
           default: 10
           }
       }
+      return inFront
     }.value
   }
 
