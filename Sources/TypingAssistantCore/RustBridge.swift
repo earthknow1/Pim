@@ -168,7 +168,7 @@ extension LayoutDetection {
     before text: String, truncated: Bool, activeLayout: KeyboardLayout? = nil
   ) -> ConversionSpan? {
     query(
-      ta_conversion_span, text: text,
+      ta_conversion_span, text: typedQuotes(text),
       options: options(truncated: truncated, activeLayout: activeLayout)
     ) { result in
       RustText.range(result).map { ConversionSpan(range: $0, extended: result.flags & 2 != 0) }

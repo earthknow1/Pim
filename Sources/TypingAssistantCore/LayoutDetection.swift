@@ -33,12 +33,20 @@ public struct ConversionSpan: Equatable, Sendable {
     if isSelection && text.unicodeScalars.contains(where: { $0.value == 0xFFFC }) { return nil }
     let layout = KeyboardLayout.inferred(for: text, activeKeyboardID: activeKeyboardID)
     if let converted = Keyboard.convert(
-      text, from: layout, preservingSelectionLiterals: preservingLiterals && isSelection)
+      layout == .english ? typedQuotes(text) : text, from: layout,
+      preservingSelectionLiterals: preservingLiterals && isSelection)
     {
       guard converted != text else { return nil }
       return (converted, layout)
     }
     return isSelection ? repairMixedSelection(text) : nil
+  }
+
+  /// macOS smart quotes replace the typed `'`, the key for ง, with a curly quote. Both are one
+  /// UTF-16 unit, so ranges stay valid. Curly double quotes stay: `"` alone does not tell a
+  /// real quotation from a mistyped key.
+  static func typedQuotes(_ text: String) -> String {
+    text.replacing("‘", with: "'").replacing("’", with: "'")
   }
 }
 
