@@ -1697,8 +1697,9 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   var starts = 0
   var refused = false
   var works = true
+  var trusted = true
   func recover(_ trigger: InputRecovery.Trigger) -> String? {
-    recovery.enable(monitor, on: trigger, trusted: true, running: running, bundle: nil) {
+    recovery.enable(monitor, on: trigger, trusted: trusted, running: running, bundle: nil) {
       starts += 1
       running = works && !refused
       return !refused
@@ -1755,6 +1756,28 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   #expect(recover(.request) == S.ready.s)
   #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
   #expect(starts == 9)
+
+  // Neither a long time without permission nor a long pause uses up the new start.
+  running = false
+  trusted = false
+  #expect((0..<5).allSatisfy { _ in recover(.poll) == nil })
+  trusted = true
+  #expect(recover(.poll) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 11)
+  monitor.paused = true
+  #expect(pollAfterItEnds() == [nil, nil, nil, nil])
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 13)
+
+  // Try again after a failed start gives a new one too.
+  refused = true
+  #expect(pollAfterItEnds() == [nil, S.stopped.s, nil, nil])
+  refused = false
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 16)
 }
 
 @Test @MainActor func resumeRestoresCapsLockChangedWhilePaused() async throws {

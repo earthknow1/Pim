@@ -7,7 +7,7 @@ import TypingAssistantCore
 @MainActor struct InputRecovery {
   enum Trigger { case request, poll }
   private var wasTrusted = false
-  /// Polls in a row that found no working listener.
+  /// Polls in a row that found no working listener although Pim should hear the keys.
   private var missedPolls = 0
 
   mutating func enable(
@@ -18,11 +18,15 @@ import TypingAssistantCore
       let previous = wasTrusted
       wasTrusted = trusted()
       let runs = running()
-      missedPolls = runs ? 0 : missedPolls + 1
+      // Time without permission or on pause must not use up the one new start.
+      let expected = previous && wasTrusted && !input.paused
+      missedPolls = runs || !expected ? 0 : missedPolls + 1
       // macOS can end a listener without telling Pim, but one that was only slow comes back by
       // itself. Try only once, so that a start that does not help is not repeated every second.
       let ended = missedPolls == 2
       guard wasTrusted, !input.paused, !runs, !previous || ended else { return nil }
+    } else {
+      missedPolls = 0
     }
 
     let bundle = bundle()
