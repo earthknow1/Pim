@@ -925,7 +925,7 @@ import os
   private func deliverTyping(_ event: CGEvent, mode: String) {
     // Unsupported layouts and empty translations still consume their place in the queue.
     defer { if pendingTypingUnits == 0 { onTypingQueueDrained() } }
-    guard let layout = Keyboard.currentID.flatMap(KeyboardLayout.init(rawValue:)) else { return }
+    guard let layout = Keyboard.currentID.flatMap(KeyboardLayout.init(sourceID:)) else { return }
     let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags
     let translated =

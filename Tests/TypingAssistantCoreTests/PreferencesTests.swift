@@ -1626,7 +1626,7 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
 
 @Test(arguments: [false, true]) @MainActor
 func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: Bool) async throws {
-  let layout = try #require(KeyboardLayout(rawValue: Keyboard.currentID ?? ""))
+  let layout = try #require(Keyboard.currentID.flatMap(KeyboardLayout.init(sourceID:)))
   let monitor = simulatedInputMonitor()
   var captured: [(text: String, layout: KeyboardLayout)] = []
   monitor.onTyping = { text, capturedLayout, _ in

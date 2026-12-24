@@ -2,11 +2,22 @@ import CTypingAssistantRust
 import Carbon
 import Foundation
 
+/// The raw values are also stored in app rules, whichever equal layout is installed.
 public enum KeyboardLayout: String, Sendable {
   case english = "com.apple.keylayout.ABC"
   case thai = "com.apple.keylayout.Thai"
 
   public var opposite: Self { self == .english ? .thai : .english }
+
+  /// U.S. and Canadian type the same as ABC on every key. No other Apple layout does.
+  public init?(sourceID: String) {
+    switch sourceID {
+    case Self.english.rawValue, "com.apple.keylayout.US", "com.apple.keylayout.Canadian":
+      self = .english
+    case Self.thai.rawValue: self = .thai
+    default: return nil
+    }
+  }
 }
 
 public struct TypingRun {
@@ -37,20 +48,53 @@ public enum Keyboard {
     return id(current)
   }
 
+  /// Selects this source, or an equal one when the person has removed it since.
   public static func select(_ id: String) -> Bool {
-    if let source = source(for: id), TISSelectInputSource(source) == noErr { return true }
-    cache.reset()
-    guard let source = source(for: id) else { return false }
+    let sources = enabledSources()
+    let target = enabledSource(
+      restoring: id, enabled: sources.compactMap(self.id), lastLatin: lastLatinID)
+    guard let source = sources.first(where: { self.id($0) == target }) else { return false }
     return TISSelectInputSource(source) == noErr
   }
 
-  private static func source(for id: String) -> TISInputSource? {
-    if let layout = KeyboardLayout(rawValue: id) {
-      return cache.layouts(for: UInt32(LMGetKbdType()), load: loadLayouts)[layout]?.source
+  /// The source to switch to for a layout: the enabled one that the person used last.
+  public static func sourceID(for layout: KeyboardLayout) -> String {
+    enabledSource(
+      for: layout, enabled: enabledSources().compactMap(id), lastLatin: lastLatinID)
+      ?? layout.rawValue
+  }
+
+  /// The name that System Settings shows for that source.
+  public static func name(of layout: KeyboardLayout) -> String? {
+    let target = sourceID(for: layout)
+    return enabledSources().first { id($0) == target }
+      .flatMap { string($0, kTISPropertyLocalizedName) }
+  }
+
+  static func enabledSource(
+    for layout: KeyboardLayout, enabled: [String], lastLatin: String?
+  ) -> String? {
+    let equal = enabled.filter { KeyboardLayout(sourceID: $0) == layout }
+    return equal.first { $0 == lastLatin } ?? equal.first
+  }
+
+  static func enabledSource(
+    restoring id: String, enabled: [String], lastLatin: String?
+  ) -> String? {
+    if enabled.contains(id) { return id }
+    return KeyboardLayout(sourceID: id).flatMap {
+      enabledSource(for: $0, enabled: enabled, lastLatin: lastLatin)
     }
-    // Per-app keyboard preferences may restore a source outside the two conversion layouts.
-    return (TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource])?
-      .first { self.id($0) == id }
+  }
+
+  /// macOS remembers the Latin layout used last, also from before Pim started.
+  private static var lastLatinID: String? {
+    TISCopyCurrentASCIICapableKeyboardLayoutInputSource().map { $0.takeRetainedValue() }
+      .flatMap(id)
+  }
+
+  private static func enabledSources() -> [TISInputSource] {
+    TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] ?? []
   }
 
   public static func convert(
@@ -61,7 +105,7 @@ public enum Keyboard {
       text, mapping: mapping, preservingLiterals: preservingSelectionLiterals)
   }
 
-  typealias InstalledLayout = (source: TISInputSource, data: CFData)
+  typealias InstalledLayout = CFData
 
   @MainActor struct LayoutCache {
     private var keyboardType: UInt32?
@@ -88,7 +132,7 @@ public enum Keyboard {
       load: () -> [KeyboardLayout: InstalledLayout]
     ) -> [TAKeyMapping]? {
       let installed = layouts(for: keyboardType, requiring: [layout, layout.opposite], load: load)
-      guard let source = installed[layout]?.data, let target = installed[layout.opposite]?.data
+      guard let source = installed[layout], let target = installed[layout.opposite]
       else { return nil }
       if let cached = mappings[layout] { return cached }
       let entries = Keyboard.makeMapping(from: source, to: target, keyboardType: keyboardType)
@@ -103,10 +147,10 @@ public enum Keyboard {
     let sources = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource]
     var installed: [KeyboardLayout: InstalledLayout] = [:]
     for source in sources ?? [] {
-      guard let layout = id(source).flatMap(KeyboardLayout.init(rawValue:)),
+      guard let layout = id(source).flatMap(KeyboardLayout.init(sourceID:)),
         let data = layoutData(source)
       else { continue }
-      installed[layout] = (source, data)
+      installed[layout] = data
     }
     return installed
   }
@@ -155,9 +199,11 @@ public enum Keyboard {
   }
 
   private static func id(_ source: TISInputSource) -> String? {
-    guard let pointer = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else {
-      return nil
-    }
+    string(source, kTISPropertyInputSourceID)
+  }
+
+  private static func string(_ source: TISInputSource, _ property: CFString) -> String? {
+    guard let pointer = TISGetInputSourceProperty(source, property) else { return nil }
     return Unmanaged<CFString>.fromOpaque(pointer).takeUnretainedValue() as String
   }
 
@@ -168,7 +214,7 @@ public enum Keyboard {
   ) -> String? {
     let keyboardType = UInt32(LMGetKbdType())
     let layouts = cache.layouts(for: keyboardType, requiring: [layout], load: loadLayouts)
-    guard let data = layouts[layout]?.data else { return nil }
+    guard let data = layouts[layout] else { return nil }
     return character(
       keyCode, shift: shift, capsLock: capsLock, data: data, keyboardType: keyboardType)
   }

@@ -213,7 +213,8 @@ extension NSPasteboard: CompatibilityPasteboard {
     else { return .unconvertibleSelection }
     let result = converted.text
     let targetKeyboard =
-      settings.switchesKeyboardForManual ? converted.sourceLayout?.opposite.rawValue : nil
+      settings.switchesKeyboardForManual
+      ? converted.sourceLayout.map { Keyboard.sourceID(for: $0.opposite) } : nil
     guard Command.acceptsReplacement(result) else { return .failed }
     guard selectionFallbackIsCurrent(token, pid: pid), pasteboard.changeCount == copiedCount
     else { return .stale }

@@ -1142,7 +1142,7 @@ extension TextAccess {
 
   private var canAutoCorrect: Bool {
     pendingTypingUnits() == 0 && !hasPendingAutoInterruption()
-      && KeyboardLayout(rawValue: field.keyboardID) != nil
+      && KeyboardLayout(sourceID: field.keyboardID) != nil
   }
 
   /// Automatic detection over the text before the Insertion point, read from the field now.
@@ -1360,7 +1360,7 @@ extension TextAccess {
       guard
         let span = LayoutDetection.conversionSpan(
           before: window.snapshot.text, truncated: window.truncated,
-          activeLayout: KeyboardLayout(rawValue: activeKeyboardID))
+          activeLayout: KeyboardLayout(sourceID: activeKeyboardID))
       else { return .nothingToConvert }
       extended = span.extended
       let range = NSRange(
@@ -1672,7 +1672,7 @@ extension TextAccess {
     recordChange(
       before: snapshot.text, after: after, keyboard: originalKeyboard,
       repeatAction: source.layoutWrite?.canContinue == true && !selection.moved ? .undo : nil)
-    if let keyboard { _ = field.selectKeyboard(keyboard.rawValue) }
+    if let keyboard { _ = field.selectKeyboard(Keyboard.sourceID(for: keyboard)) }
     return .replaced
   }
 
