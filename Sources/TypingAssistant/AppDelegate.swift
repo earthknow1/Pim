@@ -552,9 +552,12 @@ import notify
     input.activateApp(enabled: enabled, bundle: bundle)
     voice.interrupt()
     cancelScreenCapture()
-    if !enabled || !Preferences.aiEnabled() {
+    if !Preferences.aiEnabled() {
       quickActions.hide()
+    } else if !enabled {
+      quickActions.setAside(stoppingWork: true)
     } else {
+      quickActions.bringBack()
       quickActions.targetChanged()
     }
     refreshModeMenu()

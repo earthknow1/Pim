@@ -471,11 +471,17 @@ extension View {
     if runImmediately { model.run(action) }
   }
 
-  /// Clear the screen for a capture without losing the answer, in case the capture is cancelled.
-  func setAside() {
+  /// Clear the screen without losing the draft or answer, for a capture that can still be
+  /// cancelled or an app where the assistant is off.
+  func setAside(stoppingWork: Bool = false) {
+    guard !isSetAside else { return }
     guard isVisible, !isMenu else {
       hide()
       return
+    }
+    if stoppingWork {
+      model.beginPaste()
+      guard hasContent else { return hide() }
     }
     isSetAside = true
     keyboardMode = nil

@@ -776,6 +776,29 @@ func cancellingTheNextScreenshotReturnsTheEarlierAnswer(stillTranslating: Bool) 
   #expect(!window.isVisible && model.answer == nil)
 }
 
+@Test @MainActor func anUnfinishedScreenshotDoesNotComeBackAsAnEmptyPanel() async throws {
+  launchTestApp()
+  let image = try #require(NSBitmapImageRep(data: try sampleImage())?.cgImage)
+  let (started, start) = AsyncStream<Void>.makeStream()
+  let (gate, open) = AsyncStream<Void>.makeStream()
+  let model = QuickInputModel(
+    scanScreenshot: {
+      start.yield()
+      for await _ in gate { break }
+      return .init(image: $0, text: "Too late")
+    },
+    generate: { _, _, _ in .success(("คำแปล", "Local")) })
+  let window = QuickActionsWindow(model: model, panel: makeTestPanel())
+  defer { window.hide() }
+  window.translateScreenshot(image, anchor: try topCenterTestAnchor())
+  for await _ in started { break }
+  window.setAside(stoppingWork: true)
+  open.yield()
+  window.bringBack()
+  try await Task.sleep(for: .milliseconds(60))
+  #expect(!window.isVisible && !window.hasDraft)
+}
+
 @Test @MainActor func answerHoldingTheKeyboardStillLetsTheNextShortcutThrough() async throws {
   let restore = preserveDefaults(["shortcut.screenshot", "aiEnabled"])
   defer { restore() }
