@@ -197,6 +197,18 @@ import Testing
     }
   }
 
+  /// The app answers a focus query of this input step too late.
+  func withSlowFocus(_ work: () -> Void) {
+    FocusedElement.withInputBudget {
+      _ = FocusedElement.withTimeoutThresholds(command: .zero, input: .zero) {
+        FocusedElement.query(AXUIElementCreateApplication(999_993)) { .cannotComplete }
+      }
+      field.exposesContext = false
+      work()
+      field.exposesContext = true
+    }
+  }
+
   func waitUntil(_ ready: () -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(3))
     while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
@@ -5058,8 +5070,8 @@ func expiredUndoRecoversOnlyItsOwnArrowSelection(moved: Bool) async throws {
   #expect(h.text == (moved ? "x ไทย" : "prefix ไทยx"))
 }
 
-@Test(arguments: [false, true]) @MainActor
-func sessionAutoReadbackAfterTyping(beforePublication: Bool) async throws {
+@Test(arguments: [false, true], [nil, "key", "notice"]) @MainActor
+func sessionAutoReadbackAfterTyping(beforePublication: Bool, slow: String?) async throws {
   let h = SessionHarness("", method: .keyboard)
   defer { h.close() }
   var chunks = [String]()
@@ -5072,20 +5084,23 @@ func sessionAutoReadbackAfterTyping(beforePublication: Bool) async throws {
   h.type("wmp ", mode: "Auto")
   try await h.waitUntil { !chunks.isEmpty }
   func typeNextKey() {
-    h.session.typed("a", layout: .english, mode: "Auto", asynchronous: true)
+    let type = { h.session.typed("a", layout: .english, mode: "Auto", asynchronous: true) }
+    if slow == "key" { h.withSlowFocus(type) } else { type() }
   }
   if beforePublication { typeNextKey() }
   h.field.insert(try #require(chunks.first))
   h.field.insert("a")
   if !beforePublication { typeNextKey() }
-  h.session.textDidChange(valueChanged: true)
+  let notice = { h.session.textDidChange(valueChanged: true) }
+  if slow == "notice" { h.withSlowFocus(notice) } else { notice() }
   try await h.waitUntil { !h.events.isEmpty }
   #expect(chunks == ["ไทย "])
   #expect(h.text == "ไทย a")
   #expect(h.statuses == [CommandStatus.replaced.message])
   #expect(h.commands.hasUndo)
   #expect(!h.commands.canRepeatLayout)
-  #expect(h.commands.hasTypingRun)
+  // The key whose place could not be read starts no Typing run.
+  #expect(h.commands.hasTypingRun == (slow != "key"))
   #expect(h.keyboard == KeyboardLayout.thai.rawValue)
   h.field.useKeyboardTransport()
   await h.perform(.undo)
@@ -5625,6 +5640,53 @@ func dismissDuringSelectionLookupNeverStartsWork(action: ShortcutAction, selecte
   #expect(h.aiResult?.canReplace == false && !h.field.replacementStarted)
 }
 
+@Test(arguments: [
+  "Send the reports\nThen call me back.", "Send the reports\n\n\tThen call me back.",
+  "พรุ่งนี้เช้าผมจะส่งรายงานให้ครับ\nรบกวนช่วยตรวจให้ด้วยนะครับ",
+]) @MainActor
+func aLineAfterAFullChunkArrivesInAWebPage(answer: String) async {
+  let h = SessionHarness("source", method: .keyboard) { _, _, _ in answer }
+  defer { h.close() }
+  h.resultMode = .replaceWhenPossible
+  h.field.selectText("source")
+  h.field.keyboardEvents = { [unowned h] event in
+    guard event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters else {
+      return true
+    }
+    // Measured in Chrome 159 and WebKit: the line break counts as Return, its chunk is lost.
+    h.field.insert(text.first?.isNewline == true ? "\n" : text)
+    return true
+  }
+  await h.perform(.rewrite)
+  #expect(h.text == answer)
+  #expect(h.statuses.last == CommandStatus.replaced.message && h.commands.hasUndo)
+}
+
+@Test(arguments: [
+  ("first\nsource", "\nsource", "firstbetter"),
+  ("first\r\n\n\tsource\n", "\r\n\n\tsource\n", "firstbetter\n"),
+  ("first\n  source ", "\n  source ", "first  better "),
+]) @MainActor
+func aTypedAnswerLeavesOutTheLineBreakItsSelectionStartsWith(
+  text: String, selection: String, expected: String
+) async {
+  let h = SessionHarness(text, method: .keyboard) { _, _, _ in "better" }
+  defer { h.close() }
+  h.resultMode = .replaceWhenPossible
+  h.field.selectText(selection)
+  h.field.keyboardEvents = { [unowned h] event in
+    guard event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters else {
+      return true
+    }
+    // Measured in Chrome 159 and WebKit: the line break counts as Return, its chunk is lost.
+    h.field.insert(text.first?.isNewline == true ? "\n" : text)
+    return true
+  }
+  await h.perform(.rewrite)
+  #expect(h.text == expected)
+  #expect(h.statuses.last == CommandStatus.replaced.message && h.commands.hasUndo)
+}
+
 @Test(arguments: [AIResultMode.replaceWhenPossible, .suggestFirst]) @MainActor
 func unverifiedAIWriteLeavesOnlyOneCopyableAnswer(mode: AIResultMode) async {
   let h = SessionHarness("source") { _, _, _ in "answer" }
@@ -5807,4 +5869,206 @@ func retainedTranslationCanBeCopiedWhileRewriteIsDisabled(paused: Bool) async th
   #expect(h.notice == CommandStatus.failed.message)
   #expect(h.statuses == [CommandStatus.failed.message])
   #expect(h.text == "Draft spoken")
+}
+
+@Test(
+  arguments: [ShortcutAction.layout, .rewrite, .undo],
+  ["scroll", "focus", "shortcut", "click", "other field"]
+) @MainActor
+func onlyRealInputStopsAWriteThatReachedTheField(action: ShortcutAction, event: String)
+  async throws
+{
+  let long = "l;ylfu l;ylfu l;ylfu"
+  let answer = "A rewritten sentence that needs several keyboard events."
+  let h = SessionHarness(long, method: .keyboard) { _, _, _ in answer }
+  defer { h.close() }
+  let input = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil })
+  input.trackPendingInput(for: h.commands)
+  input.isWriting = { h.session.isWriting }
+  input.onInvalidate = { h.session.contextChanged() }
+  input.hasActiveSessionWork = true
+  h.field.selectText(long)
+  if action == .undo {
+    await h.perform(.rewrite)
+    try #require(h.text == answer)
+  }
+
+  var first: String?
+  h.field.keyboardEvents = { [unowned h] event in
+    if event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters {
+      if first == nil { first = text } else { h.field.insert(text) }
+    }
+    return true
+  }
+  let work = h.session.handle(action, settings: .init())
+  try await h.waitUntil { first != nil }
+  var next: Task<Void, Never>?
+  switch event {
+  case "scroll":
+    let scroll = try #require(
+      CGEvent(
+        scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
+    _ = input.handle(.scrollWheel, scroll)
+  case "click":
+    let click = try #require(
+      CGEvent(
+        mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero,
+        mouseButton: .left))
+    _ = input.handle(.leftMouseDown, click)
+  case "shortcut":
+    next = h.session.handle(.translation, settings: .init())
+  default:
+    if event == "other field" { h.field.origin = UUID() }
+    h.session.focusChanged()
+    h.session.textDidChange(checkingUndo: true)
+  }
+  await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+  let chunk = try #require(first)
+  h.field.insert(chunk)
+  await work.value
+  await next?.value
+  if event == "click" || event == "other field" {
+    #expect(h.text == chunk)
+    #expect(!h.commands.hasUndo)
+    // The click's own focus notice arrives after the writer stopped.
+    h.session.focusChanged()
+    #expect(h.notice == CommandStatus.unverified.message)
+  } else {
+    let written =
+      switch action {
+      case .layout: "สวัสดี สวัสดี สวัสดี"
+      case .undo: long
+      default: answer
+      }
+    #expect(h.text == written)
+    #expect(h.commands.hasUndo == (action != .undo))
+    #expect(!h.session.isWriting)
+  }
+}
+
+@Test(arguments: [ShortcutAction.layout, .rewrite, .undo]) @MainActor
+func aQueuedCommandDoesNotFollowAWriteThatLostItsField(action: ShortcutAction) async throws {
+  let long = "l;ylfu l;ylfu l;ylfu"
+  let answer = "A rewritten sentence that needs several keyboard events."
+  let h = SessionHarness(long, method: .keyboard) { _, _, _ in answer }
+  defer { h.close() }
+  h.field.selectText(long)
+  if action == .undo {
+    await h.perform(.rewrite)
+    try #require(h.text == answer)
+  }
+  var started = false
+  h.field.keyboardEvents = { [unowned h] event in
+    if event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters {
+      if started { h.field.insert(text) }
+      started = true
+    }
+    return true
+  }
+  let work = h.session.handle(action, settings: .init())
+  try await h.waitUntil { started }
+  let next = h.session.handle(.rewrite, settings: .init())
+  let other = "Text in another field"
+  h.field.origin = UUID()
+  h.field.view.string = other
+  h.field.selectText(other)
+  h.session.focusChanged()
+  await work.value
+  await next.value
+  #expect(h.text == other)
+  #expect(h.notice == CommandStatus.unverified.message)
+}
+
+@Test @MainActor func aQueuedCommandDoesNotFollowARetryThatLostItsField() async throws {
+  let text = "Send the report"
+  var attempts = 0
+  let h = SessionHarness(text, method: .keyboard) { _, _, _ in
+    attempts += 1
+    if attempts == 1 { throw CommandStatus.modelFailed }
+    return "A rewritten sentence that needs several keyboard events."
+  }
+  defer { h.close() }
+  h.resultMode = .replaceWhenPossible
+  h.field.selectText(text)
+  await h.perform(.rewrite)
+  let failure = try #require(h.session.failure)
+  var started = false
+  h.field.keyboardEvents = { [unowned h] event in
+    if event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters {
+      if started { h.field.insert(text) }
+      started = true
+    }
+    return true
+  }
+  let work = Task { await h.session.retryFailedAI(failure.id) }
+  try await h.waitUntil { started }
+  let next = h.session.handle(.rewrite, settings: .init())
+  let other = "Text in another field"
+  h.field.origin = UUID()
+  h.field.view.string = other
+  h.field.selectText(other)
+  h.session.focusChanged()
+  await work.value
+  await next.value
+  #expect(h.text == other && attempts == 2)
+  #expect(h.notice == CommandStatus.unverified.message)
+}
+
+@Test @MainActor func slowBackgroundReadDoesNotDisownASubmittedLayoutFix() async throws {
+  let h = SessionHarness("l;ylfu")
+  defer { h.close() }
+  h.field.replacementDelay = .milliseconds(60)
+  let work = h.session.handle(.layout, settings: .init())
+  try await h.waitUntil { h.field.replacementStarted }
+  // The app publishes the change but answers the notification's focus query too late.
+  h.withSlowFocus { h.session.textDidChange(valueChanged: true) }
+  await work.value
+  #expect(h.text == "สวัสดี")
+  #expect(h.statuses == [CommandStatus.replaced.message])
+  #expect(h.keyboard == KeyboardLayout.thai.rawValue)
+  await h.perform(.undo)
+  #expect(h.text == "l;ylfu")
+}
+
+@Test(arguments: [
+  ("first\nsecond", "first\n", "result", "result\nsecond"),
+  ("  indented\r\nnext", "  indented\r\n", "result\n", "  result\r\nnext"),
+  ("a b c", "b", " result ", "a result c"),
+  ("first\nsource", "\nsource", "better", "first\nbetter"),
+])
+@MainActor func aiReplacementKeepsTheWhitespaceAroundTheSelection(
+  text: String, selection: String, answer: String, expected: String
+) async {
+  let h = SessionHarness(text) { _, _, _ in answer }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText(selection)
+  await h.perform(.rewrite)
+  // Copy keeps the answer itself. A line break belongs to the document, not to the answer.
+  #expect(h.aiResult?.text == answer)
+  await h.session.replaceAIResult()
+  #expect(h.text == expected)
+  await h.perform(.undo)
+  #expect(h.text == text)
+}
+
+@Test(arguments: [71, 114, 115, 116, 119, 121, 122] as [CGKeyCode]) @MainActor
+func undoSurvivesKeysThatInsertNoText(code: CGKeyCode) async throws {
+  let h = SessionHarness("wmp")
+  defer { h.close() }
+  let input = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
+    keyboardID: { KeyboardLayout.english.rawValue })
+  input.onTyping = { h.session.typed($0, layout: $1, mode: $2, asynchronous: true) }
+  input.onInvalidate = { h.session.contextChanged() }
+  await h.perform(.layout)
+  try #require(h.text == "ไทย")
+  let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+  event.flags = []
+  #expect(input.handle(.keyDown, event) != nil)
+  await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+  await h.perform(.undo)
+  #expect(h.text == "wmp")
+  #expect(h.statuses.last == CommandStatus.undone.message)
 }

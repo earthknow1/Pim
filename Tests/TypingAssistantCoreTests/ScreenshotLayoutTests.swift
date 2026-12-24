@@ -180,6 +180,20 @@ private func cell(_ text: String, _ x: CGFloat, _ y: CGFloat, width: CGFloat = 6
   #expect(copied == answer && !model.isScreenshot)
 }
 
+@Test func screenshotKeepsRowsWhenValuesCarryACurrency() {
+  let centred = [
+    cell("Plan", 10, 50, width: 40), cell("Team", 10, 20, width: 40), cell("Monthly", 120, 50),
+    cell("$25", 135, 20, width: 30), cell("Yearly", 240, 50), cell("$30", 255, 20, width: 30),
+  ]
+  let left = [
+    cell("Plan", 0, 50), cell("Team", 0, 20), cell("Monthly", 120, 50),
+    cell("$25", 120, 20, width: 30), cell("Yearly", 240, 50), cell("$30", 240, 20, width: 30),
+  ]
+  for cells in [centred, left] {
+    #expect(QuickInput.screenshotText(cells) == "Plan\tMonthly\tYearly\nTeam\t$25\t$30")
+  }
+}
+
 @Test func screenshotHeaderOnlyJoinsVersionLinesByColumn() {
   let header = [
     cell("Benchmarks", 0, 44), cell("CloudModel", 120, 58),
@@ -187,6 +201,51 @@ private func cell(_ text: String, _ x: CGFloat, _ y: CGFloat, width: CGFloat = 6
     cell("GPT", 220, 53), cell("3.2 Pro", 220, 28),
   ]
   #expect(QuickInput.screenshotText(header) == "Benchmarks\tCloudModel V4.1 1214\tGPT 3.2 Pro")
+}
+
+@Test(arguments: ["3.2 PRO", "24.04 LTS", "512 GB"])
+func screenshotHeaderKeepsAVersionThatLooksLikeAnAmount(version: String) {
+  let header = [
+    cell("Benchmarks", 0, 44), cell("CloudModel", 120, 58),
+    cell("V4.1", 120, 38), cell("1214", 120, 18),
+    cell("GPT", 220, 53), cell(version, 220, 28),
+  ]
+  #expect(QuickInput.screenshotText(header) == "Benchmarks\tCloudModel V4.1 1214\tGPT \(version)")
+}
+
+@Test func screenshotNeverMovesAPriceIntoTheHeader() {
+  let missingCorner = [
+    cell("Team", 0, 20), cell("Monthly", 120, 50), cell("$25", 135, 20, width: 30),
+    cell("Yearly", 240, 50), cell("$30", 255, 20, width: 30),
+  ]
+  #expect(!QuickInput.screenshotText(missingCorner).contains("\t"))
+}
+
+@Test(arguments: [30, 20] as [CGFloat])
+func screenshotNeverJoinsRowsUnderAnEmptyCorner(pitch: CGFloat) {
+  let missingCorner = [
+    cell("Storage", 0, pitch), cell("Members", 0, 0),
+    cell("Basic", 130, 2 * pitch), cell("50 GB", 130, pitch), cell("12 seats", 130, 0),
+    cell("Pro", 260, 2 * pitch), cell("200 GB", 260, pitch), cell("45 seats", 260, 0),
+  ]
+  #expect(!QuickInput.screenshotText(missingCorner).contains("\t"))
+}
+
+@Test func screenshotHeaderStillJoinsAWrappedRowLabel() {
+  let header = [
+    cell("Model", 0, 40), cell("name", 0, 20), cell("StarModel", 130, 40), cell("V3.1", 130, 20),
+    cell("GPT", 260, 40), cell("3.2 Pro", 260, 20),
+  ]
+  #expect(QuickInput.screenshotText(header) == "Model name\tStarModel V3.1\tGPT 3.2 Pro")
+}
+
+@Test func screenshotKeepsTwoThaiColumnsAsText() {
+  let columns = [
+    cell("สมัครสมาชิกวันนี้", 0, 50, width: 100), cell("ลงทะเบียนเป็นกลุ่ม", 200, 50, width: 100),
+    cell("แล้วรับส่วนลดทันที", 0, 20, width: 100),
+    cell("10 คนขึ้นไปโดยไม่มีค่าใช้จ่ายเพิ่ม", 200, 20, width: 100),
+  ]
+  #expect(!QuickInput.screenshotText(columns).contains("\t"))
 }
 
 @Test @MainActor func screenshotLabelsKeepNamesAndBreaksWithoutProtectingInstructions() async throws

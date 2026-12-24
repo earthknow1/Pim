@@ -48,10 +48,23 @@ import TypingAssistantCore
   func snapshot() -> [Item]
   func copiedString() -> String?
   func writeString(_ text: String, replacing revision: Int) -> (claimed: Int, written: Bool)?
-  func restore(_ items: [Item], replacing revision: Int)
+  /// The clipboard version Pim last limited to this Mac. The option itself cannot be read back.
+  var hostOnlyChangeCount: Int? { get }
+  func restore(_ items: [Item], replacing revision: Int, hostOnly: Bool)
 }
 
 extension NSPasteboard: CompatibilityPasteboard {
+  @MainActor private static var hostOnlyCopy: Int?
+
+  var hostOnlyChangeCount: Int? { Self.hostOnlyCopy }
+
+  /// Starts a copy that Universal Clipboard must not offer to other devices.
+  @MainActor func prepareHostOnlyCopy() -> Int {
+    let claimed = prepareForNewContents(with: .currentHostOnly)
+    Self.hostOnlyCopy = claimed
+    return claimed
+  }
+
   func snapshot() -> [CompatibilityPasteboard.Item] {
     (pasteboardItems ?? []).map { item in
       item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
@@ -75,14 +88,16 @@ extension NSPasteboard: CompatibilityPasteboard {
     return (claimed, changeCount == claimed && writeObjects([item]))
   }
 
-  func restore(_ items: [CompatibilityPasteboard.Item], replacing revision: Int) {
+  func restore(
+    _ items: [CompatibilityPasteboard.Item], replacing revision: Int, hostOnly: Bool
+  ) {
     let restored = items.map { entries in
       let item = NSPasteboardItem()
       for (type, data) in entries { item.setData(data, forType: type) }
       return item
     }
     guard changeCount == revision else { return }
-    let claimed = clearContents()
+    let claimed = hostOnly ? prepareHostOnlyCopy() : clearContents()
     if !restored.isEmpty, changeCount == claimed { writeObjects(restored) }
   }
 }
@@ -182,25 +197,31 @@ extension NSPasteboard: CompatibilityPasteboard {
     defer { clipboardCaptures -= 1 }
     let beforeCount = pasteboard.changeCount
     let saved = pasteboard.snapshot()
+    let hostOnly = pasteboard.hostOnlyChangeCount == beforeCount
     guard stillCurrent() else { return .stale }
     var ownedCount: Int?
     defer {
       if let ownedCount, pasteboard.changeCount == ownedCount {
-        pasteboard.restore(saved, replacing: ownedCount)
+        pasteboard.restore(saved, replacing: ownedCount, hostOnly: hostOnly)
       }
     }
 
     // PID-directed shortcuts carry their own flags, even while the trigger's Shift is held.
+    let copyStarted = ContinuousClock.now
     guard post(key: 8, pid: pid, ifUnchangedSince: beforeCount) else {
       return pasteboard.changeCount == beforeCount ? .unavailable : .stale
     }
-    await waitForCopy(after: beforeCount)
+    let fromTarget = await waitForCopy(after: beforeCount, pid: pid)
+    let copyTime = copyStarted.duration(to: .now)
     let copiedCount = pasteboard.changeCount
     if copiedCount == beforeCount {
       return stillCurrent() ? .noSelection : .stale
     }
     // Multiple owners during Copy make the selection and the restore target ambiguous.
     guard copiedCount == beforeCount &+ 1 else { return .stale }
+    // After an app switch the first change can be a copy that the user made there. Keep it, even
+    // if that leaves a very late copy of ours on the clipboard.
+    guard fromTarget else { return .stale }
     ownedCount = copiedCount
     let source = pasteboard.copiedString()
     guard stillCurrent(source) else { return .stale }
@@ -238,7 +259,10 @@ extension NSPasteboard: CompatibilityPasteboard {
 
     // The write has already happened. Cancellation still leaves time for the target to paste
     // before restoring our clipboard, and cannot turn a submitted command into a stale one.
-    await Task.detached { try? await Task.sleep(for: .milliseconds(150)) }.value
+    // An app that was slow to copy reads the paste late too, and must not find the old clipboard.
+    // A quick Copy proves nothing about Paste, so the minimum covers a slow one.
+    let pasteTime = min(max(.milliseconds(400), copyTime * 3), .seconds(1))
+    await Task.detached { try? await Task.sleep(for: pasteTime) }.value
     return .replaced
   }
 
@@ -269,14 +293,17 @@ extension NSPasteboard: CompatibilityPasteboard {
       && !environment.secureInputEnabled()
   }
 
-  private func waitForCopy(after count: Int) async {
-    guard pasteboard.changeCount == count else { return }
+  /// Whether the target app was still in front when the clipboard changed.
+  private func waitForCopy(after count: Int, pid: pid_t) async -> Bool {
+    guard pasteboard.changeCount == count else { return true }
     // Some editors commit a queued Copy after 250 ms, even when focus already reads back.
     let deadline = ContinuousClock.now.advanced(by: .milliseconds(600))
     // One non-cancelling polling task lets us restore the clipboard even after cancellation.
-    await Task { @MainActor [self] in
+    return await Task { @MainActor [self] in
+      var inFront = true
       var milliseconds = 2
       while pasteboard.changeCount == count, ContinuousClock.now < deadline {
+        if environment.frontmostPID() != pid { inFront = false }
         try? await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(milliseconds))))
         milliseconds =
           switch milliseconds {
@@ -285,6 +312,7 @@ extension NSPasteboard: CompatibilityPasteboard {
           default: 10
           }
       }
+      return inFront
     }.value
   }
 

@@ -17,7 +17,8 @@ struct VoiceKeyInput: Sendable {
     case idle, pending, held, handsFree, finishing
   }
 
-  private static let editKeys: Set<Int64> = [51, 117, 123, 124, 125, 126]
+  // While Fn is down, macOS sends the arrows as Home, Page Up, End and Page Down.
+  private static let editKeys: Set<Int64> = [51, 117, 123, 124, 125, 126, 115, 116, 119, 121]
 
   var shortcuts: VoiceShortcuts?
   private var phase = Phase.idle
@@ -57,6 +58,8 @@ struct VoiceKeyInput: Sendable {
       return (release(key, now: now), captured)
     }
     if type == .keyDown {
+      // The key-up can be missed while Pim is paused or Secure Input is on.
+      if !isRepeat, capturedKey == key { capturedKey = nil }
       if listening, capturedKey != key, isPlainEdit(key, flags: flags) {
         if phase == .handsFree { pressed = nil }
         return (.send(.edit), false)

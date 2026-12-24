@@ -397,6 +397,34 @@ import TypingAssistantCore
   }
 }
 
+@Test @MainActor func quickDraftSurvivesAnAppWithAssistanceOff() async throws {
+  let restore = preserveDefaults(["aiEnabled", "appOverrides"])
+  defer { restore() }
+  launchTestApp()
+  Preferences.setAIEnabled(true)
+  for app in ["test.off.one", "test.off.two"] { Preferences.setAssistantEnabled(false, for: app) }
+  let delegate = AppDelegate(
+    input: InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false }))
+  defer {
+    Preferences.setAIEnabled(false)
+    delegate.refreshTarget(bundle: "test.on")
+  }
+  delegate.present(
+    .showQuickActions(.quickActions, selection: nil, anchor: try topCenterTestAnchor()))
+  let panel = try #require(
+    NSApp.windows.first { $0.isVisible && $0.accessibilityIdentifier() == "ai.quick.window" })
+  let editor = try #require(panel.firstResponder as? NSTextView)
+  editor.insertText("Keep this draft", replacementRange: editor.selectedRange())
+  for app in ["test.off.one", "test.off.two"] {
+    delegate.refreshTarget(bundle: app)
+    #expect(!panel.isVisible)
+  }
+  delegate.refreshTarget(bundle: "test.on")
+  try await waitForQuickInput { panel.isVisible }
+  let kept = viewWithID("ai.quick.input", in: panel.contentView) as? NSTextView
+  #expect(kept?.string == "Keep this draft")
+}
+
 @Test @MainActor func disablingAssistancePrecedesSynchronousCaptureFeedback() throws {
   let restore = preserveDefaults(["appOverrides", "shortcut.layout"])
   defer { restore() }

@@ -1649,17 +1649,34 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   #expect(Keyboard.convert(item.text, from: item.layout) == staleCharacter)
 }
 
+@Test(arguments: [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput], [false, true])
+@MainActor
+func disabledTapStaysOffWithoutPermission(event: CGEventType, allowed: Bool) async throws {
+  let monitor = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, mayRunTap: { allowed })
+  var lost = 0
+  monitor.onAccessLost = { lost += 1 }
+  let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+  #expect(monitor.handle(event, key) != nil)
+  await drainInputQueue()
+  #expect(lost == (allowed ? 0 : 1))
+}
+
 @Test @MainActor func inputRecoveryStartsOncePerGrantAndWaitsForExplicitResume() {
   let monitor = simulatedInputMonitor()
   var recovery = InputRecovery()
   var running = false
   var starts = 0
+  var stops = 0
   var canStart = false
   func recover(_ trigger: InputRecovery.Trigger, trusted: Bool) -> String? {
     recovery.enable(monitor, on: trigger, trusted: trusted, running: running, bundle: nil) {
       starts += 1
       running = canStart
       return running
+    } stop: {
+      stops += 1
+      running = false
     }
   }
 
@@ -1671,9 +1688,24 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   #expect(starts == 1)
   canStart = true
   #expect(recover(.request, trusted: true) == S.ready.s)
-  #expect(recover(.poll, trusted: false) == nil)
   #expect(recover(.poll, trusted: true) == nil)
   #expect(starts == 2 && running)
+  // Without the permission a running event tap blocks every key on the Mac, also while paused.
+  for paused in [false, true] {
+    monitor.paused = paused
+    #expect(recover(.poll, trusted: false) == S.needsAccessibility.s)
+    #expect(recover(.poll, trusted: false) == nil)
+    #expect(!running)
+    #expect(recover(.poll, trusted: true) == (paused ? nil : S.ready.s))
+    #expect(running == !paused)
+  }
+  #expect(starts == 3 && stops == 2)
+  // The system can keep saying yes. A new grant must still get one more try.
+  monitor.paused = false
+  #expect(recover(.poll, trusted: true) == nil)
+  recovery.retryOnNextPoll()
+  #expect(recover(.poll, trusted: true) == S.ready.s)
+  starts = 2
 
   monitor.paused = true
   running = false
@@ -1704,6 +1736,7 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
     recovery.enable(monitor, on: .request, trusted: true, running: true, bundle: nil) {
       Issue.record("Resume must reuse the active tap")
       return false
+    } stop: {
     }
   }
   var actions: [ShortcutAction] = []
@@ -1956,6 +1989,18 @@ func manualScrollDismissesPendingOrVisibleSelectionOnce(drainBeforeScroll: Bool)
   #expect(monitor.handle(.scrollWheel, wheel) != nil)
   await drainInputQueue()
   #expect(received == ["invalidate", "drag", "dismiss"])
+}
+
+@Test @MainActor func aQueuedScrollCountsAsPendingInput() async throws {
+  let monitor = simulatedInputMonitor()
+  monitor.hasActiveSessionWork = true
+  let wheel = try #require(
+    CGEvent(
+      scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
+  #expect(monitor.handle(.scrollWheel, wheel) != nil)
+  #expect(monitor.hasPendingInput)
+  await drainInputQueue()
+  #expect(!monitor.hasPendingInput)
 }
 
 @Test @MainActor func manualScrollInvalidatesOnlyWhenSessionWorkOrTypingIsPending()

@@ -108,9 +108,11 @@ impl Engine {
         let mut words: Vec<_> = words.lines().map(|s| s.trim().to_lowercase()).collect();
         words.sort_unstable();
         words.dedup();
+        // The models alone would convert commands and names that only the list protects.
+        let listed = words.iter().any(|word| !word.is_empty());
         Self {
-            english: CharacterModel::parse(english),
-            thai: CharacterModel::parse(thai),
+            english: CharacterModel::parse(english).filter(|_| listed),
+            thai: CharacterModel::parse(thai).filter(|_| listed),
             words,
         }
     }

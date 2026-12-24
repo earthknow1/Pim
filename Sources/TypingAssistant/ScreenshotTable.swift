@@ -28,7 +28,7 @@ enum ScreenshotTable {
                 abs(anchor.box.maxX - cell.box.maxX)) < tolerance
           }
       }),
-      lines.contains(where: isValue)
+      lines.contains(where: { isValue($0) || isQuantity($0) })
         || (rows.count >= 3 && lines.allSatisfy({ $0.text.count <= 24 }))
     {
       return render(rows.map { $0.map(\.text) })
@@ -71,7 +71,9 @@ enum ScreenshotTable {
   // A crop can end above the first score. Join vertically stacked versions only
   // when several short headings share distinct, non-overlapping column centers.
   private static func wrappedHeader(_ lines: [Line]) -> String? {
-    guard lines.count <= 64, lines.allSatisfy({ $0.text.count <= 24 }) else { return nil }
+    guard lines.count <= 64, lines.allSatisfy({ $0.text.count <= 24 }),
+      !lines.contains(where: { $0.text.contains(where: { "$€£¥฿".contains($0) }) })
+    else { return nil }
     var columns = [[Line]]()
     for line in lines.sorted(by: { $0.box.midX < $1.box.midX }) {
       if let anchor = columns.last?.first,
@@ -88,6 +90,10 @@ enum ScreenshotTable {
       zip(columns, columns.dropFirst()).allSatisfy({ left, right in
         left.map(\.box.maxX).max()! < right.map(\.box.minX).min()!
       })
+    else { return nil }
+    // Two full rows under a shorter one are a table with an empty corner, not a header.
+    let rows = bands(lines)
+    guard rows[0].count == columns.count || rows.count(where: { $0.count == columns.count }) < 2
     else { return nil }
     return render([
       columns.map { column in
@@ -116,6 +122,13 @@ enum ScreenshotTable {
 
   private static func isValue(_ line: Line) -> Bool {
     line.text.wholeMatch(of: /[+-]?\d+(?:[.,:]\d+)*%?/) != nil
+  }
+
+  /// A price or an amount with a short unit.
+  private static func isQuantity(_ line: Line) -> Bool {
+    let price = /[+-]?[$€£¥฿] ?\d\S*/
+    let amount = /[+-]?\d+(?:[.,:]\d+)* ?(?:[$€£¥฿]|[A-Z]{2,3}|[a-z]{2,3}|\p{Thai}{1,8})/
+    return line.text.wholeMatch(of: price) != nil || line.text.wholeMatch(of: amount) != nil
   }
 
   private static func render(_ rows: [[String]]) -> String {

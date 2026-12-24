@@ -441,6 +441,22 @@ fn thai_tail_cut_is_a_scalar_and_utf16_offset() {
 }
 
 #[test]
+fn missing_word_list_stops_auto_but_not_manual_conversion() {
+    let (english, thai) = synthetic_models();
+    let typed = "l;ylfu ";
+    let ready = LayoutFixture::new(synthetic_engine());
+    assert!(ready.engine.available() && ready.detect(typed).is_some());
+    // An unreadable file arrives as empty text, a truncated one can keep a line break.
+    for words in ["", "\n"] {
+        let fixture = LayoutFixture::new(Engine::new(&english, &thai, words));
+        assert!(!fixture.engine.available());
+        assert!(fixture.detect(typed).is_none());
+        let span = fixture.span("prefix l;ylfu", false, None).unwrap();
+        assert_eq!(span.range, utf16_range(7, 6));
+    }
+}
+
+#[test]
 fn manual_conversion_still_works_when_model_resources_are_missing() {
     let fixture = LayoutFixture::new(Engine::new(&[], &[], ""));
     assert!(!fixture.engine.available());

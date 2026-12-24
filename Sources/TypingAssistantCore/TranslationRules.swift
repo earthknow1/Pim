@@ -92,6 +92,19 @@ public enum TranslationRules {
     Content(text).prose.rangeOfCharacter(from: .letters) != nil
   }
 
+  /// A model can stop at the line break after a greeting. The shortest good rewrites that were
+  /// measured kept two fifths of the letters, the broken ones less than a tenth. One line that
+  /// repeats itself can rightly become much shorter.
+  package static func losesMostText(source: String, output: String) -> Bool {
+    guard source.split(whereSeparator: \.isNewline).count(where: { hasProse(String($0)) }) > 1
+    else { return false }
+    func letters(_ text: String) -> Int {
+      Content(text).prose.unicodeScalars.filter(CharacterSet.letters.contains).count
+    }
+    let count = letters(source)
+    return count >= 20 && letters(output) * 4 < count
+  }
+
   package static func validateTranslation(
     source: String, output: String, expected: Language
   ) throws {

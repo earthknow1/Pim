@@ -471,13 +471,21 @@ extension View {
     if runImmediately { model.run(action) }
   }
 
-  /// Clear the screen for a capture without losing the answer, in case the capture is cancelled.
-  func setAside() {
+  /// Clear the screen without losing the draft or answer, for a capture that can still be
+  /// cancelled or an app where the assistant is off.
+  func setAside(stoppingWork: Bool = false) {
+    guard !isSetAside else { return }
     guard isVisible, !isMenu else {
       hide()
       return
     }
+    if stoppingWork {
+      model.beginPaste()
+      guard hasContent else { return hide() }
+    }
     isSetAside = true
+    // A hidden panel is not told that its menu closed.
+    picking = false
     keyboardMode = nil
     panel.hideImmediately()
   }
@@ -736,11 +744,15 @@ extension View {
     if model.phase == .generating && model.suspendedTranslationID == nil {
       focusRequest = .failedPaste
     }
+    // The first paste gives focus back to the commands, so a second one finds the editor inactive.
+    let insertsIntoDraft =
+      editor === panel.firstResponder
+      || (model.phase == .editing && model.hasTypedText && editor?.string == model.text)
     model.beginPaste()
     do {
       guard !clipboardBusy() else { throw QuickInput.Failure.busy }
       let input = try QuickInput.read(pasteboard())
-      if case .text(let value) = input, let editor, editor === panel.firstResponder,
+      if case .text(let value) = input, let editor, insertsIntoDraft,
         !editor.string.isEmpty, editor.selectedRange().length < editor.string.utf16.count
       {
         editor.insertText(value, replacementRange: editor.selectedRange())

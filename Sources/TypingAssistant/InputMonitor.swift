@@ -99,6 +99,7 @@ import os
     var lastDeliveryID = 0
     var discardThroughDeliveryID = 0
     var queuedInvalidationID: Int?
+    var queuedScrollID: Int?
     var pendingAutoInterruptionID: Int?
     var pendingTypingUnits = 0
 
@@ -110,7 +111,7 @@ import os
   }
 
   private enum Decision {
-    case pass, suppress, invalidate, dismissAI
+    case pass, suppress, invalidate, scroll, dismissAI
     case cancelScreenCapture(UUID)
     case quickKey(QuickKey, owner: UUID)
     case shortcutPaste(UUID, owner: UUID?)
@@ -302,13 +303,17 @@ import os
     }
   }
   var onInvalidate: @MainActor () -> Void = {}
+  var onAccessLost: @MainActor () -> Void = {}
+  var isWriting: @MainActor () -> Bool = { false }
 
   private nonisolated let stateLock: OSAllocatedUnfairLock<TapState>
   private nonisolated let tapLock = OSAllocatedUnfairLock<TapResources?>(initialState: nil)
   private let isOwnAppFrontmost: @MainActor () -> Bool
   private let voiceShortcuts: @MainActor () -> VoiceShortcuts?
   private nonisolated let secureInputEnabled: @Sendable () -> Bool
+  private nonisolated let mayRunTap: @Sendable () -> Bool
   private let readCapsLock: @MainActor () -> Bool
+  private let keyboardID: @MainActor () -> String?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
   private var appObservers: NotificationObservers?
 
@@ -322,7 +327,9 @@ import os
   }
 
   var hasPendingInput: Bool {
-    stateLock.withLock { $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil }
+    stateLock.withLock {
+      $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil || $0.queuedScrollID != nil
+    }
   }
 
   func trackPendingInput(for commands: CommandController) {
@@ -353,6 +360,8 @@ import os
     readCapsLock: @escaping @MainActor () -> Bool = {
       CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
     },
+    keyboardID: @escaping @MainActor () -> String? = { Keyboard.currentID },
+    mayRunTap: @escaping @Sendable () -> Bool = { InputMonitor.mayRunActiveTap() },
     restoreCapsLock: @escaping @Sendable (Bool) -> Void = { enabled in
       DispatchQueue.global(qos: .userInteractive).async { CapsLockDelay.restoreLock(enabled) }
     }
@@ -361,6 +370,8 @@ import os
     self.isOwnAppFrontmost = isOwnAppFrontmost
     self.voiceShortcuts = voiceShortcuts
     self.readCapsLock = readCapsLock
+    self.keyboardID = keyboardID
+    self.mayRunTap = mayRunTap
     self.restoreCapsLock = restoreCapsLock
     stateLock = OSAllocatedUnfairLock(initialState: TapState())
     refreshState(resetCapsLock: true)
@@ -478,6 +489,19 @@ import os
     return started
   }
 
+  /// Asks the window server, which knows about a revoke while `AXIsProcessTrusted` can still say
+  /// yes. The probe matches no real event and is removed at once.
+  nonisolated static func mayRunActiveTap() -> Bool {
+    guard AXIsProcessTrusted(),
+      let probe = CGEvent.tapCreate(
+        tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
+        eventsOfInterest: 1 << CGEventType.null.rawValue,
+        callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil)
+    else { return false }
+    CFMachPortInvalidate(probe)
+    return true
+  }
+
   func stop() {
     Self.teardownTap(tapLock: tapLock)
     resetDeliveries()
@@ -489,6 +513,7 @@ import os
     stateLock.withLock {
       $0.discardThroughDeliveryID = $0.lastDeliveryID
       $0.queuedInvalidationID = nil
+      $0.queuedScrollID = nil
       $0.pendingAutoInterruptionID = nil
       $0.pendingTypingUnits = 0
       $0.scrollGesture = nil
@@ -526,7 +551,11 @@ import os
         $0.pasteShortcut = nil
         $0.pendingQuickPaste = false
       }
-      enqueue(invalidates: true) { $0.onInvalidate() }
+      enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
+      guard mayRunTap() else {
+        DispatchQueue.main.async { [weak self] in self?.onAccessLost() }
+        return pass
+      }
       tapLock.withLock { resources in
         if let resources { CGEvent.tapEnable(tap: resources.tap, enable: true) }
       }
@@ -623,8 +652,9 @@ import os
         }
         let dismiss = moved && state.awaitsScrollAfterDrag
         if dismiss { state.awaitsScrollAfterDrag = false }
-        let invalidate = secureInput || state.hasActiveSessionWork || state.pendingTypingUnits > 0
-        return (invalidate ? .invalidate : .pass, dismiss)
+        if secureInput { return (.invalidate, dismiss) }
+        let matters = state.hasActiveSessionWork || state.pendingTypingUnits > 0
+        return (matters ? .scroll : .pass, dismiss)
       }
       if dismissSelection { enqueue { $0.onScrollAfterDrag() } }
     } else if !secureInput && (type == .keyDown || type == .keyUp || type == .flagsChanged) {
@@ -669,7 +699,10 @@ import os
     case .suppress:
       return nil
     case .invalidate:
-      enqueue(invalidates: true) { $0.onInvalidate() }
+      enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
+    case .scroll:
+      // Its own queue entry, so a scroll can never stand in for a click or key behind it.
+      enqueue(coalescing: \TapState.queuedScrollID) { if !$0.isWriting() { $0.onInvalidate() } }
     case .dismissAI:
       enqueue { monitor in
         monitor.onDismissAI()
@@ -925,7 +958,11 @@ import os
   private func deliverTyping(_ event: CGEvent, mode: String) {
     // Unsupported layouts and empty translations still consume their place in the queue.
     defer { if pendingTypingUnits == 0 { onTypingQueueDrained() } }
-    guard let layout = Keyboard.currentID.flatMap(KeyboardLayout.init(sourceID:)) else { return }
+    guard let layout = keyboardID().flatMap(KeyboardLayout.init(sourceID:)) else {
+      // Text that Pim cannot follow now sits after the Typing run.
+      onInvalidate()
+      return
+    }
     let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags
     let translated =
@@ -936,21 +973,27 @@ import os
         capsLock: flags.contains(.maskAlphaShift),
         in: layout)
       : nil
-    if let text = translated ?? NSEvent(cgEvent: event)?.characters, !text.isEmpty {
+    guard let text = translated ?? NSEvent(cgEvent: event)?.characters, !text.isEmpty
+    else { return }
+    // Home, End, Page Up and function keys produce only control codes and insert no text.
+    if text.unicodeScalars.allSatisfy({ $0.properties.generalCategory == .control }) {
+      onInvalidate()
+    } else {
       onTyping(text, layout, mode)
     }
   }
 
   private nonisolated func enqueue(
-    typingUnits: Int = 0, invalidates: Bool = false, shortcut: Bool = false,
+    typingUnits: Int = 0, coalescing queued: (WritableKeyPath<TapState, Int?> & Sendable)? = nil,
+    shortcut: Bool = false,
     _ deliver: @escaping @MainActor @Sendable (InputMonitor) -> Void
   ) {
     let deliveryID = stateLock.withLock { state -> Int? in
       // A shortcut breaks coalescing, but the earlier movement still awaits delivery.
-      guard !invalidates || state.queuedInvalidationID != state.lastDeliveryID else { return nil }
+      if let queued, state[keyPath: queued] == state.lastDeliveryID { return nil }
       state.lastDeliveryID += 1
-      if invalidates { state.queuedInvalidationID = state.lastDeliveryID }
-      if invalidates || shortcut { state.pendingAutoInterruptionID = state.lastDeliveryID }
+      if let queued { state[keyPath: queued] = state.lastDeliveryID }
+      if queued != nil || shortcut { state.pendingAutoInterruptionID = state.lastDeliveryID }
       state.pendingTypingUnits += typingUnits
       return state.lastDeliveryID
     }
@@ -959,7 +1002,7 @@ import os
       guard let self,
         self.stateLock.withLock({ state in
           guard deliveryID > state.discardThroughDeliveryID else { return false }
-          if state.queuedInvalidationID == deliveryID { state.queuedInvalidationID = nil }
+          if let queued, state[keyPath: queued] == deliveryID { state[keyPath: queued] = nil }
           if state.pendingAutoInterruptionID == deliveryID { state.pendingAutoInterruptionID = nil }
           state.pendingTypingUnits -= typingUnits
           return true

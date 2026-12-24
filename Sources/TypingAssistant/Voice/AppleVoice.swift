@@ -11,12 +11,58 @@ extension VoiceLanguage {
   }
 }
 
+/// Before macOS 26, on-device recognition starts its text again after a pause. The result that closes
+/// an utterance carries metadata, and the results after it hold only the next utterance.
+struct AppleTranscript {
+  private var finished = ""
+  private var closed: (text: String, spoken: Range<TimeInterval>)?
+  private var open: String?
+
+  /// `spoken` is when a closed utterance was said, and nil while it is still open.
+  mutating func add(_ text: String, spoken: Range<TimeInterval>?) -> String {
+    if text.contains(where: { !$0.isWhitespace }) { open = text }
+    if let open {
+      if let closed {
+        // The next result can correct the closed words instead of adding new ones. Its time
+        // decides. Until it has one, the same words at the start count as the same utterance.
+        let sameStart = Self.letters(open).hasPrefix(Self.letters(closed.text))
+        let corrects =
+          spoken.map {
+            $0.lowerBound < closed.spoken.upperBound || ($0 == closed.spoken && sameStart)
+          } ?? sameStart
+        if !corrects {
+          finished = joined(with: closed.text)
+          self.closed = nil
+        }
+      }
+      if let spoken {
+        closed = (open, spoken)
+        self.open = nil
+      }
+    } else if let spoken {
+      closed?.spoken = spoken
+    }
+    return joined(with: open ?? closed?.text ?? "")
+  }
+
+  private func joined(with text: String) -> String {
+    finished.isEmpty ? text : finished + " " + text
+  }
+
+  private static func letters(_ text: String) -> String {
+    String(
+      String.UnicodeScalarView(text.unicodeScalars.filter(CharacterSet.alphanumerics.contains))
+    ).lowercased()
+  }
+}
+
 @MainActor final class AppleVoice {
   private let audio = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingOldest(1500))
   private var task: Task<Void, Never>?
   private var send: ((VoiceSpeechEvent) -> Void)?
   private var legacyTask: SFSpeechRecognitionTask?
   private var legacyRecognizer: SFSpeechRecognizer?
+  private var transcript = AppleTranscript()
 
   func start(language: VoiceLanguage, onEvent: @escaping @MainActor (VoiceSpeechEvent) -> Void) {
     send = onEvent
@@ -72,16 +118,20 @@ extension VoiceLanguage {
     let request = Self.onDeviceRequest()
     legacyRecognizer = recognizer
     legacyTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-      let event: VoiceSpeechEvent
       if let result {
-        let value = result.bestTranscription.formattedString
-        event = result.isFinal ? .final(value) : .partial(value)
+        let heard = result.bestTranscription.formattedString
+        let spoken = result.speechRecognitionMetadata.map {
+          $0.speechStartTimestamp..<$0.speechStartTimestamp + max(0, $0.speechDuration)
+        }
+        let isFinal = result.isFinal
+        Task { @MainActor [weak self] in
+          guard let self else { return }
+          let text = transcript.add(heard, spoken: spoken)
+          send?(isFinal ? .final(text) : .partial(text))
+        }
       } else if error != nil {
-        event = .failure(.recognitionFailed)
-      } else {
-        return
+        Task { @MainActor [weak self] in self?.send?(.failure(.recognitionFailed)) }
       }
-      Task { @MainActor [weak self] in self?.send?(event) }
     }
     send?(.ready)
     for await chunk in audio.stream {

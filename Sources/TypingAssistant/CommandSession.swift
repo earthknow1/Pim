@@ -236,6 +236,12 @@ import TypingAssistantCore
     }
   }
 
+  /// Stopping here would leave only part of the result in the field. Scrolling and focus
+  /// notices do not prove a changed target, and the writer checks the field before each part.
+  /// Typing, clicks, app switches and Pause still stop it. Retype cannot check its field, so
+  /// everything stops it.
+  var isWriting: Bool { commands.hasSubmittedWrite }
+
   private func syncActiveWork() {
     onActiveWorkChange(
       operation?.task.isCancelled == false || commands.hasTypingRun
@@ -527,6 +533,7 @@ import TypingAssistantCore
       guard !Task.isCancelled, let status else { return }
       trace.finish(status)
       count(failure.action, failed.target, status)
+      if status == .unverified { cancelLayoutWaiters() }
       if status == .replaced {
         announceReplacement(by: failure.action, anchor: failure.anchor)
       } else if status != .resultReady, presentedFailure == nil {
@@ -763,6 +770,7 @@ import TypingAssistantCore
       target.applyingPreview = true
       trace.finish(status)
       count(presentation.result.action, target, status)
+      if status == .unverified { cancelLayoutWaiters() }
       if status == .replaced {
         clearAIResult()
         announceReplacement(by: presentation.result.action, anchor: presentation.result.anchor)
@@ -862,7 +870,7 @@ import TypingAssistantCore
     // An explicit command owns the next edit, even while it waits for focus.
     if action != nil { autoTask?.cancel() }
     cancelQueuedAI()
-    let submitted = aiPhase.isWriting || commands.hasSubmittedLayout
+    let submitted = aiPhase.isWriting || commands.hasSubmittedWrite
     if action?.isAI == true, submitted, let writer = operation?.task {
       let queued = Task { @MainActor [weak self] in
         await writer.value
@@ -991,7 +999,7 @@ import TypingAssistantCore
       defer {
         emit(.refreshIndicator)
         if revision == layoutInputRevision { scheduleIdleExpiry() }
-        if result == .unverified, isLayout {
+        if result == .unverified {
           // A queued command must not turn an uncertain edit into another write.
           cancelLayoutWaiters()
         }
@@ -1062,14 +1070,25 @@ import TypingAssistantCore
 
   /// Keys, clicks, scrolling, focus notifications and mode changes. The Undo record of
   /// `CommandController` stays, so this path never reads the field.
-  func contextChanged() {
+  func contextChanged() { contextChanged(keepsProblem: false) }
+
+  /// Some apps report a focus change while focus stays, or after the click that stopped a write.
+  func focusChanged() {
+    if !isWriting { contextChanged(keepsProblem: true) }
+  }
+
+  private func contextChanged(keepsProblem: Bool) {
     clearWarmedFocus()
     noteInput()
     let losesHint = compatibility.hasSelectionUndo || commands.canRepeatLayout
     commands.contextChanged()
+    if keepsProblem, noticeKind == .problem {
+      yieldNoticeToTyping()
+    } else if noticeKind != .undoable || losesHint {
+      dismissNotice()
+    }
     endWorkForInput()
     invalidateInputTransports()
-    if noticeKind != .undoable || losesHint { dismissNotice() }
     emit(.refreshIndicatorSoon)
   }
 
@@ -1105,7 +1124,10 @@ import TypingAssistantCore
     } else if aiPhase == .generating {
       pendingAI = nil
     } else {
+      let cutShort = commands.hasSubmittedWrite
       cancelOperation()
+      // The field may hold only part of the answer or the original, and Undo is gone.
+      if cutShort { showNotice(CommandStatus.unverified.message) }
     }
   }
 

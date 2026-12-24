@@ -130,7 +130,7 @@ func voiceShortcutTypingOrReturnForwardsAndRejectsLateWrites(
   }
   await keyboard.drain()
   try #require(keyboard.actions == [held ? .startHold : .start])
-  for key: CGKeyCode in [51, 117, 123, 124, 125, 126] {
+  for key: CGKeyCode in [51, 117, 123, 124, 125, 126, 115, 116, 119, 121] {
     let flags: CGEventFlags =
       key >= 123 ? [.maskSecondaryFn, .maskNumericPad] : (held ? .maskSecondaryFn : [])
     #expect(keyboard.send(.keyDown, key, flags))
@@ -142,7 +142,7 @@ func voiceShortcutTypingOrReturnForwardsAndRejectsLateWrites(
   #expect(keyboard.mouse(.leftMouseDown))
   #expect(keyboard.mouse(.leftMouseUp))
   await keyboard.drain()
-  #expect(keyboard.actions == [held ? .startHold : .start] + Array(repeating: .edit, count: 13))
+  #expect(keyboard.actions == [held ? .startHold : .start] + Array(repeating: .edit, count: 21))
   #expect(keyboard.input.voiceIsActive)
   if held { keyboard.send(.flagsChanged, 63) } else { keyboard.tapFn() }
   await keyboard.drain()
@@ -206,6 +206,19 @@ func voiceShortcutTypingOrReturnForwardsAndRejectsLateWrites(
   #expect(!keyboard.send(.keyUp, 2, modifiers))
   await keyboard.drain()
   #expect(keyboard.actions == [.start, .stop])
+}
+
+@Test @MainActor func voiceShortcutReleasesItsKeyAfterAMissedKeyUp() async {
+  var shortcuts = VoiceShortcuts()
+  shortcuts.single = Shortcut(key: 49, flags: .maskAlternate)
+  let keyboard = VoiceKeyboard(shortcuts: shortcuts)
+  #expect(!keyboard.send(.keyDown, 49, .maskAlternate))
+  keyboard.secure.withLock { $0 = true }
+  #expect(keyboard.send(.keyUp, 49, .maskAlternate))
+  keyboard.secure.withLock { $0 = false }
+  #expect(keyboard.send(.keyDown, 49))
+  #expect(keyboard.send(.keyDown, 49, repeated: true))
+  #expect(keyboard.send(.keyUp, 49))
 }
 
 @Test(arguments: [CGKeyCode(61), 62]) @MainActor
