@@ -5903,6 +5903,41 @@ func aQueuedCommandDoesNotFollowAWriteThatLostItsField(action: ShortcutAction) a
   #expect(h.notice == CommandStatus.unverified.message)
 }
 
+@Test @MainActor func aQueuedCommandDoesNotFollowARetryThatLostItsField() async throws {
+  let text = "Send the report"
+  var attempts = 0
+  let h = SessionHarness(text, method: .keyboard) { _, _, _ in
+    attempts += 1
+    if attempts == 1 { throw CommandStatus.modelFailed }
+    return "A rewritten sentence that needs several keyboard events."
+  }
+  defer { h.close() }
+  h.resultMode = .replaceWhenPossible
+  h.field.selectText(text)
+  await h.perform(.rewrite)
+  let failure = try #require(h.session.failure)
+  var started = false
+  h.field.keyboardEvents = { [unowned h] event in
+    if event.type == .keyDown, let text = NSEvent(cgEvent: event)?.characters {
+      if started { h.field.insert(text) }
+      started = true
+    }
+    return true
+  }
+  let work = Task { await h.session.retryFailedAI(failure.id) }
+  try await h.waitUntil { started }
+  let next = h.session.handle(.rewrite, settings: .init())
+  let other = "Text in another field"
+  h.field.origin = UUID()
+  h.field.view.string = other
+  h.field.selectText(other)
+  h.session.focusChanged()
+  await work.value
+  await next.value
+  #expect(h.text == other && attempts == 2)
+  #expect(h.notice == CommandStatus.unverified.message)
+}
+
 @Test @MainActor func slowBackgroundReadDoesNotDisownASubmittedLayoutFix() async throws {
   let h = SessionHarness("l;ylfu")
   defer { h.close() }

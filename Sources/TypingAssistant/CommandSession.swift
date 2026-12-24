@@ -533,6 +533,7 @@ import TypingAssistantCore
       guard !Task.isCancelled, let status else { return }
       trace.finish(status)
       count(failure.action, failed.target, status)
+      if status == .unverified { cancelLayoutWaiters() }
       if status == .replaced {
         announceReplacement(by: failure.action, anchor: failure.anchor)
       } else if status != .resultReady, presentedFailure == nil {
