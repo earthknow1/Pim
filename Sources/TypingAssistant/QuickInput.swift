@@ -24,7 +24,7 @@ enum QuickInput {
   @MainActor static func read(_ board: NSPasteboard) throws -> Self {
     let revision = board.changeCount
     guard let items = board.pasteboardItems, items.count == 1, let item = items.first,
-      !item.types.contains(.init("org.nspasteboard.ConcealedType"))
+      !NSPasteboard.isConcealed(item.types)
     else { throw Failure.unavailable }
     let value: Self
     if let type = [NSPasteboard.PasteboardType.png, .tiff].first(where: item.types.contains)

@@ -82,6 +82,8 @@ public enum CommandStatus: String, Error, Sendable {
   /// The write was sent but the field never showed the result within the readback deadline.
   case unverified
   case noSmartFix
+  /// Copy and Paste would expose a password or a passing entry that is on the clipboard.
+  case clipboardProtected
 }
 
 public struct TextContext: Equatable, Sendable {

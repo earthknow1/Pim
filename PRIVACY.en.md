@@ -46,6 +46,9 @@ When you press ⇧⌫ in one of them, Pim does this for you:
 2. Copies the selected text (⌘C) and converts it.
 3. Pastes the result (⌘V) and puts the original clipboard back.
 
+**If what you copied is a password**, Pim does none of this and tells you why, because an app or website that reads the clipboard late could get the password.
+Pim knows this from the mark that password managers put on what they copy. Anything marked as temporary is treated the same way. Pim cannot recognise a password that was copied without a mark.
+
 If nothing is selected, there is nothing to copy. Pim may then use the word it remembers instead: it deletes the word and types it again, without the clipboard.
 Translating and rewriting do not copy your text this way.
 

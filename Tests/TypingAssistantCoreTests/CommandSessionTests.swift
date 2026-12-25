@@ -2015,7 +2015,7 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
     .unavailable, .noSelection, .nothingToConvert, .unconvertibleSelection, .noInsertionPoint,
     .stale, .failed, .undeterminedLanguage, .translationUnsupported, .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
-    .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified,
+    .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified, .clipboardProtected,
   ]
   for language in [AppLanguage.thai, .english] {
     Preferences.setLanguage(language)
@@ -6273,4 +6273,41 @@ func undoSurvivesKeysThatInsertNoText(code: CGKeyCode) async throws {
   await h.perform(.undo)
   #expect(h.text == "wmp")
   #expect(h.statuses.last == CommandStatus.undone.message)
+}
+
+@Test(arguments: [true, false]) @MainActor
+func aCopiedPasswordStopsTheFixAndTheNoticeSaysWhy(terminal: Bool) async {
+  let h = SessionHarness("")
+  defer { h.close() }
+  if terminal {
+    h.useTerminal("echo ")
+    h.terminal.pid = h.clipboard.pid
+    for character in "l;ylfu" {
+      h.session.typed(String(character), layout: .english, mode: "Manual")
+      h.terminal.line.append(character)
+    }
+  } else {
+    h.blocked = .unavailable
+    h.useClipboardWithoutFocus("l;ylfu")
+  }
+  h.clipboard.pasteboard.setString("synthetic secret", forType: .string)
+  h.clipboard.pasteboard.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+  await h.perform(.layout)
+  #expect(h.notice == CommandStatus.clipboardProtected.message)
+  #expect(h.clipboard.postedFlags.isEmpty && h.clipboard.pasteboard.restores == 0)
+  #expect(h.clipboard.fallbackSelection == (terminal ? nil : "l;ylfu"))
+  #expect(h.terminal.line == (terminal ? "echo l;ylfu" : ""))
+}
+
+@Test @MainActor func aRewriteThatReplacesTextNeverTouchesTheClipboard() async {
+  let h = SessionHarness("original") { _, _, _ in "rewritten" }
+  defer { h.close() }
+  h.allowsClipboardFallback = true
+  h.clipboard.pasteboard.setString("synthetic secret", forType: .string)
+  h.clipboard.pasteboard.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+  let revision = h.clipboard.pasteboard.changeCount
+  h.field.selectText("original")
+  await h.perform(.rewrite)
+  #expect(h.text == "rewritten")
+  #expect(h.clipboard.pasteboard.changeCount == revision && h.clipboard.postedFlags.isEmpty)
 }

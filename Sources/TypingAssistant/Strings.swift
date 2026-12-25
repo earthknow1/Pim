@@ -302,6 +302,11 @@ extension CommandStatus {
     case .preparingLanguages: S.preparingLanguages.s
     case .aiUnavailable: S.aiUnavailable.s
     case .unverified: S.unverified.s
+    case .clipboardProtected:
+      Localized(
+        "ยังไม่ได้แก้ เพราะช่องนี้ต้องใช้คลิปบอร์ด แต่ที่คัดลอกไว้อาจเป็นรหัสผ่าน คัดลอกอย่างอื่นแล้วลองอีกครั้ง",
+        "Not fixed. This field needs the clipboard, and what you copied may be a password. Copy something else and try again."
+      ).s
     }
   }
 }

@@ -47,6 +47,8 @@ import TypingAssistantCore
   var changeCount: Int { get }
   func snapshot() -> [Item]
   func copiedString() -> String?
+  /// Whether something on the clipboard is marked as secret or as there for a moment only.
+  var holdsProtectedCopy: Bool { get }
   func writeString(_ text: String, replacing revision: Int) -> (claimed: Int, written: Bool)?
   /// The clipboard version Pim last limited to this Mac. The option itself cannot be read back.
   var hostOnlyChangeCount: Int? { get }
@@ -71,9 +73,33 @@ extension NSPasteboard: CompatibilityPasteboard {
     }
   }
 
+  // The names come from nspasteboard.org, with the older ones that it lists.
+  private static let concealedMarks: Set<String> = [
+    "org.nspasteboard.ConcealedType", "com.agilebits.onepassword",
+  ]
+  private static let transientMarks: Set<String> = [
+    "org.nspasteboard.TransientType", "de.petermaurer.TransientPasteboardType",
+    "com.typeit4me.clipping", "Pasteboard generator type",
+  ]
+
+  /// A password manager marked this as secret.
+  static func isConcealed(_ types: [PasteboardType]) -> Bool {
+    types.contains { concealedMarks.contains($0.rawValue) }
+  }
+
+  /// Secret, or put there by a tool that takes it away again within seconds. Putting that back
+  /// later would keep what was meant to disappear.
+  static func isProtected(_ types: [PasteboardType]) -> Bool {
+    isConcealed(types) || types.contains { transientMarks.contains($0.rawValue) }
+  }
+
+  var holdsProtectedCopy: Bool {
+    Self.isProtected(types ?? [])
+      || pasteboardItems?.contains { Self.isProtected($0.types) } == true
+  }
+
   func copiedString() -> String? {
-    let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
-    guard pasteboardItems?.contains(where: { $0.types.contains(concealed) }) != true
+    guard pasteboardItems?.contains(where: { Self.isConcealed($0.types) }) != true
     else { return nil }
     return string(forType: .string)
   }
@@ -193,9 +219,11 @@ extension NSPasteboard: CompatibilityPasteboard {
       return current == (target, range)
     }
 
+    let beforeCount = pasteboard.changeCount
+    // Whatever was copied before comes back after Paste, and a page that reads late gets it.
+    guard !pasteboard.holdsProtectedCopy else { return .clipboardProtected }
     clipboardCaptures += 1
     defer { clipboardCaptures -= 1 }
-    let beforeCount = pasteboard.changeCount
     let saved = pasteboard.snapshot()
     let hostOnly = pasteboard.hostOnlyChangeCount == beforeCount
     guard stillCurrent() else { return .stale }
