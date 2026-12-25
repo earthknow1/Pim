@@ -67,19 +67,33 @@ T4, an app that refuses, answers late or never, or gets the command twice, needs
 These tests were also run against 33 writers with one broken place each, such as no comparison of the text, an Undo without checks, or a second call, and noticed every one.
 
 **The end.**
-One damaged text in T1, T2b or T3, or one text that ⌘Z does not bring back in T2a or T2c, ends the run.
+One damaged text in T1, T2b or T3, one text that ⌘Z does not bring back in T2a or T2c, one write in T1 that is not void, or one write in T2c before the last check, ends the run.
 Then the cause is looked for and repaired once, and everything is counted again from zero.
 After a second damage this writer is given up.
 
 **Whose fault it is.**
 A wrong text after a call is always the writer's.
-A wrong text without any call, or a text that nobody can read (empty, and a caret of -1), is the setup's.
+A wrong text without any call is the setup's, also one that nobody can read.
 Then that part says nothing and is counted anew from zero.
+A text that nobody can read after a call (empty, and a caret of -1) is not excused: the part is counted anew once and the result says so, and a second time it is damage by the writer.
+In T2a and T2c a write counts also in a try that is thrown away: before the last check any write is damage, and otherwise a text that ⌘Z does not bring back.
+One case is no damage, only in a try that is thrown away, behind the last check and after exactly one call: the text after ⌘Z is exactly the text from just before the call with the new word at its place, and that ⌘Z did take something back, so the text before it was another one.
+Then the late change came after a right write, and ⌘Z took back the change.
+If the log cannot show that ⌘Z took something back, it stays damage.
+In T1 a new offer that is written while all letters typed for the panel stand in the document is void, because no panel had the keys.
+That holds only if the question about the keyboard, asked just before the offer, was answered with "yes": `"keyboard":"yes"` in the `TRY` line.
+Fewer than 55 open tries with the panel open on one macOS means that T1 is not answered there.
+An older try counts there only if the writer made its offer.
+A job that breaks off after its first `TRY` line keeps its damage. Without damage its part is counted anew. No part is counted anew more than once, whatever the reason.
+A second count of a part without one of these reasons, or a third one, makes the whole result not passed.
+A text that nobody can read after a call, in a part that was already counted anew for any reason, is damage.
+After the one repair of the writer a new count begins, and each part has its one time again.
 Nobody decides this case by case.
 
 **Which run counts.**
 The first run of the count, with its first attempt.
-A job that wrote no `TRY` line, for example because GitHub had no free Mac, may run again.
+A later one counts only for a part that is counted anew by the rules above, and the result names it.
+A job that wrote no `TRY` line, for example because GitHub had no free Mac, may run again, because nothing was counted in it.
 A green job is not a pass: the saved tries decide.
 
 These values were fixed too:
@@ -97,28 +111,54 @@ Neither is the way of a key from the keyboard to the counter, about 1 ms here.
 
 A reader who did not build the writer checked the measurement and found the faults behind most of these changes.
 
-- **Gap, 98 instead of 99 of 100.**
+- **Gap, 98 instead of 99 of 100** (25 December 2026).
   The earlier look at TextEdit had already shown 9 slow writes in 800 (1.1 %) when this was changed.
   So the old mark would have failed about by the toss of a coin, whatever the writer does.
   How much text is harmed follows the usual gap and not the few slow ones.
-- **T1, which tries count.**
+- **T1, which tries count** (25 December 2026).
   Only the document tells now whether the keys went to the panel.
   Before, the writer's own question decided it, so a wrong answer would have removed exactly the try that shows the fault.
-- **T3, another broken writer.**
+- **T1, 60 instead of 40 open tries** (25 December 2026).
+  There are 20 of each kind now: an older offer, an older offer for an Undo, and a new one.
+  A new offer should be refused already when it is asked for, so only the older ones test the check before the call.
+- **T2b, false alarms** (25 December 2026).
+  Those of the write before an Undo count too, because before nobody would have seen them.
+- **T3, another broken writer** (25 December 2026).
   The old one did not go through the same moment as the real one, so it could not show that the test sees a letter lost there.
-- **T3, held calls.**
+- **T3, held calls** (25 December 2026).
   In two of three groups instead of one of two, and for up to 30 ms instead of 10.
   The first rehearsal of the new broken writer showed that a letter does harm only when it really comes first, and that this happened too seldom.
-  The mark stayed, and the test became harder for every writer.
-- **T2a and T2c** count only tries in which the change really came in time.
-- **Undo** is now part of T1, T2a and T2c.
-- **New marks:** no wrong words, no second call, enough keys in the gap, both orders in T3, enough harmed texts in T2a, ⌘Z after one more letter.
-- **⌘Z after one more letter.**
+  The mark stayed.
+  The test is harder where the letter comes first, and thinner where it comes behind the write: in TextEdit about 100 letters instead of about 160, by a reader's model.
+  No mark guards that order in TextEdit. The own window has one, 100 letters.
+- **T2a and T2c, which tries count** (25 December 2026).
+  Only those in which the change really came in time, because without the change nothing is tested.
+- **Undo** (25 December 2026).
+  It is now part of T1, T2a and T2c, because an Undo writes too.
+- **New marks** (25 December 2026).
+  No wrong words, no second call, enough keys in the gap, both orders in T3, enough harmed texts in T2a, ⌘Z after one more letter.
+  Without them a part could pass although it had tested too little, or although the writer had said something wrong.
+- **⌘Z after one more letter** (25 December 2026).
   The first ⌘Z may take that letter together with the write.
   That is told and is no damage, because TextEdit always takes back a stretch of typing as one, and ⇧⌘Z brings it again.
   Text that stood there before the write must never stay lost.
-- **Autocorrect** corrects words only. Capitals, quotes and dashes by themselves are off, because they changed sentences before the writer did anything.
-- **The setup** ends TextEdit when a document does not open, writes a line for every number, and does not sleep in the last 20 ms before a key.
+- **The end, "one text that ⌘Z does not bring back" instead of "one ⌘Z that does not repair"** (25 December 2026).
+  Only the tries with one more letter may need a second ⌘Z.
+  In all others of T2a and T2c still one ⌘Z has to repair the text.
+- **The end, writes** (25 December 2026).
+  A write in T1 that is not void, and one in T2c before the last check, are named now too, because the program already stopped there.
+- **Whose fault it is, and which run counts** (25 December 2026).
+  Both sections are new.
+  Before, nothing said when a part may be counted anew, and after a bad number that would have been an excuse.
+  Another reader then found four gaps in them, and the rules for these were added on the same day: a text that nobody can read after a call, writes in tries that are thrown away, T1 without a panel and its smallest number of tries, and jobs that break off.
+  The one case that is no damage was added with them.
+  Without it, a deletion that comes too late would be blamed on a right write.
+- **Autocorrect** (25 December 2026).
+  It corrects words only. Capitals, quotes and dashes by themselves are off, because they changed sentences before the writer did anything.
+  The offer comes only after the text stood still for 1 s, the sentences are all English, and the wrong words are as long as the right ones.
+  So this part became gentler: it tests autocorrect behind a pause, with words of equal length.
+- **The setup** (25 December 2026).
+  It ends TextEdit when a document does not open, writes a line for every number, and does not sleep in the last 20 ms before a key.
   The reason for the closed documents was found: while macOS shows its small bubble with a correction, TextEdit opens no other document, and after Escape it goes on.
 
 ### What this run cannot show
@@ -143,4 +183,7 @@ Each `ROW` line is one answer.
 Each number that did not become a try has a line too, with the reason.
 "Not answered" means that it could not be measured. It is never a pass.
 `STOP` is damage that was not made on purpose, `VOID` a fault of the setup.
-The program ends with 3 after either of them, with 4 when any other row is not as wanted, and with 1 when its time is up.
+The program ends with 3 after either of them, with 1 when its time is up, and with 4 when another row is not as wanted.
+T2b is an exception: there only damage and too few tries are not as wanted.
+A missed mark, such as too many false alarms or too long a gap, stands in the row and still ends with 0.
+So a 0 is not a pass.
