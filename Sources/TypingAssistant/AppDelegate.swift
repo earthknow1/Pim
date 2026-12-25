@@ -234,7 +234,8 @@ import notify
     diagnose: { $0.record() },
     count: { action, target, status in
       UsageCount.record(action: action, target: target, status: status)
-    })
+    },
+    pasted: { [field] in field.noteUnconfirmedWrite(in: $0) })
   private lazy var resultRecovery = AIResultRecovery(
     quickActions: quickActions, session: session, models: models,
     canUseAI: { [weak self] in

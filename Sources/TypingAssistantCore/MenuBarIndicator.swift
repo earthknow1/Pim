@@ -1,6 +1,6 @@
 /// Only probe the focused field while assistance is available.
 public enum MenuBarIndicator: Equatable, Sendable {
-  case editable, noField, unsupported, secure
+  case editable, nothingBefore, unconfirmed, noField, unsupported, secure
   case paused, disabledInApp, needsAccessibility, someAppsOnly, stopped
 
   public static func inactive(
@@ -16,6 +16,8 @@ public enum MenuBarIndicator: Equatable, Sendable {
   public init(field: FieldSupport) {
     switch field {
     case .editable: self = .editable
+    case .nothingBefore: self = .nothingBefore
+    case .unconfirmed: self = .unconfirmed
     case .none: self = .noField
     case .unsupported: self = .unsupported
     case .secure: self = .secure
@@ -24,7 +26,7 @@ public enum MenuBarIndicator: Equatable, Sendable {
 
   public var winks: Bool {
     switch self {
-    case .editable, .noField, .unsupported, .secure: true
+    case .editable, .nothingBefore, .unconfirmed, .noField, .unsupported, .secure: true
     case .paused, .disabledInApp, .needsAccessibility, .someAppsOnly, .stopped: false
     }
   }

@@ -39,7 +39,7 @@ If you often use an app like that, turn Pim off for it from the P menu.
 ## Clipboard
 
 Some apps do not let Pim read or change the field you are typing in.
-There is no list of them yet. If the dot beside the P in the menu bar is not green, the field may be one of these. Where the dot is green, Pim does this only if changing the text directly fails.
+There is no list of them yet. If there is a ring beside the P in the menu bar, the field may be one of these. Where there is a filled dot or “!”, Pim does this only if changing the text directly fails.
 When you press ⇧⌫ in one of them, Pim does this for you:
 
 1. Remembers what is on the clipboard.
