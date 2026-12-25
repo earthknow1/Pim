@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""Check the scripts, workflows and documents of this repository against its written rules.
+
+usage: check-repo.py                     the files as they are now
+       check-repo.py --commits BASE HEAD the messages of new commits
+       check-repo.py --message FILE      one message, for a commit-msg hook
+Every message says what to do instead. The Swift sources have their own check, check-ui.swift.
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
+
+
+ROOT = Path(__file__).resolve().parent.parent
+TEST = re.compile(r"@Test\b.*?\bfunc\s+`?(\w+)", re.S)
+COMMAND = re.compile(r"(?:\bswift test\b|\btest\.sh\b|\brun_swift_tests\b).*")
+SELECTION = re.compile(r"--(?:filter|skip)[ =]+(\"[^\"]*\"|'[^']*'|[^\s`|;)]+)")
+USES = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)")
+USES_FILE = re.compile(
+    r"(?:^|[;&|(])\s*(?:sudo\s+|xcrun\s+)?"
+    r"(?:tar|unzip|ditto|installer|chmod|cmake|make|sh|bash|python3|open)\s"
+)
+
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+SCRIPT = re.compile(r"(?<![\w/.-])scripts/[\w./-]+\.(?:sh|py|swift)\b")
+# Every place that says on which macOS Pim starts.
+MINIMUM = {
+    "Package.swift": r"\.macOS\(\.v(\d+)\)",
+    "Resources/Info.plist": r"LSMinimumSystemVersion</key>\s*<string>(\d+)\.",
+    "scripts/build-rust.sh": r"MACOSX_DEPLOYMENT_TARGET=(\d+)\.",
+    "scripts/build-app.sh": r"-platform_version -Xlinker macos -Xlinker (\d+)\.",
+    "scripts/build-local-model.sh": r"CMAKE_OSX_DEPLOYMENT_TARGET=(\d+)\.",
+    "scripts/build-voice.sh": r"-mmacosx-version-min=(\d+)\.",
+}
+PRIVATE_REPOSITORY = "github.com/earthknow1/typing-assistant"
+SUBJECT = re.compile(
+    r"(?:feat|fix|perf|refactor|test|docs|build|ci|chore|style|revert|merge)(?:\([\w./-]+\))?!?: \S.*"
+)
+# The same document in Thai and English.
+# Names in the guide that macOS shows, and two that ResultComparison puts together.
+ELSEWHERE = {
+    "Canadian", "Differentiate Without Color", "Keyboard navigation", "Open Anyway", "Shortcut",
+    "Show Changes", "Show Original", "System Settings", "ไป", "ไปที่โฟลเดอร์…",
+}
+MENU = re.compile(r"(?<!System )\bSettings(?: → [^→,.;:()|]+)+")
+PAIRS = (("README.md", "README.en.md"), ("PRIVACY.md", "PRIVACY.en.md"))
+PRIVATE_FILE = re.compile(
+    r"(?:^|/)(?:\.env(?:\.(?!example$).*)?|id_(?:rsa|ed25519)|[^/]*\.(?:p12|p8|pem|key|cer|mobileprovision|"
+    r"keychain(?:-db)?|wav|m4a|mp3|caf|aiff?|gguf|safetensors|log))$",
+    re.I,
+)
+SECRET = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{36}|\bgithub_pat_\w{20}|\bAKIA[0-9A-Z]{16}\b"
+    r"|\bhf_[A-Za-z0-9]{30}|\bsk-[A-Za-z0-9_-]{24}|\bxox[abp]-\w{10}"
+)
+# Invented names, and the build server that left its path in the pinned MLX library.
+HOME = re.compile(r"/(?:Users|home)/(?!(?:example|runner|you|name)\b)[A-Za-z][\w.-]*/")
+
+
+def tracked(root=ROOT):
+    names = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=root, check=True, capture_output=True,
+    ).stdout.decode().split("\0")
+    return sorted(name for name in names if name and (root / name).is_file())
+
+
+def logical_lines(text):
+    """Yield (number, line) with shell continuations joined and comments left out."""
+    start, joined = 0, ""
+    for number, line in enumerate(text.splitlines(), 1):
+        if not joined:
+            start = number
+            if line.lstrip().startswith("#"):
+                continue
+        if line.endswith("\\"):
+            joined += line[:-1] + " "
+            continue
+        yield start, joined + line
+        joined = ""
+    if joined:
+        yield start, joined
+
+
+def test_names(root, names):
+    found = set()
+    for name in names:
+        if name.startswith("Tests/") and name.endswith(".swift"):
+            found.update(TEST.findall((root / name).read_text(encoding="utf-8")))
+    return found
+
+
+def workflow_errors(name, text):
+    if re.search(r"^\s*pull_request_target\b", text, re.M):
+        yield (
+            f"{name}: pull_request_target gives a stranger's code the rights of this repository;"
+            " use pull_request"
+        )
+    if not re.search(r"^permissions:", text, re.M):
+        yield f"{name}: add 'permissions: contents: read' at the top, or the token can write"
+    lines = text.splitlines()
+    for number, line in enumerate(lines, 1):
+        if not (match := USES.match(line)) or match[1].startswith("./"):
+            continue
+        action, _, version = match[1].partition("@")
+        if not re.fullmatch(r"[0-9a-f]{40}", version):
+            yield (
+                f"{name}:{number}: {action}@{version} can change under us; pin the commit from"
+                f" 'git ls-remote https://github.com/{action}' and name the version in a comment"
+            )
+        if action != "actions/checkout":
+            continue
+        indent = len(line) - len(line.lstrip())
+        step = []
+        for following in lines[number:]:
+            depth = len(following) - len(following.lstrip())
+            if following.strip() and (depth < indent or following.lstrip().startswith("- ")):
+                break
+            step.append(following.strip())
+        if "persist-credentials: false" not in step:
+            yield (
+                f"{name}:{number}: add 'persist-credentials: false' under 'with:', or every later"
+                " step can read the token"
+            )
+
+
+def download_errors(name, text):
+    lines = list(logical_lines(text))
+    for index, (number, line) in enumerate(lines):
+        if not re.search(r"\b(?:curl|wget)\b", line) or "command -v" in line:
+            continue
+        if re.search(r"\|\s*(?:\w+=\S+\s+)*(?:sudo\s+)?(?:ba|z)?sh\b", line):
+            yield f"{name}:{number}: never pipe a download into a shell; save it and check its SHA-256"
+            continue
+        for _, following in lines[index + 1 :]:
+            if re.search(r"shasum -a 256 -c|sha256sum -c", following):
+                break
+            if USES_FILE.search(following):
+                yield (
+                    f"{name}:{number}: the download is used before its SHA-256 is checked; add"
+                    " 'shasum -a 256 -c' with the pinned hash right after it"
+                )
+                break
+        else:
+            yield f"{name}:{number}: check the download with 'shasum -a 256 -c' and a pinned hash"
+
+
+def test_command_errors(name, text, tests):
+    for number, line in logical_lines(text):
+        for command in COMMAND.findall(line):
+            if command.startswith("swift test") and "--no-parallel" not in command:
+                yield (
+                    f"{name}:{number}: add --no-parallel; the tests share the windows, the keyboard"
+                    " and the settings of one app"
+                )
+            for selection in SELECTION.findall(command):
+                pattern = selection.strip("\"'")
+                if variable := re.fullmatch(r"\$\{?(\w+)\}?", pattern):
+                    value = re.search(rf"^\s*{variable[1]}=(.+)$", text, re.M)
+                    if not value:
+                        continue
+                    pattern = value[1].strip("\"'")
+                if pattern.startswith("<"):
+                    continue
+                if not any(re.search(pattern, f"TypingAssistantCoreTests.{test}()") for test in tests):
+                    yield (
+                        f"{name}:{number}: no test matches {pattern}, so this would run nothing or skip"
+                        " nothing; use the name of a test that exists"
+                    )
+
+
+def without_code(text):
+    return re.sub(r"^(`{3,}|~{3,}).*?^\1", lambda block: "\n" * block[0].count("\n"), text, flags=re.S | re.M)
+
+
+def anchors(text):
+    """The names GitHub gives to the headings of a document."""
+    for heading in re.findall(r"^#+ (.+?)\s*$", without_code(text), re.M):
+        heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading).lower()
+        yield re.sub(r"[^\w\- \u0e00-\u0e7f]", "", heading).replace(" ", "-")
+
+
+def link_errors(root, name, text, names):
+    folders = {str(parent) for other in names for parent in PurePosixPath(other).parents}
+    for number, line in enumerate(without_code(text).splitlines(), 1):
+        for link in LINK.findall(line):
+            if PRIVATE_REPOSITORY in link:
+                yield f"{name}:{number}: nobody else can open {PRIVATE_REPOSITORY}; say it here or drop the link"
+            if re.match(r"[a-z][a-z+.-]*:", link):
+                continue
+            path, _, anchor = unquote(link).partition("#")
+            target = name
+            if path:
+                parts = []
+                for part in (PurePosixPath(name).parent / path).parts:
+                    parts = parts[:-1] if part == ".." else [*parts, part]
+                target = "/".join(parts) or "."
+            if target not in names and target not in folders:
+                yield f"{name}:{number}: {link} is not in the repository; link a file that is, or drop the link"
+            elif anchor and target.endswith(".md"):
+                if anchor not in anchors((root / target).read_text(encoding="utf-8")):
+                    yield f"{name}:{number}: {target} has no heading #{anchor}; use the heading it has now"
+
+
+def script_errors(name, text, names):
+    for number, line in enumerate(text.splitlines(), 1):
+        for script in SCRIPT.findall(line):
+            if script not in names:
+                yield f"{name}:{number}: {script} does not exist; name the script that does this now"
+
+
+def version_errors(root, names):
+    found = {}
+    for name, pattern in MINIMUM.items():
+        if name not in names:
+            continue
+        match = re.search(pattern, (root / name).read_text(encoding="utf-8"))
+        if not match:
+            yield f"{name}: no minimum macOS found; say it as before or update MINIMUM in check-repo.py"
+            continue
+        found[name] = match[1]
+    if len(set(found.values())) > 1:
+        listed = ", ".join(f"{name} {version}" for name, version in found.items())
+        yield f"different minimum macOS versions: {listed}; Pim must build and start with the same one"
+
+
+def pair_errors(root, names):
+    for thai, english in PAIRS:
+        if not {thai, english} <= names:
+            continue
+        shapes = [
+            re.findall(r"^(#+) ", without_code((root / name).read_text(encoding="utf-8")), re.M)
+            for name in (thai, english)
+        ]
+        if shapes[0] != shapes[1]:
+            yield f"{thai} and {english} have different sections; put the change into both"
+
+
+def plan_errors(root, name, names):
+    """A diagnostics plan is checked in its own commit. This keeps it true afterwards."""
+    plan = json.loads((root / name).read_text(encoding="utf-8"))
+    for key in ("source", "test"):
+        values = plan.get(key, [])
+        for value in [values] if isinstance(values, str) else values:
+            path, _, test = value.partition("#")
+            if path not in names:
+                yield f"{name}: {path} does not exist any more; name the file that holds it now"
+            elif test and not re.search(rf"\b(?:func|fn|def) `?{test}\b", (root / path).read_text(encoding="utf-8")):
+                yield f"{name}: {path} has no test {test} any more; name the test that proves this now"
+
+
+def field_errors(root, names):
+    """The policy lists the fields a plan may name. The app decides which exist."""
+    source, policy = "Sources/TypingAssistant/Diagnostics.swift", "scripts/check-diagnostics.py"
+    if not {source, policy} <= names:
+        return
+    event = re.search(
+        r"^struct DiagnosticEvent\b.*?^  (?:enum|struct|func)\b", (root / source).read_text(encoding="utf-8"),
+        re.S | re.M,
+    )
+    allowed = re.search(r"^METADATA = \{(.*?)\}", (root / policy).read_text(encoding="utf-8"), re.S | re.M)
+    fields = set(re.findall(r"^  var (\w+)", event[0], re.M)) if event else set()
+    listed = set(re.findall(r'"(\w+)"', allowed[1])) if allowed else set()
+    if fields != listed or not fields:
+        changed = ", ".join(sorted(fields ^ listed)) or "nothing found"
+        yield f"{policy}: METADATA and DiagnosticEvent in {source} differ ({changed}); change both"
+
+
+def decision_errors(name, text, names):
+    if follower := re.search(r"^superseded-by:\s*(\d{4})", text, re.M):
+        if not any(other.startswith(f"docs/adr/{follower[1]}-") for other in names):
+            yield f"{name}: decision {follower[1]} does not exist; name the one that replaced this"
+
+
+def label_errors(root, names):
+    """Documents name buttons and menus. A name that changed in the app has to change there too."""
+    shown = set()
+    for name in names:
+        if name.startswith("Sources/") and name.endswith(".swift"):
+            shown |= set(re.findall(r'"([^"\\\n]+)', (root / name).read_text(encoding="utf-8")))
+    if not shown:
+        return
+    everything = "\n".join(shown)
+
+    def missing(name, number, label):
+        return f"{name}:{number}: the app shows no '{label}'; write the name that users see now"
+
+    for name in sorted(name for name in names if name.endswith(".md")):
+        for number, line in enumerate((root / name).read_text(encoding="utf-8").splitlines(), 1):
+            if name == "GLOSSARY.md" and line.startswith("ชื่อสำหรับผู้ใช้คือ"):
+                for label in re.findall(r'"([^"]+)"', line):
+                    for part in label.split(" / "):
+                        if part not in everything:
+                            yield missing(name, number, part)
+            # In the guide, bold words are the names of buttons and settings, or keys to press.
+            if name == "docs/guide.md":
+                for path in re.findall(r"\*\*([^*]+)\*\*", line):
+                    for label in path.split(" → "):
+                        # "Turn off Pim in…" stands for the name of any app.
+                        known = label in ELSEWHERE or label.startswith("กด ")
+                        if not known and label.split("…")[0] not in everything:
+                            yield missing(name, number, label)
+            if "Xcode" in line:
+                continue
+            for steps in MENU.findall(line.replace("*", "").replace("`", "")):
+                for step in steps.split(" → ")[1:]:
+                    # Text can follow the last step. Thai has no spaces to end it.
+                    if not any(
+                        len(label) > 2 and re.match(re.escape(label.rstrip("…")) + r"(?![A-Za-z])", step)
+                        for label in shown
+                    ):
+                        yield missing(name, number, step.strip()[:40])
+
+
+def private_errors(root, name):
+    if PRIVATE_FILE.search(name):
+        yield f"{name}: keys, recordings and logs stay on your Mac; take the file out of Git"
+        return
+    try:
+        text = (root / name).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return
+    for number, line in enumerate(text.splitlines(), 1):
+        if SECRET.search(line):
+            yield f"{name}:{number}: this looks like a secret; take it out and make it invalid where it came from"
+        if match := HOME.search(line):
+            yield f"{name}:{number}: {match[0]} names a person's folder; use $HOME, ~ or /Users/example/"
+
+
+def errors(root=ROOT):
+    names = tracked(root)
+    tests = test_names(root, names)
+    known = set(names)
+    yield from version_errors(root, known)
+    yield from pair_errors(root, known)
+    yield from field_errors(root, known)
+    yield from label_errors(root, known)
+    for name in names:
+        yield from private_errors(root, name)
+        if name.startswith("docs/diagnostics/") and name.endswith(".json"):
+            yield from plan_errors(root, name, known)
+        script = name.endswith((".sh", ".command"))
+        workflow = name.startswith(".github/workflows/")
+        if not (script or workflow or name.endswith(".md")):
+            continue
+        text = (root / name).read_text(encoding="utf-8")
+        if workflow:
+            yield from workflow_errors(name, text)
+        if workflow or script:
+            yield from download_errors(name, text)
+        yield from test_command_errors(name, text, tests)
+        # The tests of scripts write scripts of their own, and Langslip comes with its notice.
+        if not name.startswith("scripts/test-") and "/Langslip/" not in name:
+            yield from script_errors(name, text, known)
+        if name.endswith(".md"):
+            yield from link_errors(root, name, text, known)
+            yield from decision_errors(name, text, known)
+
+
+def message_errors(message, label):
+    subject = message.split("\n", 1)[0]
+    # Git and GitHub write these two themselves.
+    if subject.startswith(("Merge ", 'Revert "')):
+        return
+    if not SUBJECT.fullmatch(subject):
+        yield (
+            f"{label}: '{subject}' needs a type, for example 'fix: keep the reading position';"
+            " CONTRIBUTING.md lists the types"
+        )
+    elif re.search(r"[\u0e00-\u0e7f]", subject):
+        yield f"{label}: write the subject in English; the text below it can be Thai"
+
+
+def commit_errors(base, head):
+    log = subprocess.run(
+        ["git", "log", "--format=%h%x00%B%x01", f"{base}..{head}"],
+        cwd=ROOT, check=True, capture_output=True, text=True,
+    ).stdout
+    for entry in filter(str.strip, log.split("\1")):
+        commit, message = entry.strip().split("\0", 1)
+        yield from message_errors(message, commit)
+
+
+def main(arguments):
+    if len(arguments) == 3 and arguments[0] == "--commits":
+        found = list(commit_errors(*arguments[1:]))
+    elif len(arguments) == 2 and arguments[0] == "--message":
+        found = list(message_errors(Path(arguments[1]).read_text(encoding="utf-8"), "commit message"))
+    elif arguments:
+        sys.exit(__doc__)
+    else:
+        found = list(errors())
+    for error in found:
+        print(f"error: {error}", file=sys.stderr)
+    if not found:
+        print("Repository rules passed")
+    return bool(found)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

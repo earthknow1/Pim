@@ -15,18 +15,15 @@ jobs:
         os: [ubuntu-latest, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
-      - name: Check local issue tracker
-        if: runner.os != 'macOS'
-        run: |
-          python3 scripts/test-check-issues.py
-          python3 scripts/check-issues.py
-      - name: Test the app bundle check
-        if: runner.os != 'macOS'
-        run: python3 scripts/test-check-bundle.py
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
           components: rustfmt, clippy
+      - name: Rules
+        run: sh scripts/lint.sh
       - name: Rust tests and C ABI
         if: runner.os != 'macOS'
         env:
@@ -64,10 +61,9 @@ jobs:
         run: |
           TA_QUICK_NATIVE=1 swift test --no-parallel --skip-build --filter nativePickersKeepTheSelection
           TA_AI_RESULT_SMOKE=1 swift test --no-parallel --skip-build --filter nativeLongResultScrolls
-      - name: Swift formatting and script typechecks
+      - name: Script typechecks
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |
-          swift format lint --strict --recursive Package.swift Sources Tests scripts/check-ui.swift scripts/generate-icon.swift scripts/native-smoke.swift scripts/capture-settings.swift
           swiftc -typecheck scripts/native-smoke.swift
           swiftc -typecheck scripts/capture-settings.swift
       - name: Release version and tag

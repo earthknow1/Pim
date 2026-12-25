@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+
+import runpy
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+checker = runpy.run_path(str(Path(__file__).with_name("check-repo.py")))
+errors = checker["errors"]
+message_errors = checker["message_errors"]
+PIN = "a" * 40
+WORKFLOW = f"""on: pull_request
+permissions:
+  contents: read
+jobs:
+  checks:
+    steps:
+      - uses: actions/checkout@{PIN} # v6
+        with:
+          persist-credentials: false
+      - uses: example/toolchain@{PIN} # stable
+      - run: swift test --no-parallel --filter conversionKeepsText
+"""
+DOWNLOAD = """hash=abc
+curl --fail "$url" -o src.tar.gz
+printf '%s  %s\\n' "$hash" src.tar.gz | shasum -a 256 -c -
+tar -xzf src.tar.gz
+"""
+
+
+class RepositoryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="pim-check-repo-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.write("Tests/A.swift", "@Test(arguments: [1]) @MainActor\nfunc conversionKeepsText(n: Int) {}\n")
+        self.write(".github/workflows/ci.yml", WORKFLOW)
+        self.write("scripts/build.sh", DOWNLOAD)
+        self.write("scripts/test.sh", "")
+
+    def write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def assert_refused(self, name, content, *parts):
+        self.write(name, content)
+        found = list(errors(self.root))
+        self.assertEqual(len(found), 1, found)
+        for part in parts:
+            self.assertIn(part, found[0])
+
+    def test_accepts_a_clean_repository(self):
+        self.assertEqual(list(errors(self.root)), [])
+
+    def test_refuses_a_glossary_name_that_the_app_does_not_show(self):
+        self.write("Sources/App/Strings.swift", 'let undo = Localized("คืนข้อความเดิม", "Undo")\n')
+        self.write("GLOSSARY.md", 'ชื่อสำหรับผู้ใช้คือ "Undo" หรือ "คืนข้อความเดิม".\n')
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("GLOSSARY.md", 'ชื่อสำหรับผู้ใช้คือ "Undo / Redo".\n', "GLOSSARY.md:1", "'Redo'")
+
+    def test_refuses_a_button_that_the_guide_names_and_the_app_does_not_have(self):
+        self.write("Sources/App/Strings.swift", 'let off = Localized("ปิด Pim ใน %@", "Turn off Pim in %@")\n')
+        self.write("docs/guide.md", "เลือก **ปิด Pim ใน…** หรือ **กด ⇧⌫ ซ้ำ** แล้วเปิด **System Settings → ปิด Pim**\n")
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("docs/guide.md", "เลือก **ปิดผู้ช่วยใน…**\n", "docs/guide.md:1", "'ปิดผู้ช่วยใน…'")
+
+    def test_refuses_a_menu_path_that_the_app_does_not_have(self):
+        self.write("Sources/App/Strings.swift", 'let a = Localized("ทั่วไป", "General")\n')
+        self.write("a.md", "Open Settings → General and Settings → ทั่วไปแล้ว. System Settings → Sound\n")
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("a.md", "Open **Settings → Basics** first\n", "a.md:1", "'Basics first'")
+
+    def test_refuses_actions_that_can_change(self):
+        for name in ("actions/checkout", "example/toolchain"):
+            for version in ("v6", "main", PIN[:12]):
+                with self.subTest(name=name, version=version):
+                    changed = WORKFLOW.replace(f"{name}@{PIN}", f"{name}@{version}")
+                    self.assert_refused(".github/workflows/ci.yml", changed, name, "pin the commit")
+
+    def test_refuses_a_token_left_for_later_steps(self):
+        without = WORKFLOW.replace("        with:\n          persist-credentials: false\n", "")
+        self.assert_refused(".github/workflows/ci.yml", without, "ci.yml:7", "persist-credentials")
+        kept = WORKFLOW.replace("persist-credentials: false", "persist-credentials: true")
+        self.assert_refused(".github/workflows/ci.yml", kept, "persist-credentials: false")
+
+    def test_refuses_workflows_with_too_many_rights(self):
+        self.assert_refused(
+            ".github/workflows/ci.yml", WORKFLOW.replace("on: pull_request", "on:\n  pull_request_target:"),
+            "use pull_request")
+        self.assert_refused(
+            ".github/workflows/ci.yml", WORKFLOW.replace("permissions:\n  contents: read\n", ""),
+            "contents: read")
+
+    def test_refuses_unchecked_downloads(self):
+        check = DOWNLOAD.splitlines(keepends=True)[2]
+        for content in (
+            DOWNLOAD.replace(check, ""),
+            DOWNLOAD.replace(check, "") + check,
+            "curl -fsSL https://example.com/install.sh | sh\n",
+            "curl -fsSL https://example.com/a \\\n  | sudo bash\n",
+            "wget https://example.com/a\n",
+        ):
+            with self.subTest(content=content):
+                self.assert_refused("scripts/build.sh", content, "scripts/build.sh:", "SHA-256" if "|" in content.split("\n")[0] or "\\\n" in content or "tar" in content else "shasum")
+
+    def test_refuses_parallel_swift_tests(self):
+        for command in ("swift test", "swift test --filter conversionKeepsText", "A=1 swift test \\\n  --skip-build"):
+            with self.subTest(command=command):
+                self.assert_refused("scripts/run.sh", command + "\n", "--no-parallel")
+
+    def test_refuses_names_that_match_no_test(self):
+        for command in (
+            "swift test --no-parallel --filter conversionKeptText",
+            "sh scripts/test.sh --skip 'gone|missing'",
+            "settings=gone\nrun_swift_tests swift --skip \"$settings\"",
+        ):
+            with self.subTest(command=command):
+                self.assert_refused("scripts/run.sh", command + "\n", "no test matches")
+        self.write("scripts/run.sh", "")
+        self.assert_refused("docs/guide.md", "Run `sh scripts/test.sh --filter gone`.\n", "guide.md:1")
+
+    def test_accepts_patterns_placeholders_and_arguments(self):
+        self.write("scripts/run.sh", (
+            "# swift test runs in the script below\n"
+            "name='conversionKeeps(?!Nothing)'\n"
+            "run_swift_tests swift --skip \"$name\"\n"
+            "swift test --no-parallel \"$@\"\n"))
+        self.write("docs/guide.md", "`sh scripts/test.sh --filter <test name>`\n")
+        self.assertEqual(list(errors(self.root)), [])
+
+    def test_refuses_links_that_lead_nowhere(self):
+        self.write("docs/other.md", "# Other\n\n## ตรวจ Voice (Mac)\n")
+        self.write("docs/guide.md", (
+            "[a](other.md) [b](other.md#ตรวจ-voice-mac) [c](../scripts/) [d](https://example.com)\n"
+            "```\n[e](gone.md)\n```\nRun `scripts/test.sh`.\n"))
+        self.assertEqual(list(errors(self.root)), [])
+        for link, part in (
+            ("gone.md", "not in the repository"), ("../../outside.md", "not in the repository"),
+            ("other.md#gone", "no heading"),
+            ("https://github.com/earthknow1/typing-assistant/blob/main/a.md", "nobody else can open"),
+        ):
+            with self.subTest(link=link):
+                self.assert_refused("docs/guide.md", f"\n[a]({link})\n", "docs/guide.md:2", part)
+        self.assert_refused("docs/guide.md", "Run `sh scripts/gone.sh`.\n", "scripts/gone.sh does not exist")
+
+    def test_refuses_different_minimum_versions(self):
+        self.write("Package.swift", "platforms: [.macOS(.v14)],\n")
+        self.write("Resources/Info.plist", "<key>LSMinimumSystemVersion</key><string>14.0</string>\n")
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("Package.swift", "platforms: [.macOS(.v15)],\n", "Package.swift 15", "Info.plist 14")
+
+    def test_refuses_a_translation_that_stayed_behind(self):
+        self.write("PRIVACY.md", "# ก\n## ข\n")
+        self.write("PRIVACY.en.md", "# A\n## B\n")
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("PRIVACY.en.md", "# A\n## B\n## C\n", "put the change into both")
+
+    def test_refuses_a_plan_that_became_stale(self):
+        self.write("Sources/A.swift", "")
+        plan = '{"source": "Sources/A.swift", "test": "Tests/A.swift#conversionKeepsText"}'
+        self.write("docs/diagnostics/a.json", plan)
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("docs/diagnostics/a.json", plan.replace("KeepsText", "KeptText"), "has no test")
+        self.assert_refused("docs/diagnostics/a.json", plan.replace("Sources/A", "Sources/B"), "does not exist any more")
+
+    def test_refuses_diagnostics_fields_that_differ(self):
+        event = "struct DiagnosticEvent: Codable {\n  var time = Date()\n  var stage: Stage\n\n  enum Stage {\n  }\n}\n"
+        self.write("Sources/TypingAssistant/Diagnostics.swift", event)
+        self.write("scripts/check-diagnostics.py", 'METADATA = {\n    "time", "stage",\n}\n')
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused(
+            "Sources/TypingAssistant/Diagnostics.swift", event.replace("  var stage", "  var text: String?\n  var stage"),
+            "(text)", "change both")
+
+    def test_refuses_an_unknown_follower(self):
+        self.write("docs/adr/0002-new.md", "# New\n")
+        self.write("docs/adr/0001-old.md", "---\nsuperseded-by: 0002\n---\n")
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("docs/adr/0001-old.md", "---\nsuperseded-by: 0003\n---\n", "0003 does not exist")
+
+    def test_refuses_private_files_secrets_and_folders(self):
+        for name in (".env", "config/.env.local", "signing.p12", "scripts/voice.wav", "pim.log"):
+            with self.subTest(name=name):
+                self.assert_refused(name, "x\n", name, "stay on your Mac")
+                (self.root / name).unlink()
+        for line, part in (
+            ("token = 'gh" + "p_" + "a" * 36 + "'", "secret"), ("-----BEGIN " + "PRIVATE KEY-----", "secret"),
+            ("path = '/Us" + "ers/somchai/Desktop/'", "/Users/example/"),
+        ):
+            with self.subTest(line=line):
+                self.assert_refused("scripts/a.py", line + "\n", "scripts/a.py:1", part)
+        self.write("scripts/a.py", "path = '/Users/example/Desktop/'\n")
+        self.write(".env.example", "KEY=\n")
+        self.assertEqual(list(errors(self.root)), [])
+
+    def test_checks_commit_subjects(self):
+        for subject in (
+            "fix: keep the reading position", "feat(voice)!: use a new key", "merge: take the fixes",
+            "Merge pull request #3 from a/b", 'Revert "fix: keep it"', "docs: explain it\n\nภาษาไทยได้",
+        ):
+            self.assertEqual(list(message_errors(subject, "c")), [], subject)
+        for subject in ("Fix the position", "fix:keep it", "fixes: keep it", "wip", "docs: แก้คำผิด", ""):
+            self.assertEqual(len(list(message_errors(subject, "c"))), 1, subject)
+
+
+if __name__ == "__main__":
+    unittest.main()
