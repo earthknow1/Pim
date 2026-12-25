@@ -4,6 +4,9 @@ import AppKit
   var finish: (CGPoint?, CGPoint?) -> Void = { _, _ in }
   var copiesText = false
   var isPanning: () -> Bool = { false }
+  var onDrag: () -> Void = {}
+  /// Takes the place of the hint until the next drag.
+  var problem: String? { didSet { needsDisplay = true } }
   private var drag: RegionDrag?
   var selectionRect: CGRect? { drag?.rect }
 
@@ -14,6 +17,8 @@ import AppKit
   }
 
   override func mouseDown(with event: NSEvent) {
+    problem = nil
+    onDrag()
     drag = RegionDrag(at: convert(event.locationInWindow, from: nil), in: bounds)
     if copiesText {
       window?.invalidateCursorRects(for: self)
@@ -66,25 +71,32 @@ import AppKit
       NSColor.white.setStroke()
       NSBezierPath(rect: rect.insetBy(dx: -0.5, dy: -0.5)).stroke()
     } else {
-      let hint = NSAttributedString(
-        string: "Drag to translate  ·  Esc to cancel",
-        attributes: [
-          .font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.white,
-        ])
-      let size = hint.size()
-      let frame = NSRect(
-        x: bounds.midX - size.width / 2, y: bounds.maxY - 74,
-        width: size.width, height: size.height)
-      NSColor.black.withAlphaComponent(0.76).setFill()
-      NSBezierPath(roundedRect: frame.insetBy(dx: -16, dy: -9), xRadius: 18, yRadius: 18).fill()
-      hint.draw(in: frame)
+      drawHint(problem ?? "Drag to translate  ·  Return for the front window  ·  Esc to cancel")
     }
+  }
+
+  private func drawHint(_ text: String) {
+    let hint = NSAttributedString(
+      string: text,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.white,
+      ])
+    let size = hint.size()
+    let frame = NSRect(
+      x: bounds.midX - size.width / 2, y: bounds.maxY - 74,
+      width: size.width, height: size.height)
+    NSColor.black.withAlphaComponent(0.76).setFill()
+    NSBezierPath(roundedRect: frame.insetBy(dx: -16, dy: -9), xRadius: 18, yRadius: 18).fill()
+    hint.draw(in: frame)
   }
 
   private func drawCopySelection() {
     NSColor.clear.setFill()
     bounds.fill(using: .copy)
-    guard let rect = selectionRect, !rect.isEmpty else { return }
+    guard let rect = selectionRect, !rect.isEmpty else {
+      if let problem { drawHint(problem) }
+      return
+    }
     let radius: CGFloat = 8
     let selection = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
 

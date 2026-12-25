@@ -600,7 +600,9 @@ struct TextReplacement {
     return unsafeDowncast(value, to: AXUIElement.self)
   }
 
-  package var focusedWindowFrame: CGRect? {
+  package var focusedWindowFrame: CGRect? { focusedWindow?.frame }
+
+  package var focusedWindow: (pid: pid_t, element: AXUIElement, frame: CGRect)? {
     guard ControlAccess.isFull, let app = NSWorkspace.shared.frontmostApplication else {
       return nil
     }
@@ -615,7 +617,15 @@ struct TextReplacement {
       size.width > 0, size.height > 0,
       NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
     else { return nil }
-    return CGRect(origin: origin, size: size)
+    return (app.processIdentifier, window, CGRect(origin: origin, size: size))
+  }
+
+  /// False while a sheet or another window of the app has the keyboard. Not every app tells.
+  package func hasKeyboard(_ window: AXUIElement, of pid: pid_t) -> Bool {
+    guard let focused = FocusedElement.of(pid: pid),
+      let top = relatedElement(kAXTopLevelUIElementAttribute, of: focused)
+    else { return true }
+    return CFEqual(top, window)
   }
 
   private func sharesDOMIdentifier(
