@@ -161,7 +161,7 @@ let onlyHere: [OnlyHere] = [
     ],
     files: [
       "AccessibilityText.swift", "AppDelegate.swift", "CompatibilityController.swift",
-      "FocusedElement.swift",
+      "FocusedElement.swift", "KeyboardFocus.swift",
     ],
     instead: "Ask through FocusedElement. It limits how long a slow app can hold up the keyboard."),
   OnlyHere(

@@ -357,9 +357,16 @@ import os
     }
   }
 
+  /// A letter, arrow, shortcut or click that the app may already have and main has not handled.
+  /// Handled, each one ends the command that runs. A scroll moves no caret and does not count.
+  var hasPendingKeyOrClick: Bool {
+    stateLock.withLock { $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil }
+  }
+
   func trackPendingInput(for commands: CommandController) {
     onTypingQueueDrained = { [weak commands] in commands?.typingQueueDrained() }
     commands.pendingTypingUnits = { [weak self] in self?.pendingTypingUnits ?? 0 }
+    commands.hasPendingKeyOrClick = { [weak self] in self?.hasPendingKeyOrClick ?? false }
     commands.hasPendingAutoInterruption = { [weak self] in
       self?.stateLock.withLock { $0.pendingAutoInterruptionID != nil } ?? false
     }

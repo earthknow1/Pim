@@ -166,7 +166,10 @@ import notify
         status, sourceWindow: FocusedElement.withInputBudget { field.focusedWindowFrame })
     },
     failure: { [weak self] error in self?.session.showNotice(error.message.s) })
-  private let compatibility = CompatibilityController()
+  private lazy var compatibility = CompatibilityController(
+    environment: .init(hasPendingKeyOrClick: { [weak input] in
+      input?.hasPendingKeyOrClick == true
+    }))
   private lazy var commands = CommandController(
     field: field,
     generateResponse: { [ai] command, selection, settings in
@@ -268,8 +271,8 @@ import notify
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    // Codex's first AX focus read was measured at 1.47 s; background/input probes use 80 ms.
-    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 2)
+    AXUIElementSetMessagingTimeout(
+      AXUIElementCreateSystemWide(), FocusedElement.messagingTimeout)
     signal(SIGTERM, SIG_IGN)
     let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
     termination.setEventHandler { MainActor.assumeIsolated { NSApp.terminate(nil) } }
@@ -512,7 +515,10 @@ import notify
     }
     guard session.needsContextValidation else { return }
     Signposts.measure("context-validation") {
-      FocusedElement.withInputBudget { session.validateContext() }
+      FocusedElement.withInputBudget {
+        // A panel of another app hides the field for now. What Pim remembers of it can wait.
+        if !KeyboardFocus.isElsewhere { session.validateContext() }
+      }
     }
   }
 
@@ -1138,6 +1144,11 @@ import notify
     let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     guard !input.suspended, Preferences.assistantEnabled(in: bundle), ownAppIsFrontmost == false
     else { return nil }
+    // Quick Actions can open without a source.
+    if action != .quickActions, KeyboardFocus.isElsewhere {
+      return CommandSession.Target(
+        method: .clipboardFree, blocked: .keyboardElsewhere, bundle: bundle)
+    }
     let inspection = Signposts.measure("command-preflight") {
       field.inspectForCommand(
         selectionOnly: action?.isAI == true, captureContext: action == .layout)

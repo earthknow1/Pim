@@ -85,6 +85,14 @@ enum S {
   static let noInsertionPoint = Localized(
     "Pim หาตำแหน่งเคอร์เซอร์ไม่ได้ ลองเลือกข้อความแล้วกดปุ่มลัดอีกครั้ง",
     "Pim can’t locate the cursor. Select the text and try the shortcut again.")
+  static let keyboardElsewhere = Localized(
+    "Pim ยังไม่ได้แก้อะไร เพราะอีกหน้าต่างกำลังรับการพิมพ์อยู่ คลิกช่องข้อความแล้วลองอีกครั้ง",
+    "Pim didn’t change anything because another window has the keyboard. Click in your text and try again."
+  )
+  static let terminalMarks = Localized(
+    "Pim แก้คำไทยที่มีสระหรือวรรณยุกต์บนล่างในเทอร์มินัลไม่ได้ ลบคำนั้นแล้วพิมพ์ใหม่",
+    "Pim can’t safely fix Thai words with vowel or tone marks in a terminal. Delete the word and type it again."
+  )
   static let noUndo = Localized("ไม่มีข้อความให้คืน", "Nothing to undo")
   static let undoTextChanged = Localized(
     "คืนข้อความเดิมไม่ได้ เพราะข้อความที่ Pim แก้ไว้เปลี่ยนไปแล้ว",
@@ -288,6 +296,8 @@ extension CommandStatus {
     case .noUndo: S.noUndo.s
     case .undoTextChanged: S.undoTextChanged.s
     case .noInsertionPoint: S.noInsertionPoint.s
+    case .keyboardElsewhere: S.keyboardElsewhere.s
+    case .terminalMarks: S.terminalMarks.s
     case .stale: S.stale.s
     case .cancelled: S.cancelled.s
     case .failed: S.failed.s

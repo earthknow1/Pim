@@ -198,7 +198,15 @@ import Testing
     blocked = .noInsertionPoint
     allowsClipboardFallback = true
     retypes = true
+    clipboard.isTerminal = true
     clipboard.focusAvailable = false
+  }
+
+  /// Terminal and iTerm2 show their cursor and accept a write.
+  func useWritableTerminal() {
+    field.isTerminal = true
+    clipboard.isTerminal = true
+    allowsClipboardFallback = true
   }
 
   func onContextRead(_ index: Int, perform: @escaping () -> Void) {
@@ -1307,6 +1315,133 @@ func sessionUndoCancelsAIImmediately(action: ShortcutAction) async throws {
   #expect(term.statuses.last == CommandStatus.noInsertionPoint.message)
 }
 
+/// Spotlight over a document. Everything Pim could reach belongs to the document behind.
+@Test(arguments: [ShortcutAction.layout, .undo, .translation, .rewrite]) @MainActor
+func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async throws {
+  let h = SessionHarness("behind l;ylfu") { _, _, _ in "an answer" }
+  defer { h.close() }
+  await h.perform(.layout)
+  try #require(h.text == "behind สวัสดี" && h.commands.hasUndo)
+  h.blocked = .keyboardElsewhere
+  h.clipboard.fallbackSelection = "l;ylfu"
+  await h.perform(action)
+  #expect(h.text == "behind สวัสดี")
+  #expect(h.clipboard.copies == 0 && h.aiResult == nil && h.quickActions == nil)
+  #expect(h.notice == CommandStatus.keyboardElsewhere.message)
+  h.blocked = nil
+  await h.perform(.undo)
+  #expect(h.text == "behind l;ylfu")
+}
+
+/// The front app can report a focus change when Spotlight opens. Its field cannot be read then.
+@Test @MainActor func aFocusEventBehindAPanelKeepsUndo() async throws {
+  let h = SessionHarness("behind l;ylfu")
+  defer { h.close() }
+  await h.perform(.layout)
+  try #require(h.commands.hasUndo)
+  h.field.keyboardIsElsewhere = true
+  h.session.focusChanged()
+  h.session.textDidChange(checkingUndo: true)
+  #expect(h.commands.hasUndo)
+  h.field.keyboardIsElsewhere = false
+  await h.perform(.undo)
+  #expect(h.text == "behind l;ylfu")
+}
+
+/// A panel can open and close at any moment around the check. Only the words in the document decide.
+@Test(arguments: ["never", "before", "during"], [true, false]) @MainActor
+func aPanelNeverDecidesAboutUndo(panel: String, held: Bool) async throws {
+  let h = SessionHarness("behind l;ylfu")
+  defer { h.close() }
+  await h.perform(.layout)
+  try #require(h.commands.hasUndo)
+  let origin = h.field.origin
+  if !held { h.text = "behind another" }
+  var checks = 0
+  h.field.keyboardIsElsewhere = panel == "before"
+  h.field.beforeHolds = { [unowned h] in
+    checks += 1
+    if panel == "during" { h.field.keyboardIsElsewhere = true }
+  }
+  h.field.afterHolds = { [unowned h] in
+    if panel == "during" { h.field.keyboardIsElsewhere = false }
+  }
+  h.session.focusChanged()
+  _ = h.field.context
+  h.session.textDidChange(checkingUndo: true)
+  #expect(checks > 0 && h.commands.hasUndo == held && h.field.origin == origin)
+  h.field.beforeHolds = {}
+  h.field.afterHolds = {}
+  h.field.keyboardIsElsewhere = false
+  await h.perform(.undo)
+  #expect(h.text == (held ? "behind l;ylfu" : "behind another"))
+}
+
+/// The event tap also hears what is typed in Spotlight. None of it reaches the document.
+@Test(arguments: ["Manual", "Auto"]) @MainActor
+func typingInAPanelKeepsUndo(mode: String) async throws {
+  let h = SessionHarness("behind l;ylfu")
+  defer { h.close() }
+  await h.perform(.layout)
+  try #require(h.commands.hasUndo)
+  h.field.keyboardIsElsewhere = true
+  h.session.typed("calc", layout: .english, mode: mode)
+  h.field.keyboardIsElsewhere = false
+  await h.perform(.undo)
+  #expect(h.text == "behind l;ylfu")
+}
+
+/// Typing ends a Selection, so a copy now can only be the line of the cursor. CodeMirror copies it
+/// without a line break or any other mark.
+/// A text area without a cursor also allows Backspace, although it is no terminal.
+@Test(arguments: [false, true]) @MainActor
+func typingWithoutAReadableCursorNeverPastesTheLine(allowsRetype: Bool) async {
+  let h = SessionHarness("")
+  defer { h.close() }
+  h.useClipboardWithoutFocus("I said l;ylfu")
+  h.retypes = allowsRetype
+  h.terminal.line = "I said l;ylfu"
+  h.blocked = .noInsertionPoint
+  h.session.typed("l;ylfu", layout: .english, mode: "Manual")
+  // Pressing again must not get further than the first press.
+  for _ in 0..<2 {
+    await h.perform(.layout)
+    #expect(allowsRetype || h.clipboard.copies == 0)
+    #expect(h.clipboard.pastedText.isEmpty && h.terminal.line == "I said l;ylfu")
+    #expect(h.notice == CommandStatus.noInsertionPoint.message)
+  }
+  // A click or a key such as Shift-Left can select text again.
+  h.session.contextChanged()
+  h.clipboard.fallbackSelection = "l;ylfu"
+  await h.perform(.layout)
+  #expect(h.clipboard.pastedText == ["สวัสดี"])
+}
+
+/// A completion can select text right after typing. The field reports the range but not the words.
+@Test(arguments: [false, true]) @MainActor
+func aKnownSelectionAfterTypingIsStillConverted(moves: Bool) async {
+  let h = SessionHarness("I said wmp")
+  defer { h.close() }
+  h.session.typed("wmp", layout: .english, mode: "Manual")
+  h.field.selectText("wmp")
+  h.session.textDidChange()
+  h.field.canReadRange = false
+  h.blocked = .unavailable
+  h.inspectLayout = { [unowned h] in h.field.context }
+  h.allowsClipboardFallback = true
+  h.clipboard.fallbackSelection = "wmp"
+  h.clipboard.selectedRange = NSRange(location: 7, length: 3)
+  if moves {
+    h.clipboard.pasteboard.onWrite = { [unowned h] in
+      h.clipboard.selectedRange = NSRange(location: 0, length: 3)
+    }
+  }
+  await h.perform(.layout)
+  #expect(h.clipboard.copies == 1)
+  #expect(h.clipboard.pastedText == (moves ? [] : ["ไทย"]))
+  #expect(h.statuses.last == (moves ? CommandStatus.stale : .replaced).message)
+}
+
 /// A terminal can expose its output as selected text, but writes land at the prompt.
 @Test(
   arguments: [
@@ -1335,6 +1470,61 @@ func sessionUndoCancelsAIImmediately(action: ShortcutAction) async throws {
   if line.prompt == nil {
     #expect(h.statuses == [CommandStatus.unconvertibleSelection.message])
   }
+}
+
+/// Measured in Terminal 2.15 and iTerm2 3.7.10: with a mark in the source they remove one letter
+/// too many or none, and the line is garbled.
+@Test(arguments: ["ผมพูดว่า ้ำสสน", "ชอบ้ำสสน", "สวัสดี"]) @MainActor
+func aTerminalKeepsThaiWithMarks(line: String) async {
+  let h = SessionHarness(line)
+  defer { h.close() }
+  h.useWritableTerminal()
+  h.field.keyboardID = KeyboardLayout.thai.rawValue
+  await h.perform(.layout)
+  #expect(h.text == line && h.clipboard.copies == 0)
+  #expect(h.notice == CommandStatus.terminalMarks.message)
+}
+
+/// Nothing is typed yet, so the text before the cursor is the prompt itself.
+@Test(arguments: ["pim% ", "~ ❯ ", "$ ", "pim%", "sh-3.2$", "root#", "C:>", "~ ❯"]) @MainActor
+func aTerminalKeepsItsEmptyPrompt(prompt: String) async {
+  let h = SessionHarness(prompt)
+  defer { h.close() }
+  h.useWritableTerminal()
+  await h.perform(.layout)
+  #expect(h.text == prompt && h.clipboard.copies == 0)
+  #expect(h.notice == CommandStatus.nothingToConvert.message)
+}
+
+@Test(arguments: [
+  ("pim% I said l;ylfu", "pim% I said สวัสดี", ""),
+  ("pim% l;ylfu8iy[ ;yoouhwxwsoc]h;", "pim% สวัสดีครับ วันนี้ไปไหนแล้ว", ""),
+  ("pim% I said l;ylfu ", "pim% I said สวัสดี ", "I said l;ylfu "),
+  ("pim% l;ylfu", "pim% สวัสดี", "l;ylfu"),
+  ("pim% x]k;k>", "pim% ปลาวาฬ", "x]k;k>"),
+  // Typed right behind the sign of a prompt, which stays as it is.
+  ("pim%l;ylfu", "pim%สวัสดี", "l;ylfu"),
+  ("sh-3.2$I said l;ylfu ", "sh-3.2$I said สวัสดี ", "I said l;ylfu "),
+  // Only the end of the word was typed since the last click. The whole word is still meant.
+  ("pim% l;ylfu", "pim% สวัสดี", "fu"),
+]) @MainActor
+func aTerminalStillConvertsEnglishText(line: String, result: String, typed: String) async {
+  let h = SessionHarness(line)
+  defer { h.close() }
+  h.useWritableTerminal()
+  if !typed.isEmpty { h.session.typed(typed, layout: .english, mode: "Manual") }
+  await h.perform(.layout)
+  #expect(h.text == result)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func autoLeavesThaiWithMarksInATerminalAlone(terminal: Bool) {
+  let (field, commands) = commandFixture("")
+  field.isTerminal = terminal
+  field.keyboardID = KeyboardLayout.thai.rawValue
+  commands.typed("้ำสสน ", layout: .thai)
+  field.insert("้ำสสน ")
+  #expect((commands.detect(.auto) == nil) == terminal)
 }
 
 /// The answer lands at the prompt, not over the Selection, so the line break must stay behind.
@@ -2032,7 +2222,9 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
   defer { restore() }
   let failures: [CommandStatus] = [
     .unavailable, .noSelection, .nothingToConvert, .unconvertibleSelection, .noInsertionPoint,
-    .stale, .failed, .undeterminedLanguage, .translationUnsupported, .translationMismatch,
+    .keyboardElsewhere, .terminalMarks, .stale, .failed, .undeterminedLanguage,
+    .translationUnsupported,
+    .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
     .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified, .clipboardProtected,
   ]
@@ -2446,6 +2638,206 @@ private func layoutBindsFallbackToTheFirstContext(selected: Bool, read: InitialR
   #expect(h.statuses.last == (allowed ? CommandStatus.replaced : .stale).message)
   await h.perform(.undo)
   #expect(h.statuses.last == (allowed ? CommandStatus.undone : .noUndo).message)
+}
+
+/// What can happen while Pim asks macOS where the keyboard is.
+private enum DuringTheQuestion: CaseIterable {
+  /// The app handles these after Pim has stopped.
+  case arrow, letter
+  /// The app handled the click already.
+  case click
+  /// The second one is gone again before Pim puts the caret back.
+  case panel, briefPanel
+}
+
+private enum WriteWay: CaseIterable {
+  case range, selectedText, keys, arrowKeys
+}
+
+private enum Rewriting: CaseIterable {
+  case layout, repeatedUndo, redo, undo
+}
+
+extension SessionHarness {
+  fileprivate func use(_ way: WriteWay) {
+    switch way {
+    case .range, .selectedText:
+      field.usesSelectedText = way == .selectedText
+      field.axWrite = { [unowned field] in field.view.insertText($1, replacementRange: $0) }
+    case .keys, .arrowKeys:
+      field.rejectsSelect = way == .arrowKeys
+      field.useKeyboardTransport()
+    }
+  }
+
+  /// Real events through the real queue, as the app wires them.
+  fileprivate func connect() -> InputMonitor {
+    let input = InputMonitor(
+      secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
+      keyboardID: { KeyboardLayout.english.rawValue })
+    input.trackPendingInput(for: commands)
+    input.onInvalidate = { [weak self] in self?.session.contextChanged() }
+    input.onTyping = { [weak self] in
+      self?.session.typed($0, layout: $1, mode: $2, asynchronous: true)
+    }
+    return input
+  }
+}
+
+/// Before each write, and before each ⇧← that selects the source, Pim asks where the keyboard is.
+/// Whatever comes during any of these questions, the text stays as it was and nothing stays selected.
+@Test(arguments: WriteWay.allCases, Rewriting.allCases) @MainActor
+private func nothingIsWrittenOnceThePersonMoves(way: WriteWay, rewriting: Rewriting) async throws {
+  func run(_ event: DuringTheQuestion?, at moment: Int = 0) async throws -> Int {
+    let h = SessionHarness("I said wmp")
+    defer { h.close() }
+    let input = h.connect()
+    h.use(way)
+    if rewriting != .layout { await h.perform(.layout) }
+    if rewriting == .redo { await h.perform(.layout) }
+    let (text, caret) = (h.text, h.range)
+    try #require(text == (rewriting == .layout || rewriting == .redo ? "I said wmp" : "I said ไทย"))
+    let key = try #require(
+      CGEvent(keyboardEventSource: nil, virtualKey: event == .letter ? 7 : 124, keyDown: true))
+    key.flags = []
+    let click = try #require(
+      CGEvent(
+        mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero,
+        mouseButton: .left))
+    var questions = 0
+    h.field.onKeyboardQuestion = { [unowned h] in
+      questions += 1
+      guard questions == moment else { return }
+      switch event {
+      case .arrow, .letter: #expect(input.handle(.keyDown, key) != nil)
+      case .click:
+        #expect(input.handle(.leftMouseDown, click) != nil)
+        h.range = NSRange(location: 0, length: 0)
+      case .panel, .briefPanel: h.field.keyboardIsElsewhere = true
+      case nil: break
+      }
+    }
+    h.field.afterKeyboardQuestion = { [unowned h] in
+      if event == .briefPanel { h.field.keyboardIsElsewhere = false }
+    }
+    await h.perform(rewriting == .undo ? .undo : .layout)
+    guard let event else {
+      #expect(h.text != text && h.range.length == 0)
+      return questions
+    }
+    #expect(questions >= moment && h.text == text, "\(event) at question \(moment)")
+    #expect(h.range == (event == .click ? NSRange(location: 0, length: 0) : caret))
+    #expect(h.statuses.last == CommandStatus.stale.message)
+    h.field.onKeyboardQuestion = {}
+    h.field.keyboardIsElsewhere = false
+    if event == .letter { h.field.insert("x") }
+    await drainInputQueue()
+    if rewriting == .undo || rewriting == .repeatedUndo {
+      await h.perform(.undo)
+      #expect(h.text == (event == .letter ? "I said wmpx" : "I said wmp"), "\(event)")
+    }
+    return questions
+  }
+  let questions = try await run(nil)
+  try #require(questions > 0)
+  for event in DuringTheQuestion.allCases {
+    for moment in 1...questions { _ = try await run(event, at: moment) }
+  }
+}
+
+/// A scroll moves no caret, and its momentum can last longer than any command.
+@Test(arguments: WriteWay.allCases) @MainActor
+private func aScrollDuringTheQuestionStopsNothing(way: WriteWay) async throws {
+  let h = SessionHarness("I said wmp")
+  defer { h.close() }
+  let input = h.connect()
+  input.hasActiveSessionWork = true
+  input.isWriting = { true }
+  h.use(way)
+  let wheel = try #require(
+    CGEvent(
+      scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
+  var scrolls = 0
+  h.field.onKeyboardQuestion = {
+    scrolls += 1
+    #expect(input.handle(.scrollWheel, wheel) != nil && input.hasPendingInput)
+  }
+  await h.perform(.layout)
+  #expect(scrolls > 0 && h.text == "I said ไทย")
+  #expect(h.statuses.last == CommandStatus.replaced.message)
+  await drainInputQueue()
+}
+
+/// ⇧⌫ and Spotlight at once: the text is out before the panel hides the field.
+@Test(arguments: WriteWay.allCases) @MainActor
+private func aPanelRightAfterTheWriteKeepsTheResult(way: WriteWay) async {
+  let h = SessionHarness("I said wmp")
+  defer { h.close() }
+  h.use(way)
+  if let write = h.field.axWrite {
+    h.field.axWrite = { [unowned h] in
+      write($0, $1)
+      h.field.keyboardIsElsewhere = true
+    }
+  } else if let post = h.field.keyboardEvents {
+    h.field.keyboardEvents = { [unowned h] event in
+      defer {
+        if event.type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 0 {
+          h.field.keyboardIsElsewhere = true
+        }
+      }
+      return post(event)
+    }
+  }
+  await h.perform(.layout)
+  #expect(h.field.keyboardIsElsewhere && h.text == "I said ไทย")
+  #expect(h.statuses.last == CommandStatus.replaced.message)
+  #expect(h.keyboard == KeyboardLayout.thai.rawValue)
+  h.field.keyboardIsElsewhere = false
+  h.use(way)
+  await h.perform(.undo)
+  #expect(h.text == "I said wmp")
+}
+
+/// The same gap before a posted key. The clipboard must not get a second try either.
+@Test(arguments: [false, true]) @MainActor
+func aLetterDuringTheFocusQuestionStopsThePostedText(selected: Bool) async {
+  let h = SessionHarness("I said wmp", method: .keyboard)
+  defer { h.close() }
+  if selected { h.field.selectText("wmp") }
+  h.useClipboardWithoutFocus("wmp")
+  let before = h.field.view.selectedRange()
+  var waiting = 0
+  h.commands.pendingTypingUnits = { waiting }
+  h.field.canDispatch = { _ in
+    waiting = 1
+    return true
+  }
+  var posted = 0
+  h.field.keyboardEvents = { _ in
+    posted += 1
+    return true
+  }
+  await h.perform(.layout)
+  #expect(waiting == 1 && posted == 0)
+  #expect(h.text == "I said wmp" && h.field.view.selectedRange() == before)
+  #expect(h.clipboard.copies == 0 && h.clipboard.pastedText.isEmpty)
+  #expect(h.statuses.last == CommandStatus.stale.message)
+}
+
+/// The app refuses the direct write while a letter waits. That is no reason to try another way.
+@Test @MainActor func aLetterDuringARefusedWriteEndsTheCommand() async {
+  let h = SessionHarness("wmp")
+  defer { h.close() }
+  h.field.selectText("wmp")
+  h.useClipboardWithoutFocus("wmp")
+  var waiting = 0
+  h.commands.pendingTypingUnits = { waiting }
+  h.field.beforeWrite = { waiting = 1 }
+  h.field.refusesWrite = true
+  await h.perform(.layout)
+  #expect(waiting == 1 && h.text == "wmp" && h.clipboard.copies == 0)
+  #expect(h.statuses.last == CommandStatus.stale.message)
 }
 
 private enum DispatchCheck: CaseIterable {
