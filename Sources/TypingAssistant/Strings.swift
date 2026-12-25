@@ -181,12 +181,12 @@ enum S {
   static let essentialsGroup = Localized("การพิมพ์", "Typing")
   static let capsLock = Localized("ลดเวลาหน่วงของ Caps Lock", "Reduce Caps Lock delay")
   static let capsLockDetail = Localized(
-    "ถ้าคุณเปลี่ยนค่านี้ด้วยวิธีอื่นขณะเปิด Pim ค่าของคุณจะอยู่ต่อ ถ้า Pim ปิดไปเองกะทันหัน ค่าเดิมจะกลับมาเมื่อเปิด Pim แล้วออกอีกครั้ง หรือเมื่อรีสตาร์ท Mac การสลับภาษาด้วย Caps Lock อาจยังช้าเหมือนเดิม",
-    "If you change this another way while Pim is open, your change stays. If Pim closes unexpectedly, the old setting returns the next time you open and quit Pim, or when you restart the Mac. Switching languages with Caps Lock may still be slow."
+    "ถ้าตั้งค่าอื่นขณะเปิด Pim ค่านั้นจะอยู่ต่อ เมื่ออัปเกรดโดยเปิดตัวเลือกนี้ไว้ ถ้าไม่มีบันทึกเดิม ค่า 0 ที่ตั้งเองอาจกลับเป็นค่าปกติ ถ้า Pim ปิดกะทันหันหรือคืนค่าไม่ทัน 2 วินาที ให้เปิดแล้วออกอีกครั้ง หรือรีสตาร์ท Mac การสลับภาษาด้วย Caps Lock อาจยังช้าเหมือนเดิม",
+    "Pim keeps a different delay you set while it runs. If you upgrade with this on and Pim has no saved value, a delay of 0 you set yourself may revert to normal. After a crash or a wait of over two seconds at quit, open and quit Pim again or restart your Mac. Switching languages with Caps Lock may still be slow."
   )
   static let capsLockSummary = Localized(
-    "Caps Lock จะไวขึ้นในทุกแอปขณะเปิด Pim เมื่อออกจาก Pim ค่าเดิมจะกลับมา",
-    "Makes Caps Lock faster in every app while Pim is open. Quitting Pim puts the old setting back."
+    "Caps Lock จะไวขึ้นในทุกแอปขณะเปิด Pim โดยปกติจะคืนค่าเดิมเมื่อออก",
+    "Makes Caps Lock faster in every app while Pim is open. Pim normally restores the delay when you quit."
   )
   static let capsLockFailed = Localized(
     "ตั้งค่า Caps Lock ไม่สำเร็จ ลองอีกครั้ง", "Couldn’t change the Caps Lock setting. Try again.")

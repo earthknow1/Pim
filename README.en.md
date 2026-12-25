@@ -75,7 +75,9 @@ cd Pim
 ALLOW_ADHOC_SIGNING=1 sh scripts/release.sh --no-install
 ```
 
-**Before the first launch, know this:** Pim makes the Caps Lock key respond faster across the whole Mac while it is open, and puts the old setting back when you quit.
+Pim makes Caps Lock respond faster across the whole Mac while it is open and normally restores the previous delay when you quit.
+If you upgrade from a version that did not save the previous delay, leaving this option on may reset a manual delay of 0 to the normal delay.
+If restoring the delay takes longer than two seconds at quit, Pim tries again the next time you open and quit it.
 If you do not want that, turn off **Reduce Caps Lock delay** in Settings → General.
 
 1. Open the DMG in `dist/` and drag Pim to Applications.

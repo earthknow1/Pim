@@ -107,7 +107,12 @@ When you use Apple's systems, that part is Apple's code and Pim cannot inspect i
 
 ## What Pim changes besides text
 
-- **Caps Lock.** Pim shortens the delay on this key for the whole Mac from the first launch, and puts the old value back when you quit. If you change the value another way while Pim is open, your change stays. If Pim closes unexpectedly, the old value returns the next time you open and quit Pim, or when you restart the Mac. If you do not want this at all, turn off **Reduce Caps Lock delay** in Settings → General.
+- **Caps Lock.** Pim shortens the delay for the whole Mac from the first launch and normally restores the previous value when you quit.
+  If you choose a different delay while Pim is open, Pim leaves it alone.
+  If you upgrade from a version that did not save the previous delay, leaving this option on may reset a manual delay of 0 to the normal delay.
+  If restoring the delay takes longer than two seconds at quit, Pim tries again the next time you open and quit it.
+  After an unexpected quit, open and quit Pim again or restart your Mac.
+  You can turn off **Reduce Caps Lock delay** in Settings → General.
 - **Keyboard language.** Pim switches it after a fix, or when you enter an app you made a rule for.
 - **Apps built with Electron or Chromium.** Pim asks them to turn on their accessibility information, so that it can read the field you are typing in.
 
@@ -122,7 +127,7 @@ When you use Apple's systems, that part is Apple's code and Pim cannot inspect i
 To remove Pim completely:
 
 1. Click the P in the menu bar and choose **Settings…**. Under **General**, turn off **Open Pim at login** if it is on.
-2. Click the P again and choose **Quit Pim**, which also puts the old Caps Lock delay back. Then move Pim from the Applications folder to the Trash.
+2. Click the P again and choose **Quit Pim**, which normally restores the previous Caps Lock delay. Then move Pim from the Applications folder to the Trash.
 3. In Finder choose **Go → Go to Folder…** and enter `~/Library/Logs`. Move the `Pim` folder you find there to the Trash. Do the same with the folder `dev.earthknow.TypingAssistant` in `~/Library/Application Support`. It holds optional models and may not exist.
 4. Open Terminal, paste `defaults delete dev.earthknow.TypingAssistant` and press Return. This deletes your settings, usage counts, exceptions and glossary. It prints nothing when it works.
 5. In System Settings → Privacy & Security, remove Pim from Accessibility and from any other permission you gave it.
