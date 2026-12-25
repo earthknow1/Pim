@@ -97,11 +97,17 @@ import ApplicationServices
   static let bundle = "com.apple.TextEdit"
   private let folder = FileManager.default.temporaryDirectory.appending(path: "word-writer")
   private var opened = 0
+  /// Who was in front with which windows when a document did not open.
+  private(set) var trouble = ""
 
   init() { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
 
   private var running: NSRunningApplication? {
     NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundle).first
+  }
+
+  var windows: Int {
+    running.map { Ask.windows(AXUIElementCreateApplication($0.processIdentifier)).count } ?? 0
   }
 
   /// Ends it without questions. Its documents are throwaway files.
@@ -113,7 +119,11 @@ import ApplicationServices
     opened = 0
   }
 
-  func open(rich: Bool = false, _ text: String = "") async -> Page? {
+  /// Nil when TextEdit does not open it in time. Then it is ended, because it opens no other one
+  /// either.
+  func open(
+    rich: Bool = false, _ text: String = "", within limit: Double = 15_000, elseQuit: Bool = true
+  ) async -> Page? {
     if opened >= 20 { await quit() }
     opened += 1
     let name = "\(UUID().uuidString.prefix(8)).\(rich ? "rtf" : "txt")"
@@ -132,11 +142,16 @@ import ApplicationServices
     process.arguments = ["-a", "TextEdit", file.path]
     guard (try? process.run()) != nil else { return nil }
     var page: Page?
-    let found = await waitUntil(30_000) {
+    let found = await waitUntil(limit) {
       page = self.front(named: name)
       return page != nil
     }
-    guard found else { return nil }
+    guard found else {
+      let status = process.isRunning ? "still runs" : "ended with \(process.terminationStatus)"
+      trouble = "\(name) did not open, the command \(status); \(situation())"
+      if elseQuit { await quit() }
+      return nil
+    }
     // Some later answers of a window that has just opened come late.
     await pause(150)
     return page

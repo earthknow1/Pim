@@ -88,6 +88,15 @@ struct Sample {
     ("ืำปะ", "next"),
   ]
 
+  /// Long English sentences, because macOS corrects those. It leaves these wrong words alone.
+  init(helped number: Int) {
+    (wrong, right) = Self.thai[(number + number / 20) % 20]
+    front =
+      ["we said ", "so before that we wrote ", "then we sent them ", "they all know that "][
+        (number / 20 + number) % 4]
+    behind = " and then we went home and had fish"
+  }
+
   /// Runs through all 60 words, with 5 and with 35 letters behind them. A second round of 50 has
   /// the words with a mark instead of those with another length.
   init(_ number: Int, behind end: String? = nil) {

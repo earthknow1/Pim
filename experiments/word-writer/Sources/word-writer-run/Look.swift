@@ -31,7 +31,7 @@ import WordWriter
     await helpers("as found")
     // Otherwise macOS corrects some of the wrong words before the writer comes.
     await app.quit()
-    Preferences.setHelpers(false)
+    Preferences.setHelpers(.none)
     await writes()
     await gaps()
     await accidents()
@@ -44,7 +44,7 @@ import WordWriter
     await clicks()
     await app.quit()
     await ownWindow()
-    Preferences.setHelpers(true)
+    Preferences.setHelpers(.all)
     await helpers("all switched on")
     await app.quit()
   }

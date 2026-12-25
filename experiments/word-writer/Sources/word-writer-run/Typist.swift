@@ -60,8 +60,8 @@ final class Typist: @unchecked Sendable {
         while true {
           let left = time - Machine.tick
           if left <= 0 { break }
-          // In short pieces, because macOS may stretch a long sleep.
-          if left > 2 { usleep(useconds_t(min(left - 1.5, 2) * 1000)) }
+          // GitHub's Macs wake a thread up to 14 ms late. So the last 20 ms are not slept.
+          if left > 20 { usleep(useconds_t(min(left - 20, 2) * 1000)) }
         }
         let start = Machine.tick
         step.send(hands)

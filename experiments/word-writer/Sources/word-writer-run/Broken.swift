@@ -19,6 +19,25 @@ import WordWriter
     return page.text == wanted ? .done(undo: nil) : .unsure(.different)
   }
 
+  /// Writes the whole text back in one call and then puts the caret where it was. Without a letter
+  /// in between, that is right.
+  static func writesAllBack(_ edit: WordEdit, on page: Page) async -> WordOutcome {
+    guard let look = edit.field.look() else { return .unchanged(.unreadable) }
+    let wanted = (look.text as NSString).replacingCharacters(in: edit.word, with: edit.new)
+    _ = edit.field.replace(NSRange(location: 0, length: look.text.utf16.count), with: wanted)
+    page.select(
+      NSRange(
+        location: look.selection.location + edit.new.utf16.count - edit.word.length, length: 0))
+    return page.text == wanted ? .done(undo: nil) : .unsure(.different)
+  }
+
+  /// The right call at once, without a look, a count or a question.
+  static func writesAtOnce(_ edit: WordEdit) async -> WordOutcome {
+    guard edit.field.replace(edit.word, with: edit.new) == .yes else { return .unsure(.unreadable) }
+    let place = NSRange(location: edit.word.location, length: edit.new.utf16.count)
+    return .done(undo: try? WordEdit(place, as: edit.old, in: edit.field))
+  }
+
   /// The right call, but afterwards it looks only at the place of the word.
   static func readsOnlyThePlace(_ edit: WordEdit) async -> WordOutcome {
     guard edit.field.look() != nil else { return .unchanged(.unreadable) }

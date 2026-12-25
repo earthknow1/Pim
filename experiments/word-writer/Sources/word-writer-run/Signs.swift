@@ -98,19 +98,23 @@ enum Preferences {
     write("com.apple.TextEdit", "ApplePersistenceIgnoreState", true)
   }
 
-  /// Everything that lets macOS change typed text. Only on a Mac that is thrown away afterwards.
-  /// TextEdit has to be closed, and to have run once before.
-  static func setHelpers(_ on: Bool) {
+  /// How much macOS changes typed text by itself.
+  enum Helpers { case none, spelling, all }
+
+  /// Only on a Mac that is thrown away afterwards. TextEdit has to be closed, and to have run once
+  /// before.
+  static func setHelpers(_ helpers: Helpers) {
     forgetWindows()
-    for name in [
-      "NSAutomaticSpellingCorrectionEnabled", "NSAutomaticCapitalizationEnabled",
-      "NSAutomaticPeriodSubstitutionEnabled", "NSAutomaticDashSubstitutionEnabled",
-      "NSAutomaticQuoteSubstitutionEnabled", "NSAutomaticTextReplacementEnabled",
-      "NSAutomaticInlinePredictionEnabled",
+    let (spells, all) = (helpers != .none, helpers == .all)
+    for (name, on) in [
+      ("NSAutomaticSpellingCorrectionEnabled", spells), ("NSAutomaticCapitalizationEnabled", all),
+      ("NSAutomaticPeriodSubstitutionEnabled", all), ("NSAutomaticDashSubstitutionEnabled", all),
+      ("NSAutomaticQuoteSubstitutionEnabled", all), ("NSAutomaticTextReplacementEnabled", all),
+      ("NSAutomaticInlinePredictionEnabled", all),
     ] { write("NSGlobalDomain", name, on) }
-    for name in [
-      "CheckSpellingWhileTyping", "CorrectSpellingAutomatically", "TextReplacement", "SmartQuotes",
-      "SmartDashes",
+    for (name, on) in [
+      ("CheckSpellingWhileTyping", spells), ("CorrectSpellingAutomatically", spells),
+      ("TextReplacement", all), ("SmartQuotes", all), ("SmartDashes", all),
     ] { write("com.apple.TextEdit", name, on) }
     write("com.apple.TextEdit", "SmartSubstitutionsEnabledInRichTextOnly", false)
   }

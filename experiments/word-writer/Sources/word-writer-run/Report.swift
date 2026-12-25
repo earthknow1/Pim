@@ -6,6 +6,8 @@ final class Report: @unchecked Sendable {
   private let lock = NSLock()
   private var rows: [String] = []
   private var finished = false
+  /// False after any answer that is not the wanted one. A finished job is not a passed one.
+  private(set) var isGood = true
 
   init(_ part: String) { self.part = part }
 
@@ -17,10 +19,13 @@ final class Report: @unchecked Sendable {
     print("TRY \(data.map { String(decoding: $0, as: UTF8.self) } ?? "\(line)")")
   }
 
-  func row(_ question: String, _ answer: String, _ numbers: String) {
+  func row(_ question: String, _ answer: String, _ numbers: String, good: Bool = true) {
     let row = "| \(question) | \(answer) | \(numbers.replacingOccurrences(of: "\n", with: "⏎")) |"
     print("ROW \(row)")
-    lock.withLock { rows.append(row) }
+    lock.withLock {
+      rows.append(row)
+      isGood = isGood && good
+    }
   }
 
   func finish() {
