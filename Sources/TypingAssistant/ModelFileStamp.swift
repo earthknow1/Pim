@@ -51,6 +51,20 @@ struct ModelFileStamp: Equatable, Sendable {
     return String(cString: resolved) == (systemAlias ? "/private" + path : path)
   }
 
+  /// A directory can gain or lose entries without changing identity.
+  struct DirectoryID: Equatable, Sendable {
+    private let device: dev_t
+    private let inode: ino_t
+
+    init?(_ directory: URL) {
+      guard ModelFileStamp.safeDirectory(directory),
+        let stamp = ModelFileStamp(directory), stamp.isDirectory
+      else { return nil }
+      device = stamp.device
+      inode = stamp.inode
+    }
+  }
+
   static func createDirectory(_ url: URL) throws {
     var existing = url
     while Self(existing) == nil, existing.path != "/" {

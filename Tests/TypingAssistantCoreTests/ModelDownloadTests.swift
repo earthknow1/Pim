@@ -1059,3 +1059,62 @@ func anotherDownloadsTagProtectsItsBytes(cancel: Bool) async throws {
     }
   }
 }
+
+@Test(arguments: [false, true]) @MainActor
+func aReplacedParentStopsVoiceRepairBeforeFetch(link: Bool) async throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let dir = root.appending(path: "voice")
+  let other = root.appending(path: "other")
+  try ModelFileStamp.createDirectory(dir)
+  try ModelFileStamp.createDirectory(other)
+  try Data("bad".utf8).write(to: dir.appending(path: "tokenizer.json"))
+  let fetched = OSAllocatedUnfairLock(initialState: false)
+  let voice = VoiceAssets(
+    directory: dir,
+    files: [.init(name: "tokenizer.json", bytes: 3, sha256: hexDigest(Data("abc".utf8)))],
+    source: URL(string: "http://127.0.0.1/")!,
+    fetch: { _ in
+      fetched.withLock { $0 = true }
+      throw POSIXError(.EIO)
+    },
+    availableCapacity: { _ in
+      let fm = FileManager.default
+      try fm.moveItem(at: dir, to: root.appending(path: "old"))
+      if link {
+        try fm.createSymbolicLink(at: dir, withDestinationURL: other)
+      } else {
+        try fm.moveItem(at: other, to: dir)
+      }
+      return .max
+    })
+  await voice.prepare().value
+  #expect(voice.status == .failed && !fetched.withLock { $0 })
+  #expect(files(root.appending(path: "old")) == ["tokenizer.json"])
+}
+
+@Test(arguments: [false, true]) @MainActor
+func aReplacedParentCannotBeClaimed(link: Bool) async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    let dir = root.appending(path: "models")
+    let other = root.appending(path: "other")
+    try ModelFileStamp.createDirectory(dir)
+    try ModelFileStamp.createDirectory(other)
+    let transfer = ModelDownload(
+      url: server.url, bytes: Int64(body.count), destination: dir.appending(path: "fixture.gguf"))
+    defer { transfer.release() }
+    let fm = FileManager.default
+    try fm.moveItem(at: dir, to: root.appending(path: "old"))
+    if link {
+      try fm.createSymbolicLink(at: dir, withDestinationURL: other)
+    } else {
+      try fm.moveItem(at: other, to: dir)
+    }
+    try Data("keep".utf8).write(to: transfer.partial)
+    await #expect(throws: (any Error).self) { try await transfer.run { _ in } }
+    #expect(server.requests.isEmpty && files(dir) == ["Partial-fixture.gguf"])
+    #expect(try Data(contentsOf: transfer.partial) == Data("keep".utf8))
+  }
+}

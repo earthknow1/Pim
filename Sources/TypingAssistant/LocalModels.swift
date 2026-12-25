@@ -509,6 +509,7 @@ struct LocalModel: Equatable, Sendable {
           }
         }
         try Task.checkCancellation()
+        try download.checkParent()
         states[model.id] = .verifying
         let installed = try await ModelFileStamp.installDownload(
           downloaded, owned: download.owned, to: destination, preserving: existing

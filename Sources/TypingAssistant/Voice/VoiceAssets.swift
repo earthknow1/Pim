@@ -46,6 +46,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
   /// by name, because a listing of URLs hides a link on the way.
   static func folders(in models: URL) -> [URL] {
     let root = root(in: models)
+    guard ModelFileStamp.safeDirectory(root) else { return [] }
     let names = try? FileManager.default.contentsOfDirectory(atPath: root.path)
     return (names ?? []).map { root.appending(path: $0) }
   }
@@ -152,15 +153,22 @@ enum VoiceAssetStatus: Sendable, Equatable {
     // Low space says nothing about a file that was already found damaged.
     needsRepair = previous == .failed || previous == .spaceNeeded && needsRepair
     let work = Task {
+      var startedIn: ModelFileStamp.DirectoryID?
       defer {
         job = nil
-        if abandoned, safeDirectory { for file in files { download(for: file).discard() } }
+        if abandoned, let startedIn, ModelFileStamp.DirectoryID(directory) == startedIn {
+          for file in files { download(for: file).discard() }
+        }
         abandoned = false
         if Task.isCancelled { status = needsRepair ? .failed : .notInstalled }
         refresh()
       }
       do {
         try ModelFileStamp.createDirectory(directory)
+        guard let parent = ModelFileStamp.DirectoryID(directory) else {
+          throw VoiceSpeechError.modelUnavailable
+        }
+        startedIn = parent
         var installed: [(url: URL, stamp: ModelFileStamp)] = []
         for file in files {
           try Task.checkCancellation()
@@ -169,7 +177,9 @@ enum VoiceAssetStatus: Sendable, Equatable {
           if let existing {
             guard existing.isFile else { throw VoiceSpeechError.modelUnavailable }
             do {
-              guard try await file.verify(destination) == existing, safeDirectory else {
+              guard try await file.verify(destination) == existing,
+                ModelFileStamp.DirectoryID(directory) == parent
+              else {
                 throw VoiceSpeechError.modelUnavailable
               }
               installed.append((destination, existing))
@@ -181,10 +191,16 @@ enum VoiceAssetStatus: Sendable, Equatable {
             }
           }
           try Task.checkCancellation()
+          guard ModelFileStamp.DirectoryID(directory) == parent,
+            ModelFileStamp(destination) == existing
+          else { throw VoiceSpeechError.modelUnavailable }
           let download = download(for: file)
           defer { download.release() }
           try download.checkSpace()
           let temp = try await fetch(download)
+          guard ModelFileStamp.DirectoryID(directory) == parent else {
+            throw VoiceSpeechError.modelUnavailable
+          }
           let stamp = try await ModelFileStamp.installDownload(
             temp, owned: download.owned, to: destination, preserving: existing
           ) { staged, expected in

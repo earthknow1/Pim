@@ -37,6 +37,7 @@ struct ModelDownload: Sendable {
   let availableCapacity: Capacity
   var patience = Patience()
   private let claim = Claim()
+  private let parent: OSAllocatedUnfairLock<ModelFileStamp.DirectoryID?>
 
   init(
     url: URL, bytes: Int64, destination: URL,
@@ -47,6 +48,8 @@ struct ModelDownload: Sendable {
     partial = destination.deletingLastPathComponent()
       .appending(path: Self.prefix + destination.lastPathComponent)
     self.availableCapacity = availableCapacity
+    parent = OSAllocatedUnfairLock(
+      initialState: ModelFileStamp.DirectoryID(destination.deletingLastPathComponent()))
   }
 
   static let importantCapacity: Capacity = {
@@ -64,11 +67,24 @@ struct ModelDownload: Sendable {
 
   var fraction: Double { Double(loaded) / Double(bytes) }
 
+  /// The models directory may be created after the transfer is configured. Bind it once.
+  func checkParent() throws {
+    guard let current = ModelFileStamp.DirectoryID(partial.deletingLastPathComponent()) else {
+      throw POSIXError(.ENOTDIR)
+    }
+    try parent.withLock { original in
+      if original == nil { original = current }
+      guard original == current else { throw POSIXError(.EBUSY) }
+    }
+  }
+
   func checkSpace() throws {
+    try checkParent()
     if let free = try availableCapacity(partial.deletingLastPathComponent()), free < bytes - loaded
     {
       throw Failure.spaceNeeded
     }
+    try checkParent()
   }
 
   /// The partial file as this transfer wrote it, to compare with what lies at its path.
@@ -76,7 +92,7 @@ struct ModelDownload: Sendable {
 
   /// Remove what has arrived, but never a file that Pim did not begin or another transfer owns.
   func discard() {
-    guard let file = try? claim.file ?? existing() else { return }
+    guard (try? checkParent()) != nil, let file = try? claim.file ?? existing() else { return }
     if Self.tag(of: file)?.url == url.absoluteString,
       ModelFileStamp(partial)?.matches(file.fileDescriptor) == true
     {
@@ -178,6 +194,7 @@ struct ModelDownload: Sendable {
     while loaded < bytes {
       // The pause can end late, and so can an answer that asks for a new start.
       if let lastData, lastData.duration(to: clock.now) >= patience.outage { throw last }
+      try checkParent()
       let connection = ModelDownloadConnection(
         self, file: file, resumes: !changed,
         mayRestart: changed || restarts < patience.restarts, progress: progress)
@@ -243,6 +260,7 @@ struct ModelDownload: Sendable {
   /// another copy of Pim, can neither mix up the bytes nor remove them. What Pim did not begin is
   /// kept aside, like every other original.
   private func own() throws -> FileHandle {
+    try checkParent()
     if let file = claim.file { return file }
     let before = ModelFileStamp(partial)
     // Writing to a file with a second name would change that one too.
@@ -257,8 +275,10 @@ struct ModelDownload: Sendable {
     if let before {
       // Another transfer can have put its own file there meanwhile.
       guard ModelFileStamp(partial) == before else { throw POSIXError(.EBUSY) }
+      try checkParent()
       try FileManager.default.moveItem(at: partial, to: ModelFileStamp.stagingURL(for: partial))
     }
+    try checkParent()
     let file = try Self.lock(partial, O_CREAT | O_EXCL)
     claim.file = file
     try restart(file, etag: nil)
@@ -295,6 +315,7 @@ struct ModelDownload: Sendable {
   }
 
   fileprivate func restart(_ file: FileHandle, etag: String?) throws {
+    try checkParent()
     try file.truncate(atOffset: 0)
     let tag = try JSONEncoder().encode(Tag(url: url.absoluteString, etag: etag))
     let result = tag.withUnsafeBytes {
