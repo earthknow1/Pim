@@ -83,7 +83,7 @@ struct UsageSheet: View {
 
   private func setLog(_ enabled: Bool) {
     confirming = false
-    log.set(enabled)
+    Task { await log.set(enabled) }
   }
 
   var body: some View {

@@ -338,6 +338,7 @@ actor DiagnosticLog {
   private let dailyLimit: UInt64
   private nonisolated let enabled: @Sendable () -> Bool
   private nonisolated let pending = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+  private nonisolated let generation = OSAllocatedUnfairLock(initialState: 0)
   private var cleanedDay: String?
   private let logger = Logger(subsystem: "dev.earthknow.TypingAssistant", category: "diagnostics")
   private let encoder: JSONEncoder = {
@@ -417,20 +418,25 @@ actor DiagnosticLog {
     do { _ = try retained(Date()) } catch { logger.error("Diagnostic cleanup failed") }
   }
 
+  // Invalidate queued events even when logging is turned right back on.
+  nonisolated func invalidatePendingEvents() {
+    generation.withLock { $0 &+= 1 }
+  }
+
   // Separate unstructured tasks can reach the actor out of order, even for one trace.
   nonisolated func enqueue(_ event: DiagnosticEvent) {
+    let session = generation.withLock { $0 }
     guard enabled() else { return }
     pending.withLock { previous in
       previous = Task(priority: .utility) { [previous] in
         await previous?.value
-        await record(event)
+        await record(event, session: session)
       }
     }
   }
 
-  private func record(_ event: DiagnosticEvent) {
-    // It can have waited here since before the switch.
-    guard enabled() else { return }
+  private func record(_ event: DiagnosticEvent, session: Int) {
+    guard enabled(), generation.withLock({ $0 == session }) else { return }
     do { try append(event, now: Date()) } catch { logger.error("Diagnostic append failed") }
   }
 

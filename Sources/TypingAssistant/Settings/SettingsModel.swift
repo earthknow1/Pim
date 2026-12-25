@@ -1438,18 +1438,21 @@ extension ShortcutAction {
     enabled = Preferences.writesDiagnosticLog(defaults: defaults)
   }
 
-  /// The returned task looks for files that the person can delete.
-  @discardableResult func set(_ value: Bool) -> Task<Void, Never>? {
-    enabled = value
+  /// Stop taking events immediately. Show Off only after the last write has returned.
+  func set(_ value: Bool) async {
     offersRemoval = false
     failed = false
-    // The log reads this before every line, so nothing more is written from here on.
     Preferences.setWritesDiagnosticLog(value, defaults: defaults)
-    guard !value else { return nil }
-    return Task {
-      let hasFiles = await log.hasFiles()
-      offersRemoval = !enabled && hasFiles
+    if value {
+      enabled = true
+      return
     }
+    log.invalidatePendingEvents()
+    await log.settle()
+    let hasFiles = await log.hasFiles()
+    guard !Preferences.writesDiagnosticLog(defaults: defaults) else { return }
+    enabled = false
+    offersRemoval = hasFiles
   }
 
   func keepFiles() { offersRemoval = false }

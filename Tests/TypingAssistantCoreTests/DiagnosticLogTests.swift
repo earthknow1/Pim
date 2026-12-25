@@ -665,27 +665,69 @@ private func recognitionError() -> NSError {
   // On until the person says otherwise, and nothing to offer without files.
   #expect(setting().enabled)
   let empty = setting()
-  await empty.set(false)?.value
+  await empty.set(false)
   #expect(!empty.enabled && !empty.offersRemoval)
-  await empty.set(true)?.value
+  await empty.set(true)
   DiagnosticEvent(stage: .command, app: "test.app").record(to: log)
   await log.settle()
   #expect(files() == 1)
 
   let kept = setting()
-  await kept.set(false)?.value
+  await kept.set(false)
   #expect(kept.offersRemoval && files() == 1)
   kept.keepFiles()
   #expect(!kept.offersRemoval && files() == 1)
   #expect(!setting().enabled)
 
   let removed = setting()
-  await removed.set(true)?.value
+  await removed.set(true)
   #expect(!removed.offersRemoval)
-  await removed.set(false)?.value
+  await removed.set(false)
   await removed.removeFiles()
   #expect(!removed.offersRemoval && !removed.failed && files() == 0)
   DiagnosticEvent(stage: .command, app: "test.app").record(to: log)
   await log.settle()
   #expect(files() == 0)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func switchingOffWaitsForTheCurrentLogWriteAndDropsWaitingEvents(reopen: Bool) async throws {
+  let folder = try makeTemporaryDirectory()
+  let suite = "Log.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer {
+    defaults.removePersistentDomain(forName: suite)
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let reads = OSAllocatedUnfairLock(initialState: 0)
+  let resume = DispatchSemaphore(value: 0)
+  defer { resume.signal() }
+  let log = DiagnosticLog(
+    directory: folder,
+    enabled: {
+      let allowed = Preferences.writesDiagnosticLog(defaults: UserDefaults(suiteName: suite)!)
+      let index = reads.withLock {
+        $0 += 1
+        return $0
+      }
+      if index == 2 { #expect(resume.wait(timeout: .now() + 5) == .success) }
+      return allowed
+    })
+  let setting = DiagnosticLogSetting(log: log, defaults: defaults)
+  DiagnosticEvent(stage: .command, app: "test.active").record(to: log)
+  try await waitForQuickInput { reads.withLock { $0 } == 2 }
+  DiagnosticEvent(stage: .command, app: "test.queued").record(to: log)
+  let off = Task { await setting.set(false) }
+  try await waitForQuickInput { !Preferences.writesDiagnosticLog(defaults: defaults) }
+  #expect(setting.enabled)
+  if reopen { await setting.set(true) }
+  resume.signal()
+  await off.value
+  #expect(setting.enabled == reopen)
+  await setting.set(true)
+  await log.settle()
+  let files = try FileManager.default.contentsOfDirectory(
+    at: folder, includingPropertiesForKeys: nil)
+  let contents = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
+  #expect(!contents.contains("test.queued"))
 }
