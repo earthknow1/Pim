@@ -1333,6 +1333,35 @@ func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async
   #expect(h.text == "behind l;ylfu")
 }
 
+/// The front app can report a focus change when Spotlight opens. Its field cannot be read then.
+@Test @MainActor func aFocusEventBehindAPanelKeepsUndo() async throws {
+  let h = SessionHarness("behind l;ylfu")
+  defer { h.close() }
+  await h.perform(.layout)
+  try #require(h.commands.hasUndo)
+  h.field.keyboardIsElsewhere = true
+  h.session.focusChanged()
+  h.session.textDidChange(checkingUndo: true)
+  #expect(h.commands.hasUndo)
+  h.field.keyboardIsElsewhere = false
+  await h.perform(.undo)
+  #expect(h.text == "behind l;ylfu")
+}
+
+/// The event tap also hears what is typed in Spotlight. None of it reaches the document.
+@Test(arguments: ["Manual", "Auto"]) @MainActor
+func typingInAPanelKeepsUndo(mode: String) async throws {
+  let h = SessionHarness("behind l;ylfu")
+  defer { h.close() }
+  await h.perform(.layout)
+  try #require(h.commands.hasUndo)
+  h.field.keyboardIsElsewhere = true
+  h.session.typed("calc", layout: .english, mode: mode)
+  h.field.keyboardIsElsewhere = false
+  await h.perform(.undo)
+  #expect(h.text == "behind l;ylfu")
+}
+
 /// Typing ends a Selection, so a copy now can only be the line of the cursor. CodeMirror copies it
 /// without a line break or any other mark.
 /// A text area without a cursor also allows Backspace, although it is no terminal.

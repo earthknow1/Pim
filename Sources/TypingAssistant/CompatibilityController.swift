@@ -8,6 +8,10 @@ import TypingAssistantCore
   var secureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
   /// Nil while a panel of another app has the keyboard, although macOS still names a front app.
   var frontmostPID: () -> pid_t? = { KeyboardFocus.pid }
+  /// The app that macOS calls frontmost, also behind such a panel.
+  var frontAppPID: () -> pid_t? = {
+    NSWorkspace.shared.frontmostApplication?.processIdentifier
+  }
   var focusedElement: (pid_t) -> AXUIElement? = { FocusedElement.of(pid: $0) }
   var focusedWindow: (pid_t) -> AXUIElement? = { pid in
     let app = AXUIElementCreateApplication(pid)
@@ -329,7 +333,8 @@ extension NSPasteboard: CompatibilityPasteboard {
       var inFront = true
       var milliseconds = 2
       while pasteboard.changeCount == count, ContinuousClock.now < deadline {
-        if environment.frontmostPID() != pid { inFront = false }
+        // A panel does not make the Copy of the app behind it someone else's.
+        if environment.frontAppPID() != pid { inFront = false }
         try? await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(milliseconds))))
         milliseconds =
           switch milliseconds {

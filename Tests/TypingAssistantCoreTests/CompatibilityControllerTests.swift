@@ -303,6 +303,26 @@ func aCopyLimitedToThisMacStaysLimitedAfterTheFix(hostOnly: Bool) async {
   #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
 }
 
+/// Spotlight can open before a slow app copies. The app behind it is still the front one, so the
+/// copy is Pim's own.
+@Test @MainActor func aPanelDuringTheCopyDoesNotCostTheClipboard() async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "I said l;ylfu"
+  harness.copyDelay = .milliseconds(80)
+  #expect(harness.pasteboard.writeString("previous clipboard"))
+  harness.onCopyAttempt = { [unowned harness] in
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(20))
+      harness.panelHasKeyboard = true
+    }
+  }
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(harness.copies == 1 && harness.pastedText.isEmpty)
+  #expect(harness.pasteboard.copiedString() == "previous clipboard")
+}
+
 @Test(arguments: [Duration?.none, .milliseconds(200)]) @MainActor
 func aSlowAppNeverPastesTheClipboardFromBeforeTheFix(copyDelay: Duration?) async throws {
   let harness = CompatibilityHarness()
@@ -517,6 +537,7 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
 final class CompatibilityHarness {
   let pid: pid_t = 42_424
   var frontmost: pid_t?
+  var panelHasKeyboard = false
   var element = AXUIElementCreateApplication(811_004)
   let pasteboard = MemoryCompatibilityPasteboard()
   var fallbackSelection: String?
@@ -551,8 +572,9 @@ final class CompatibilityHarness {
       secureInputEnabled: { [unowned self] in self.secureInput },
       frontmostPID: { [unowned self] in
         self.onPIDRead()
-        return self.frontmost ?? self.pid
+        return self.panelHasKeyboard ? nil : self.frontmost ?? self.pid
       },
+      frontAppPID: { [unowned self] in self.frontmost ?? self.pid },
       focusedElement: { [unowned self] _ in
         self.focusReads += 1
         return self.focusAvailable ? self.element : nil

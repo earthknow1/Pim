@@ -1545,6 +1545,9 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   var origin = UUID()
   var keyboardID = KeyboardLayout.english.rawValue
   var protected = false
+  var keyboardIsElsewhere = false {
+    didSet { protected = keyboardIsElsewhere }
+  }
   var isTerminal = false
   var exposesContext = true
   var canReadRange = true

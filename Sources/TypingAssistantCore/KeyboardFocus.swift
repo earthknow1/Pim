@@ -31,26 +31,43 @@ import ApplicationServices
       KeyboardFocus.systemWide(kAXFocusedUIElementAttribute)
     }
     var frontElement: (pid_t) -> AXUIElement? = { pid in
-      AXUIElementCreateApplication(pid).element(kAXFocusedUIElementAttribute)
+      let app = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(app, Float(KeyboardFocus.limit))
+      return app.element(kAXFocusedUIElementAttribute)
     }
   }
 
   /// Only a clear answer moves the keyboard away from the front app. A false alarm would stop Pim
-  /// in a healthy field, so no answer, a helper process or the very same field all keep it there.
+  /// in a healthy field, so silence alone, a helper process or the very same field all keep it there.
   static func isElsewhere(front: pid_t, asking ask: Questions) -> Bool {
     // The keyboard comes back from Pim's own panel before a command writes, and every write
     // confirms its source. Asking now would send the question to Pim itself.
-    guard !ask.ownPanelHasKeyboard(), let focused = ask.focusedApp(), focused != front,
-      focused != ProcessInfo.processInfo.processIdentifier,
+    guard !ask.ownPanelHasKeyboard() else { return false }
+    // Silence leaves the last answer about this app in force. A panel's field can time out, and a
+    // write in the pause after that must not land behind the panel.
+    guard let focused = ask.focusedApp() else { return behindPanel == front }
+    let elsewhere = isElsewhere(front: front, focused: focused, asking: ask)
+    behindPanel = elsewhere ? front : nil
+    return elsewhere
+  }
+
+  /// The app that the last answer found behind a panel.
+  private static var behindPanel: pid_t?
+
+  private static func isElsewhere(front: pid_t, focused: pid_t, asking ask: Questions) -> Bool {
+    guard focused != front, focused != ProcessInfo.processInfo.processIdentifier,
       let bundle = ask.bundle(focused), !isHelper(bundle, of: ask.bundle(front))
     else { return false }
     guard let element = ask.focusedElement() else { return true }
     return ask.frontElement(front) != element
   }
 
-  /// Web content, file panels and Electron run parts of an app in processes of their own.
+  /// Web content, file panels and Electron run parts of an app in processes of their own. An
+  /// input method types into the front app.
   private static func isHelper(_ bundle: URL, of app: URL?) -> Bool {
-    if bundle.pathExtension == "xpc" { return true }
+    if bundle.pathExtension == "xpc" || bundle.pathComponents.contains("Input Methods") {
+      return true
+    }
     guard let app else { return false }
     return bundle.path.hasPrefix(app.path + "/")
   }

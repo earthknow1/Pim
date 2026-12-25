@@ -1067,6 +1067,49 @@ private func axRechecksLengthAfterTheSourceRead(_ edit: SourceEdit, rangeWriter:
   }
 }
 
+/// Spotlight can open while the last count is read. The saved field would still take the write.
+@Test(arguments: [true, false]) @MainActor
+func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool) async throws {
+  let field = TestField("I said l;ylfu")
+  let initial = try #require(field.context)
+  let source = TextSnapshot(
+    context: initial, range: NSRange(location: 7, length: 6), text: "l;ylfu")
+  var away = false
+  var writes = 0
+  if rangeWriter {
+    _ = await AccessibilityText.replaceRange(
+      source, with: "สวัสดี", caret: .endOfResult, window: { nil }, matches: { field.matches($0) },
+      matchesCount: {
+        away = true
+        return true
+      }, maySubmit: { !away },
+      write: { _, _ in
+        writes += 1
+        return (.success, true)
+      }, readback: { _, _, _ in nil })
+  } else {
+    _ = await AccessibilityText.replaceSelectedText(
+      source, with: "สวัสดี", caret: .endOfResult,
+      context: { away ? nil : field.context },
+      read: { field.read($0, in: $1) },
+      select: {
+        field.view.setSelectedRange($0)
+        return true
+      }, characterCount: { 13 },
+      confirmedCount: { _ in
+        away = true
+        return 13
+      }, keyboardStays: { !away },
+      write: { _ in
+        writes += 1
+        return .success
+      })
+  }
+  #expect(away && writes == 0)
+  #expect(field.view.string == "I said l;ylfu")
+  #expect(field.view.selectedRange() == initial.selection)
+}
+
 private enum RetainedResult: CaseIterable {
   case selectedText, longerSource, range, keyboard
 }

@@ -386,6 +386,7 @@ struct TextReplacement {
   }
 
   public var isTerminal: Bool { Self.isTerminal(pid: pid) }
+  public var keyboardIsElsewhere: Bool { KeyboardFocus.isElsewhere }
 
   /// Inspects focus and capability once. Only commands may test the source with a text read.
   public func inspectForCommand(selectionOnly: Bool = false, captureContext: Bool = false) -> (
@@ -1381,7 +1382,7 @@ struct TextReplacement {
         maySubmit: {
           evidence.permitsPreparation(forDictation: self.forDictation) {
             mayBegin(snapshot.context.selection)
-          }
+          } && evidence.confirm(KeyboardFocus.pid == destination)
         },
         write: { range, text in
           guard let value = Self.rangeValue(range) else { return (.illegalArgument, nil) }
@@ -1407,6 +1408,8 @@ struct TextReplacement {
           !snapshot.isAutoCorrection || mayBegin(snapshot.context.selection)
         },
         mayBegin: { mayBegin(snapshot.range) },
+        // Spotlight can open during the last read, and the saved field would still take the text.
+        keyboardStays: { KeyboardFocus.pid == destination },
         write: { value in
           element.setAttribute(kAXSelectedTextAttribute, to: value as CFString)
         })
@@ -1478,6 +1481,7 @@ struct TextReplacement {
     confirmedCount: (@MainActor (TextContext) -> Int?)? = nil,
     forDictation: Bool = false, mayPrepareSelection: @MainActor () -> Bool = { true },
     mayBegin: @MainActor () -> Bool = { true },
+    keyboardStays: @MainActor () -> Bool = { true },
     write: @MainActor (String) -> AXError
   ) async -> WriteResult {
     let origin = snapshot.context.origin
@@ -1493,7 +1497,16 @@ struct TextReplacement {
       snapshot.restoreSelection?.step = .select(range)
       return select(range)
     }
+    var selects = false
     func abort() async -> WriteResult {
+      // The field cannot be read behind a panel. Put the caret back there all the same, or the
+      // next letter would replace the source.
+      if selects, !keyboardStays() {
+        if snapshot.restoreSelection?.moved != true {
+          _ = requestSelection(snapshot.context.selection)
+        }
+        return length.refusal
+      }
       await temporary?.restore(
         original: snapshot, target: snapshot, length: length, evidence: evidence,
         context: context, read: { read($0, $1.origin) }, characterCount: characterCount,
@@ -1514,10 +1527,13 @@ struct TextReplacement {
     let status = withSelectedTextBudget { () -> AXError? in
       guard evidence.confirm(context() == snapshot.context), !Task.isCancelled else { return nil }
       if selected != snapshot.context {
-        guard isCurrent(), mayPrepareSelection(), requestSelection(snapshot.range) else {
+        guard isCurrent(), mayPrepareSelection(), evidence.confirm(keyboardStays()),
+          requestSelection(snapshot.range)
+        else {
           return nil
         }
         temporary = .pendingAX
+        selects = true
       } else {
         // AI can query the field in its write gate. Confirm the selection again below.
         guard evidence.mayPrepare, mayBegin() else { return nil }
@@ -1555,7 +1571,8 @@ struct TextReplacement {
         }
       }
       guard length.stillMatches(submissionCount()), isCurrent(),
-        snapshot.layoutWrite?.canContinue != false, !Task.isCancelled
+        snapshot.layoutWrite?.canContinue != false, !Task.isCancelled,
+        evidence.confirm(keyboardStays())
       else { return nil }
       if snapshot.isAutoCorrection { snapshot.restoreSelection?.step = .write(range) }
       return write(text)
@@ -1644,7 +1661,8 @@ struct TextReplacement {
     _ range: NSRange, from expected: TextContext, maySelect: @MainActor () -> Bool,
     onMismatch: @MainActor (TextContext?) -> Void
   ) -> Bool {
-    guard matchesContext(expected, onMismatch: onMismatch), let element, maySelect()
+    guard matchesContext(expected, onMismatch: onMismatch), let element, maySelect(),
+      KeyboardFocus.pid == pid
     else { return false }
     return setRange(range, element: element)
   }

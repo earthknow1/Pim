@@ -309,6 +309,8 @@ public struct TextReadObserver {
   var context: TextContext? { get }
   /// Whether written text lands at a terminal prompt instead of over the Selection.
   var isTerminal: Bool { get }
+  /// Whether a panel of another app hides the field for now.
+  var keyboardIsElsewhere: Bool { get }
   var keyboardID: String { get }
   /// Let an active write validate the context already queried by the adapter.
   func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String?
@@ -489,6 +491,8 @@ enum ReplacementReadback {
 }
 
 extension TextAccess {
+  public var keyboardIsElsewhere: Bool { false }
+
   public func replace(
     _ snapshot: TextSnapshot, with text: String, caret: CaretTarget,
     mayBegin: @MainActor () -> Bool = { true }
@@ -866,7 +870,8 @@ extension TextAccess {
   }
 
   package func noteUndoTyping(_ text: String) {
-    guard let undo else { return }
+    // What is typed in a panel, such as Spotlight, never reaches the field of the record.
+    guard let undo, !field.keyboardIsElsewhere else { return }
     guard text.utf16.count <= InsertionPointText.readLimit - undo.typed.units else {
       expireUndo()
       return
@@ -1171,6 +1176,8 @@ extension TextAccess {
     guard let undo, !field.holds(undo.after), self.undo != nil else { return }
     // A background 80 ms input-budget timeout cannot prove the result changed or left its origin.
     if FocusedElement.isInputQuery && FocusedElement.timedOutInCurrentBudget { return }
+    // Neither can a field behind a panel, such as Spotlight.
+    if field.keyboardIsElsewhere { return }
     let origin = undo.after.context.origin
     expireUndo(editedIn: field.context?.origin == origin ? origin : nil)
   }

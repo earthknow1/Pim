@@ -47,10 +47,26 @@ import Testing
   #expect(!Answers(app: ProcessInfo.processInfo.processIdentifier).isElsewhere)
 }
 
+/// The field of the panel can time out, and the pause that follows asks nothing. A write in that
+/// pause must not take the silence for a healthy front app.
+@Test @MainActor func silenceAfterAPanelDoesNotGiveTheKeyboardBack() {
+  #expect(Answers(element: nil).isElsewhere)
+  #expect(Answers(app: nil).isElsewhere)
+  #expect(Answers(app: nil).isElsewhere)
+  // It says nothing about another front app.
+  let other = KeyboardFocus.isElsewhere(
+    front: 811_102, asking: .init(ownPanelHasKeyboard: { false }, focusedApp: { nil }))
+  #expect(!other)
+  // The next answer settles it.
+  #expect(!Answers(app: Answers.editor).isElsewhere)
+  #expect(!Answers(app: nil).isElsewhere)
+}
+
 @Test(arguments: [
   "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc",
   "/System/Library/Frameworks/AppKit.framework/XPCServices/openAndSavePanelService.xpc",
   "/System/Applications/TextEdit.app/Contents/Frameworks/TextEdit Helper (Renderer).app",
+  "/System/Library/Input Methods/CharacterPalette.app",
 ])
 @MainActor func aHelperProcessBelongsToTheFrontApp(path: String) {
   var answers = Answers()
