@@ -350,7 +350,12 @@ func voiceOverHearsTheWordTheResultAndTheKeys(language: AppLanguage) {
 @Test @MainActor func theFirstRunWorksWithTheKeyboardAlone() async throws {
   launchTestApp()
   let restore = overrideSettingsAppearance(.english, mode: .apple)
-  defer { restore() }
+  let restoreShortcut = preserveDefaults(["shortcut.layout"])
+  defer {
+    restoreShortcut()
+    restore()
+  }
+  UserDefaults.standard.removeObject(forKey: "shortcut.layout")
   let tutorial = Tutorial(ai: AIService())
   tutorial.activate = {}
   var ended = 0
@@ -359,16 +364,19 @@ func voiceOverHearsTheWordTheResultAndTheKeys(language: AppLanguage) {
   defer { window.close() }
   try await waitForQuickInput { window.firstResponder is TutorialTextView }
   let editor = try #require(window.firstResponder as? TutorialTextView)
+  // The window asks the editor first, but only once it is key. A window of an app that is not in
+  // front never is, so the test asks the editor itself then.
   func press(
     _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], _ characters: String = ""
   ) throws {
     for type in [NSEvent.EventType.keyDown, .keyUp] {
-      window.sendEvent(
-        try #require(
-          NSEvent.keyEvent(
-            with: type, location: .zero, modifierFlags: flags, timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+      let event = try #require(
+        NSEvent.keyEvent(
+          with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: characters,
+          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+      if !window.isKeyWindow, window.firstResponder === editor, editor.handle(event) { continue }
+      window.sendEvent(event)
     }
   }
   let words = TutorialWord.inOrder(for: .english)

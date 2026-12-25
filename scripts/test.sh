@@ -22,7 +22,9 @@ run_swift_tests() {
 }
 
 if [ "$#" -eq 0 ]; then
-    sh scripts/check-ui.sh
+    if [ "${TA_UI_RULES_CHECKED:-0}" != 1 ]; then
+        sh scripts/check-ui.sh
+    fi
     # Native menu tracking can stop the test runner's next asynchronous case.
     # Run the entire Settings window fixture in its own process, using the same build.
     settings=settingsNativeWindowPreservesLayoutAndInteraction

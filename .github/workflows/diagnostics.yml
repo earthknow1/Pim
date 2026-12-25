@@ -6,6 +6,10 @@ on:
     branches: ['**']
 permissions:
   contents: read
+concurrency:
+  # Every merge into main keeps its own run. Elsewhere only the newest run counts.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   diagnostics:

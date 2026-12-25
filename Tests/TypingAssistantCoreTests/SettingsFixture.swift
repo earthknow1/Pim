@@ -163,9 +163,11 @@ var renderDirectory: URL? {
   }
 
   func find(_ id: String) -> Self? {
-    if self.id == id { return self }
+    guard let values = attributeValues(Self.findAttributeNames) else { return nil }
+    if Self.attributeString(values, 0) == id { return self }
+    guard let children = Self.attributeValue(values, 1) as? [AXUIElement] else { return nil }
     for child in children {
-      if let match = child.find(id) { return match }
+      if let match = Self(element: child).find(id) { return match }
     }
     return nil
   }
@@ -263,6 +265,84 @@ var renderDirectory: URL? {
     (read(key) as? [AXUIElement] ?? []).map(Self.init)
   }
 
+  private static let nodeAttributeNames = [
+    kAXIdentifierAttribute, kAXTitleAttribute, kAXRoleAttribute, kAXValueAttribute,
+    kAXHelpAttribute, kAXEnabledAttribute, kAXPositionAttribute, kAXSizeAttribute,
+    kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXChildrenAttribute,
+  ]
+  private static let findAttributeNames = [kAXIdentifierAttribute, kAXChildrenAttribute]
+
+  private func attributeValues(_ attributes: [String]) -> NSArray? {
+    var raw: CFArray?
+    guard
+      AXUIElementCopyMultipleAttributeValues(
+        element, attributes as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
+        == .success,
+      let raw
+    else { return nil }
+    return raw as NSArray
+  }
+
+  private static func attributeValue(_ values: NSArray, _ index: Int) -> Any? {
+    guard index < values.count else { return nil }
+    let item = values[index]
+    let value = item as CFTypeRef
+    if CFGetTypeID(value) == AXValueGetTypeID() {
+      let ax = unsafeDowncast(value, to: AXValue.self)
+      if AXValueGetType(ax) == .axError { return nil }
+    }
+    return item
+  }
+
+  private static func attributeString(_ values: NSArray, _ index: Int) -> String {
+    if let number = attributeValue(values, index) as? NSNumber { return number.stringValue }
+    return attributeValue(values, index) as? String ?? ""
+  }
+
+  private func nodeSnapshot() -> NodeSnapshot {
+    guard let values = attributeValues(Self.nodeAttributeNames) else { return NodeSnapshot() }
+    var origin = CGPoint.zero
+    var size = CGSize.zero
+    if let rawPosition = Self.attributeValue(values, 6) {
+      let position = rawPosition as CFTypeRef
+      if CFGetTypeID(position) == AXValueGetTypeID() {
+        AXValueGetValue(unsafeDowncast(position, to: AXValue.self), .cgPoint, &origin)
+      }
+    }
+    if let rawSize = Self.attributeValue(values, 7) {
+      let rectSize = rawSize as CFTypeRef
+      if CFGetTypeID(rectSize) == AXValueGetTypeID() {
+        AXValueGetValue(unsafeDowncast(rectSize, to: AXValue.self), .cgSize, &size)
+      }
+    }
+    let enabled = Self.attributeValue(values, 5)
+    return NodeSnapshot(
+      id: Self.attributeString(values, 0),
+      title: Self.attributeString(values, 1),
+      role: Self.attributeString(values, 2),
+      value: Self.attributeString(values, 3),
+      help: Self.attributeString(values, 4),
+      enabled: (enabled as? Bool) ?? (enabled as? NSNumber)?.boolValue ?? false,
+      frame: CGRect(origin: origin, size: size),
+      description: Self.attributeString(values, 8),
+      placeholder: Self.attributeString(values, 9),
+      children: Self.attributeValue(values, 10) as? [AXUIElement] ?? []
+    )
+  }
+
+  struct NodeSnapshot {
+    var id = ""
+    var title = ""
+    var role = ""
+    var value = ""
+    var help = ""
+    var enabled = false
+    var frame = CGRect.zero
+    var description = ""
+    var placeholder = ""
+    var children: [AXUIElement] = []
+  }
+
   var frame: CGRect {
     var origin = CGPoint.zero
     var size = CGSize.zero
@@ -297,15 +377,18 @@ var renderDirectory: URL? {
     func find(_ id: String) -> Node? { all.first { $0.id == id } }
 
     @MainActor fileprivate init(_ ax: SettingsAX) {
-      id = ax.id
-      title = ax.title
-      role = ax.string(kAXRoleAttribute)
-      value = ax.string(kAXValueAttribute)
-      help = ax.string(kAXHelpAttribute)
-      enabled = (ax.read(kAXEnabledAttribute) as? Bool) ?? false
-      frame = ax.frame
-      name = ax.name
-      children = ax.children.map(Node.init)
+      let snapshot = ax.nodeSnapshot()
+      id = snapshot.id
+      title = snapshot.title
+      role = snapshot.role
+      value = snapshot.value
+      help = snapshot.help
+      enabled = snapshot.enabled
+      frame = snapshot.frame
+      name =
+        [snapshot.description, snapshot.title, snapshot.placeholder, snapshot.value]
+        .first { !$0.isEmpty } ?? ""
+      children = snapshot.children.map { Node(SettingsAX(element: $0)) }
     }
   }
 }
