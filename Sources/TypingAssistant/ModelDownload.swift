@@ -130,24 +130,27 @@ struct ModelDownload: Sendable {
     var lastData: SuspendingClock.Instant?
     var pause = patience.pause
     var restarts = 0
+    // The server has other bytes by now. Those on disk stay until a full answer replaces them, but
+    // nothing may be added to them any more.
+    var changed = false
     var last: any Error = Failure.refused
     while loaded < bytes {
       // The pause can end late, and so can an answer that asks for a new start.
       if let lastData, lastData.duration(to: clock.now) >= patience.outage { throw last }
-      let connection = ModelDownloadConnection(self, file: file, progress: progress)
+      let connection = ModelDownloadConnection(
+        self, file: file, resumes: !changed, progress: progress)
       do {
         try await connection.run()
         return partial
       } catch {
         try Task.checkCancellation()
         last = error
-        let changed = error as? Failure == .changed
-        if connection.restarted || changed { restarts += 1 }
+        let refused = error as? Failure == .changed
+        // The full answer to a changed file belongs to the start that is already counted.
+        if refused || connection.restarted && !changed { restarts += 1 }
+        changed = refused || changed && !connection.restarted
         guard restarts <= patience.restarts else { throw error }
-        if changed {
-          try restart(file, etag: nil)
-          continue
-        }
+        if refused { continue }
         guard error is URLError else { throw error }
         if let arrived = connection.lastData {
           lastData = arrived
@@ -275,13 +278,14 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   private(set) var restarted = false
 
   init(
-    _ download: ModelDownload, file: FileHandle, progress: @escaping @Sendable (Double) -> Void
+    _ download: ModelDownload, file: FileHandle, resumes: Bool,
+    progress: @escaping @Sendable (Double) -> Void
   ) {
     self.download = download
     self.file = file
     self.progress = progress
     position = ModelFileStamp(file.fileDescriptor)?.bytes ?? 0
-    etag = position > 0 ? ModelDownload.tag(of: file)?.etag : nil
+    etag = resumes && position > 0 ? ModelDownload.tag(of: file)?.etag : nil
   }
 
   func run() async throws {

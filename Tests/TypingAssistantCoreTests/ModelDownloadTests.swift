@@ -37,6 +37,17 @@ private func markAsBegun(_ file: URL, url: URL) throws {
   try #require(result == 0)
 }
 
+/// The server's version of the file that the bytes belong to.
+private func etag(of file: URL) -> String? {
+  struct Tag: Decodable { let etag: String? }
+  var data = Data(count: 4096)
+  let count = data.withUnsafeMutableBytes {
+    getxattr(
+      file.path, "dev.earthknow.TypingAssistant.download", $0.baseAddress, $0.count, 0, 0)
+  }
+  return count > 0 ? try? JSONDecoder().decode(Tag.self, from: data.prefix(count)).etag : nil
+}
+
 private func files(_ root: URL) -> [String]? {
   try? FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
 }
@@ -315,6 +326,39 @@ func noTryBeginsAfterTheOutageLimit(reason: String) async throws {
   let started = download
   await #expect(throws: (any Error).self) { _ = try await started.run { _ in } }
   #expect(server.requests.count == (reason == "late answer" ? 2 : 1))
+  #expect(started.loaded == 200_000)
+}
+
+/// The bytes of the old version go only when those of the new one come in. Until then no request
+/// asks for a part, and afterwards a lost line goes on from its place again.
+@Test(arguments: [false, true]) @MainActor
+func aChangedModelFileKeepsItsBytesUntilTheNewOneComes(comes: Bool) async throws {
+  try await withServer { index, _ in
+    switch index {
+    case 0: return .init(body: body, cut: 200_000)
+    case 1:
+      return .init(
+        body: body.suffix(from: 200_000), status: 206, etag: "\"v2\"",
+        headers: ["Content-Range": "bytes 200000-399999/400000"])
+    case 3 where comes: return .init(body: body, etag: "\"v2\"", cut: 100_000)
+    case 4 where comes: return .init(body: body, etag: "\"v2\"")
+    default: return .init(body: body, status: 503)
+    }
+  } test: { server, root in
+    let store = modelStore(root, outage: comes ? .seconds(5) : .milliseconds(1500))
+    let model = fixture(server.url)
+    await store.install(model).value
+    let ranges = server.requests.map(\.range)
+    #expect(ranges.prefix(2) == [nil, "bytes=200000-"])
+    if comes {
+      #expect(store.state(of: model) == .installed && installed(root) == body)
+      #expect(ranges.dropFirst(2) == [nil, nil, "bytes=100000-"])
+    } else {
+      #expect(store.state(of: model) == .failed && store.partialBytes(model) == 200_000)
+      #expect(etag(of: partialFile(root)) == "\"v1\"")
+      #expect(ranges.count > 3 && ranges.dropFirst(2).allSatisfy { $0 == nil })
+    }
+  }
 }
 
 @Test @MainActor func aRefusedModelDownloadEndsWithoutRetry() async throws {
