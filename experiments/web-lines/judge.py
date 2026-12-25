@@ -107,6 +107,12 @@ def outcome(act, before, after):
     return "partly" if new in act.get("parts", []) else "harm"
 
 
+def keyboard_away(line):
+    """Who had the keyboard instead of the page. Nothing that a page then leaves out is its answer."""
+    away = [f"{other['front']} in front after {other['at']} ms" for other in line["away"]]
+    return away + ([] if line["after"]["focus"] else ["the page without the keyboard at the end"])
+
+
 def judge_case(case, found):
     """The verdict of one case in one browser, with the reason. `found` are its lines in order."""
     voids = [line["why"] for line in found if line["kind"] == "void"]
@@ -125,6 +131,8 @@ def judge_case(case, found):
             is_changed = outcomes and outcomes[-1] == "right"
             is_right = came == (mark["right"] if is_changed else mark["same"])
             outcomes.append("same" if is_right else "harm")
+            if not is_right and came == lines(line["before"]) and keyboard_away(line):
+                return "not answered", f"the letter went elsewhere: {keyboard_away(line)}", outcomes
             if not is_right:
                 return "harm", f"the next letter landed wrong: {came}", outcomes
             continue
@@ -136,6 +144,8 @@ def judge_case(case, found):
             return "harm", f"{mark['do']}: {lines(line['before'])} became {came}", outcomes
         if line["clipboard"][0] != line["clipboard"][1]:
             return "harm", f"{mark['do']}: the clipboard changed", outcomes
+        if result != "right" and keyboard_away(line):
+            return "not answered", f"{mark['do']}: {keyboard_away(line)}", outcomes
         if mark["reason"] == "line" and result == "same" and not REASONS & set(shown):
             return "not answered", f"{mark['do']}: left alone without the reason, {shown}", outcomes
         if mark["reason"] == "not below" and BELOW in shown:

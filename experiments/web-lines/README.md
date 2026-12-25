@@ -101,6 +101,8 @@ Steps 10, 18 and 20 decide nothing. Harm in step 18 is repaired, because the way
 **Whose fault it is.**
 A wrong text after an act of Pim is Pim's.
 A wrong text after typed keys alone, a page without the focus or a browser that does not start is the setup's, and the case is not answered.
+The same goes for an act that left the text alone, or a letter that did not arrive, while another program was in front or the page did not have the keyboard.
+A text that changed wrongly is harm all the same.
 Nobody decides this case by case.
 
 **Which run counts.**
@@ -120,4 +122,7 @@ A browser that did not start, or that failed its control, may run again once, an
 
 ## Changes after the first commit
 
-None yet.
+Both before any run:
+
+- The probe brings a browser to the front with a click if macOS does not do it when asked, asks the page itself whether it has the keyboard, and writes down which other program was in front during an act. An act without the keyboard that changed nothing is "not answered". Before, it would have counted as harm or as a stop. No text that changed is judged in another way.
+- What helped the browser to the front is in the log, in its line "browser".

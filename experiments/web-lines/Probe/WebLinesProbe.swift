@@ -201,22 +201,50 @@ final class Log: @unchecked Sendable {
   }
 
   var isInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+  var front: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nothing" }
 
-  func bringToFront() async throws {
-    let isThere = await wait(20_000) {
-      if isInFront { return true }
-      NSRunningApplication(processIdentifier: pid)?.activate(options: .activateAllWindows)
-      await pause(200)
-      return isInFront
+  /// Returns what helped. macOS can refuse a program that is not in front itself when it asks for
+  /// another one, but a click always counts.
+  func bringToFront() async throws -> String {
+    if isInFront { return "it was there" }
+    let ways: [(name: String, work: @MainActor () async -> Void)] = [
+      (
+        "activate",
+        {
+          NSRunningApplication(processIdentifier: self.pid)?.activate(options: .activateAllWindows)
+        }
+      ),
+      (
+        "Accessibility",
+        {
+          AXUIElementSetAttributeValue(
+            AXUIElementCreateApplication(self.pid), kAXFrontmostAttribute as CFString,
+            kCFBooleanTrue)
+        }
+      ),
+      ("a click", { await self.click() }),
+    ]
+    for way in ways + ways {
+      await way.work()
+      if await wait(3_000, for: { isInFront }) { return way.name }
     }
-    let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nothing"
-    guard isThere else { throw Trouble("\(job.browser) did not come to the front, \(front) is") }
+    throw Trouble("\(job.browser) did not come to the front, \(front) is")
+  }
+
+  /// Into the lower part of the page.
+  func click() async {
+    guard let window else { return }
+    await Hands().click(CGPoint(x: window.midX, y: window.minY + window.height * 0.7))
   }
 
   /// The frame of the front window, with the origin in the upper left corner.
   var window: CGRect? {
-    AXUIElementCreateApplication(pid).attribute(kAXFocusedWindowAttribute).value
-      .flatMap { ($0 as! AXUIElement).frame }
+    let app = AXUIElementCreateApplication(pid)
+    let window =
+      [kAXFocusedWindowAttribute, kAXMainWindowAttribute].lazy
+      .compactMap { app.attribute($0).value }.first { CFGetTypeID($0) == AXUIElementGetTypeID() }
+      .map { $0 as! AXUIElement }
+    return (window ?? (app.attribute(kAXWindowsAttribute).value as? [AXUIElement])?.first)?.frame
   }
 
   func quit() {
@@ -250,6 +278,25 @@ final class Log: @unchecked Sendable {
       exit(1)
     }
   }
+}
+
+/// Notes which other program is in front during an act, and since when.
+@MainActor private final class Watch {
+  private(set) var away: [[String: Any]] = []
+  private var timer: Timer?
+
+  init(_ browser: Browser) {
+    let started = Machine.tick
+    timer = .scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, !browser.isInFront else { return }
+        guard self.away.last?["front"] as? String != browser.front else { return }
+        self.away.append(["front": browser.front, "at": Int(Machine.tick - started)])
+      }
+    }
+  }
+
+  func end() { timer?.invalidate() }
 }
 
 extension AXUIElement {
@@ -522,12 +569,12 @@ extension AXUIElement {
     } else {
       await pause(8_000)
     }
-    try await browser.bringToFront()
+    let front = try await browser.bringToFront()
     await pause(500)
     // The keys go to the address bar until somebody clicks into the page.
-    guard let window = browser.window else { throw Trouble("no window") }
-    await hands.click(CGPoint(x: window.midX, y: window.minY + window.height * 0.7))
+    await browser.click()
     await pause(300)
+    let keyboard = try await takeKeyboard()
     if job.note == nil { try await text.run("put('<p>warm</p>');caret([0],'end')") }
     let field = AccessibilityText()
     let isThere = await wait(30_000) {
@@ -539,8 +586,22 @@ extension AXUIElement {
       "kind": "browser", "browser": job.browser, "version": browser.version, "agent": agent,
       "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "field": isThere,
       "layouts": [KeyboardLayout.english, .thai].map { Keyboard.sourceID(for: $0) },
+      "cameToFrontBy": front, "keyboardBy": keyboard,
     ])
     guard isThere else { throw Trouble("Accessibility shows no field") }
+  }
+
+  /// Returns what helped. The front alone does not say that the page gets the keys. The page knows.
+  @discardableResult private func takeKeyboard() async throws -> String {
+    let front = try await browser.bringToFront()
+    guard job.note == nil else { return front }
+    func hasKeyboard() async -> Bool {
+      (try? await text.run("document.hasFocus()")) as? Bool == true
+    }
+    if await wait(1_000, for: hasKeyboard) { return front }
+    await browser.click()
+    if await wait(3_000, for: hasKeyboard) { return "a click into the page" }
+    throw Trouble("\(browser.front) is in front, and the page does not get the keyboard")
   }
 
   private func run(_ way: [String: Any]) async throws {
@@ -548,7 +609,7 @@ extension AXUIElement {
     guard let page = way["page"] as? String, let acts = way["acts"] as? [[Any]],
       let setup = way["setup"] as? [[Any]]
     else { throw Trouble("the case cannot be read") }
-    if !browser.isInFront { try await browser.bringToFront() }
+    try await takeKeyboard()
     let board = NSPasteboard.general
     board.clearContents()
     board.setString(Self.clipboard, forType: .string)
@@ -564,18 +625,24 @@ extension AXUIElement {
     _ = pim.field.context
     var before = try await text.settled(browser)
     for act in acts {
-      guard before["focus"] as? Bool == true else { throw Trouble("the page has no focus") }
+      guard before["focus"] as? Bool == true else {
+        throw Trouble("the page has no keyboard, \(browser.front) is in front")
+      }
       let what = act[0] as? String ?? "-"
       var line: [String: Any] = [
         "kind": "act", "browser": job.browser, "version": browser.version, "case": id, "do": what,
         "keys": act.count > 1 ? act[1] : NSNull(), "before": before,
         "rule": await Rule.ask(about: what, pid: browser.pid), "tree": tree(),
+        "elsewhere": KeyboardFocus.isElsewhere,
       ]
       let clipboard = board.string(forType: .string) ?? ""
       pim.forgetNotices()
+      let watch = Watch(browser)
+      defer { watch.end() }
       let started = Machine.tick
       let took = try await perform(what, act.count > 1 ? act[1] : NSNull(), pim)
       before = try await text.settled(browser)
+      line["away"] = watch.away
       line["after"] = before
       line["ms"] = Int(took)
       line["clipboard"] = [clipboard, board.string(forType: .string) ?? ""]

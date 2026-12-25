@@ -40,7 +40,7 @@ def play(case, outcomes, notices=None):
             shown = [(judge.BELOW, 2000)] if came == "same" and mark["reason"] else []
         found.append({
             "kind": "act", "case": case["id"], "before": state(before), "after": state(text),
-            "clipboard": ["pim", "pim"], "notices": [{"text": t, "at": 10, "gone": 10 + ms} for t, ms in shown],
+            "away": [], "clipboard": ["pim", "pim"], "notices": [{"text": t, "at": 10, "gone": 10 + ms} for t, ms in shown],
         })
     return found
 
@@ -80,6 +80,24 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.verdict(name, good, change=paste), "harm")
         self.assertEqual(self.verdict(name, good, change=late), "harm")
         self.assertEqual(self.verdict(name, good, change=other_page), "not answered")
+
+    def test_another_program_has_the_keyboard(self):
+        def finder(lines):
+            lines[-1]["away"] = [{"front": "com.apple.finder", "at": 40}]
+
+        def nobody(lines):
+            lines[-1]["after"]["focus"] = False
+
+        raw, right = BY_ID["2-middle p"]["start"], ["right"] * 4
+        for away in (finder, nobody):
+            # The letter went to the other program.
+            self.assertEqual(self.verdict("2-middle p", ["same", raw]), "harm")
+            self.assertEqual(self.verdict("2-middle p", ["same", raw], change=away), "not answered")
+            # A letter in the wrong line stays harm, and so do two joined lines.
+            self.assertEqual(self.verdict("2-middle p", ["same", ["first", cases.RAW, "!last"]], change=away), "harm")
+            self.assertEqual(self.verdict("5-fix whole line", [["first", "last"]], change=away), "harm")
+            self.assertEqual(self.verdict("5-fix whole line", ["same"], change=away), "not answered")
+            self.assertEqual(self.verdict("0-last p", right, change=away), "as marked")
 
     def test_void(self):
         case = BY_ID["0-last p"]

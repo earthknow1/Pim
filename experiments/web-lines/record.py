@@ -50,6 +50,11 @@ def main(paths):
     print("\nTwo answers about the element at the caret (equal, way up ends at the field):")
     for (mac, browser, is_equal, reaches), number in sorted(equal.items(), key=str):
         print(f"  {mac} {browser}: equal {is_equal}, reaches the field {reaches}: {number}")
+    print("\nActs without the keyboard in the page, or where Pim took it to be in another program:")
+    for line in acts:
+        away = judge.keyboard_away(line)
+        if away or line["elsewhere"]:
+            print(f"  {line['mac']} {line['code']} {line['browser']}, {line['case']}, {line['do']}: {away}, Pim {line['elsewhere']}")
     print("\nThe questions of the first act of each case:")
     seen = set()
     for line in acts:
