@@ -22,6 +22,8 @@ enum VoiceSpeechError: String, Error, Sendable {
   case lineBelow, lineUnclear, singleLineOnly, noFieldAnswer
   /// The field did not answer in time while some words were in it already.
   case fieldStoppedAnswering
+  /// An edit has moved the caret while words were waiting for the field. The dictation goes on.
+  case wordsLeftOut
 
   init(refusal: CommandStatus) {
     self =
@@ -50,6 +52,8 @@ enum VoiceSpeechError: String, Error, Sendable {
   /// A text that a slow field has not let in yet, and how long Pim tries again.
   private var waiting: (event: VoiceSpeechEvent, until: ContinuousClock.Instant)?
   private let patience: Duration
+  /// Some words that were heard are not in the field, because it has not answered since.
+  private var isBehind = false
   private var expiry: Task<Void, Never>?
 
   private let mayWrite: () -> Bool
@@ -104,8 +108,10 @@ enum VoiceSpeechError: String, Error, Sendable {
     return TextSnapshot(context: context, range: context.selection, text: "")
   }
 
-  func followCaret() {
-    guard isActive else { return }
+  /// Whether words were still waiting for the field. They have lost their place now.
+  @discardableResult func followCaret() -> Bool {
+    guard isActive else { return false }
+    isBehind = hasWaitingWords
     // The event tap sees the key before the editor has applied it. Resolve the new
     // insertion point when speech arrives, always within the original field.
     deliveredEdit = latestEdit()
@@ -113,6 +119,15 @@ enum VoiceSpeechError: String, Error, Sendable {
     owned = nil
     if queued?.isCaptureFailure != true { queued = nil }
     validateContext()
+    defer { isBehind = false }
+    return isActive && isBehind
+  }
+
+  private var hasWaitingWords: Bool {
+    switch queued {
+    case .partial, .final: isBehind || field.isSilent
+    default: isBehind
+    }
   }
 
   func validateFinalEdit() async {
@@ -127,6 +142,8 @@ enum VoiceSpeechError: String, Error, Sendable {
   }
 
   func interrupt(_ status: CommandStatus = .stale) {
+    // A key, a click or another field takes the place of words that a slow field has not let in.
+    if isActive, status == .stale, hasWaitingWords { failure = problem(for: .noFieldAnswer) }
     queued = nil
     following = nil
     trace?.finish(status)
@@ -156,6 +173,7 @@ enum VoiceSpeechError: String, Error, Sendable {
     recordedPreview = false
     recordedReady = false
     waiting = nil
+    isBehind = false
     following = nil
     owned = insertion
     return trace.event.traceID
@@ -200,11 +218,15 @@ enum VoiceSpeechError: String, Error, Sendable {
         self.following = nil
       }
       guard mayWrite(), let owned, field.matches(owned) else {
-        guard mayWrite(), field.isSilent else {
+        let isSilent = field.isSilent
+        if isSilent { isBehind = true }
+        // Once words have waited, a field that has changed meanwhile is no reason to say nothing. Pim
+        // itself can have changed it: a selection that it asked for comes when the field goes on.
+        guard mayWrite(), isBehind else {
           interrupt()
           return
         }
-        if await waitForField(with: event) { return }
+        if isSilent, await waitForField(with: event) { return }
         stop(.noFieldAnswer)
         return
       }
@@ -273,6 +295,7 @@ enum VoiceSpeechError: String, Error, Sendable {
         if !recordedPreview { trace.milestone(.preview, .inserted) }
         recordedPreview = true
       }
+      isBehind = false
       if case .final = event {
         if editPending {
           queued = event
@@ -295,11 +318,14 @@ enum VoiceSpeechError: String, Error, Sendable {
     // A wait can end after another event has ended the dictation.
     guard trace != nil else { return }
     let written = owned
-    failure =
-      recordedPreview && reason == .noFieldAnswer
-      ? .fieldStoppedAnswering : VoiceSpeechError(refusal: reason)
+    failure = problem(for: reason)
     interrupt(reason)
     keepUndo(of: written)
+  }
+
+  private func problem(for reason: CommandStatus) -> VoiceSpeechError {
+    recordedPreview && reason == .noFieldAnswer
+      ? .fieldStoppedAnswering : VoiceSpeechError(refusal: reason)
   }
 
   private func keepUndo(of written: TextSnapshot?) {
@@ -310,6 +336,7 @@ enum VoiceSpeechError: String, Error, Sendable {
   /// Nothing was sent, so the text can wait for a field that is only slow. False once it has waited
   /// long enough and no later text can bring its words.
   private func waitForField(with event: VoiceSpeechEvent) async -> Bool {
+    isBehind = true
     let now = ContinuousClock.now
     if waiting?.event != event { waiting = (event, now + patience) }
     if let waiting, now < waiting.until {

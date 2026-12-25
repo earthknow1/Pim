@@ -43,7 +43,7 @@ import Testing
   /// How many times Pim still asks before the page has time again. Nil for as long as it is set.
   var slowChecks: Int? = 0
   private(set) var questions = 0
-  enum Moment { case beforeWrite, inCheck, afterWrite }
+  enum Moment { case beforeWrite, inCheck, afterSelection, afterWrite }
   /// When the page falls silent in the next write, and for how long.
   var silence: (moment: Moment, length: Duration)?
   private(set) var silentUntil = ContinuousClock.now
@@ -323,6 +323,7 @@ import Testing
     if let change, range == change.selection {
       _ = select(from: change.selected.start, to: change.selected.end)
     }
+    _ = fallSilent(at: .afterSelection)
     return true
   }
 
@@ -1176,6 +1177,36 @@ func aPageThatStaysSilentKeepsTheUndo(moment: ChromePage.Moment) async throws {
   #expect(page.lines == ["note ลอง"])
   #expect(await voice.undo())
   #expect(page.lines == ["note "])
+}
+
+/// Pim has selected a word that the speech corrects, and the page falls silent before Pim sees it.
+/// The caret is not where Pim left it then, so the words cannot follow.
+@Test(arguments: ["partial", "final", "partial, then final"]) @MainActor
+func aCorrectionThatHangsIsNotDroppedInSilence(last: String) async throws {
+  for page in [ChromePage(textBox: "note "), ChromePage([["first"], ["note "]])] {
+    page.isForDictation = true
+    page.usesKeyboardEvents = true
+    page.placeCaret(page.lines.count - 1)
+    let before = page.lines
+    let voice = VoiceSession(field: page)
+    let id = try #require(voice.begin(engine: .apple))
+    await voice.receive(.partial("meet at too"), for: id)
+    page.silence = (.afterSelection, .milliseconds(250))
+    let corrected = "meet at two tomorrow"
+    if last == "partial, then final" {
+      let write = Task { await voice.receive(.partial("meet at two"), for: id) }
+      while !page.isSilent { await Task.yield() }
+      await voice.receive(.final(corrected), for: id)
+      await write.value
+    } else {
+      await voice.receive(last == "final" ? .final(corrected) : .partial(corrected), for: id)
+    }
+    #expect(page.lines == before.dropLast() + ["note meet at too"])
+    #expect(!voice.isActive && voice.failure == .fieldStoppedAnswering)
+    page.placeCaret(page.lines.count - 1)
+    #expect(await voice.undo())
+    #expect(page.lines == before)
+  }
 }
 
 /// No answer says nothing about the focus. A field with a new identity would end the dictation.
