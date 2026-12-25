@@ -1191,9 +1191,12 @@ func aCorrectionThatHangsIsNotDroppedInSilence(last: String) async throws {
     let voice = VoiceSession(field: page)
     let id = try #require(voice.begin(engine: .apple))
     await voice.receive(.partial("meet at too"), for: id)
-    page.silence = (.afterSelection, .milliseconds(250))
+    // The last one goes on while Pim sleeps between two tries, so another text than the one that
+    // waited is the first to meet the new selection.
+    let isShort = last == "partial, then final"
+    page.silence = (.afterSelection, .milliseconds(isShort ? 90 : 250))
     let corrected = "meet at two tomorrow"
-    if last == "partial, then final" {
+    if isShort {
       let write = Task { await voice.receive(.partial("meet at two"), for: id) }
       while !page.isSilent { await Task.yield() }
       await voice.receive(.final(corrected), for: id)
