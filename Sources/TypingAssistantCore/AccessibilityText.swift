@@ -203,7 +203,7 @@ extension TextSnapshot {
     read: @MainActor (NSRange, TextContext) -> String?,
     characterCount: @MainActor () -> Int?, select: @MainActor (NSRange, TextContext) -> Bool
   ) async {
-    guard original.restoreSelection?.moved != true else { return }
+    guard original.restoreSelection?.mayRestore != false else { return }
     let deadline = ContinuousClock.now.advanced(by: .milliseconds(500))
     let selected: TextContext
     switch self {
@@ -231,14 +231,16 @@ extension TextSnapshot {
     guard selected != original.context else { return }
     func ownsSelection() -> Bool {
       if case .arrows = self { return true }
-      // A leading-mark request can include the following character. Only undo that
-      // expansion, never type over it or claim an arbitrary containing selection.
+      // A leading-mark request can include the following character, and the last letter
+      // comes with what was typed onto it. Only undo that expansion, never type over it or claim
+      // an arbitrary containing selection.
       var range = selected.selection
       if NSMaxRange(range) > NSMaxRange(target.range) {
         let end = NSMaxRange(target.range)
         let extra = NSRange(location: end, length: NSMaxRange(range) - end)
-        guard original.startsAtLeadingMark, range.location <= target.range.location,
-          let suffix = read(extra, selected), suffix.count == 1
+        guard range.location <= target.range.location, let suffix = read(extra, selected),
+          original.startsAtLeadingMark && suffix.count == 1
+            || (target.text + suffix).count == target.text.count
         else { return false }
         range.length = NSMaxRange(target.range) - range.location
       }

@@ -164,6 +164,11 @@ import Foundation
       enable: { requestAccessibility(app, pid: pid) })
   }
 
+  /// The same without switching anything on in an app that builds its tree only when asked.
+  public static func current(pid: pid_t) -> AXUIElement? {
+    focused(AXUIElementCreateApplication(pid))
+  }
+
   typealias Answer = (status: AXError, value: CFTypeRef?)
 
   /// Whether a password field has the focus, also true when the app gives no clear answer.
