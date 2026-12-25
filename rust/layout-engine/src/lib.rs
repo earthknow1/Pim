@@ -280,11 +280,11 @@ use stretch::*;
 #[cfg(test)]
 fn model() -> &'static Model {
     static MODEL: std::sync::LazyLock<Model> = std::sync::LazyLock::new(|| {
-        let path = concat!(
+        let data = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../Sources/TypingAssistantCore/Resources/LayoutEngine/engine.bin"
-        );
-        Model::load(Pack::read(&std::fs::read(path).unwrap()).unwrap())
+        ));
+        Model::load(Pack::read(data).unwrap())
     });
     &MODEL
 }

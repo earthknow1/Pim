@@ -1,21 +1,18 @@
 use layout_engine::{pack::GENERATION, *};
-use std::{ops::Range, path::PathBuf, sync::LazyLock};
+use std::ops::Range;
 
-fn repository(path: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path)
-}
-
-static DATA: LazyLock<Vec<u8>> = LazyLock::new(|| {
-    std::fs::read(repository(
-        "Sources/TypingAssistantCore/Resources/LayoutEngine/engine.bin",
-    ))
-    .unwrap()
-});
+/// Both are part of the test, because nothing here may open a file.
+static DATA: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../Sources/TypingAssistantCore/Resources/LayoutEngine/engine.bin"
+));
+static RECORDED: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../Tests/TypingAssistantCoreTests/Fixtures/layout-engine.tsv"
+));
 
 fn engine() -> Engine {
-    Engine::load(&DATA).unwrap()
+    Engine::load(DATA).unwrap()
 }
 
 fn unescaped(text: &str) -> String {
@@ -52,15 +49,11 @@ fn range(text: &str) -> Option<Range<usize>> {
 /// The whole recorded set, in order, because every answer depends on the questions before it.
 #[test]
 fn answers_like_the_frozen_engine() {
-    let recorded = std::fs::read_to_string(repository(
-        "Tests/TypingAssistantCoreTests/Fixtures/layout-engine.tsv",
-    ))
-    .unwrap();
     let mut engine = engine();
     let frozen = engine.label().split(['(', ')']).nth(1).unwrap();
-    assert!(recorded.lines().next().unwrap().contains(frozen));
+    assert!(RECORDED.lines().next().unwrap().contains(frozen));
     let (mut asked, mut corrections) = (0, 0);
-    for (index, line) in recorded.lines().enumerate() {
+    for (index, line) in RECORDED.lines().enumerate() {
         let row = index + 1;
         if line.starts_with('#') {
             continue;
@@ -125,7 +118,7 @@ fn damaged_missing_or_foreign_data_gives_no_engine() {
     assert!(Engine::load(&[]).is_none());
     assert!(Engine::load(b"PIML").is_none());
     assert!(Engine::load(&DATA[..DATA.len() - 1]).is_none());
-    let mut damaged = DATA.clone();
+    let mut damaged = DATA.to_vec();
     for at in [0, 5, 9, 15, 24, 5000, 600_000, DATA.len() - 1] {
         damaged[at] ^= 0x10;
         assert!(Engine::load(&damaged).is_none(), "byte {at}");
@@ -140,7 +133,7 @@ fn damaged_missing_or_foreign_data_gives_no_engine() {
 #[test]
 fn wrongly_built_data_ends_without_harm() {
     let rebuilt = |change: &dyn Fn(&mut Vec<u8>)| {
-        let mut data = DATA.clone();
+        let mut data = DATA.to_vec();
         change(&mut data);
         let sum = data[20..]
             .iter()
