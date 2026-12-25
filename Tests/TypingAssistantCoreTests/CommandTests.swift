@@ -1690,11 +1690,11 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
         forDictation: forDictation, modifiers: keyboardModifiers,
         eventSource: {
           CGEventSource(stateID: .privateState) ?? CGEventSource(stateID: .combinedSessionState)
-        }, mayBegin: mayBegin,
+        }, checkKeyboard: keyboardStays, mayBegin: mayBegin,
         post: {
           self.canDispatch(evidence)
             && KeyboardReplacement.mayPost(
-              $0, evidence: evidence, keyboardStays: self.keyboardStays())
+              $0, evidence: evidence, keyboardStays: !self.keyboardIsElsewhere)
             && keyboardEvents($0)
         })
     }
@@ -1714,7 +1714,8 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
           mayPrepareSelection: {
             !snapshot.isAutoCorrection || mayBegin(snapshot.context.selection)
           },
-          mayBegin: { mayBegin(snapshot.range) }, keyboardStays: keyboardStays,
+          mayBegin: { mayBegin(snapshot.range) }, checkKeyboard: keyboardStays,
+          keyboardStays: { !self.keyboardIsElsewhere && self.origin == snapshot.context.origin },
           write: { _ in
             self.replacementStarted = true
             return .attributeUnsupported
@@ -1763,7 +1764,8 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
           mayPrepareSelection: {
             !snapshot.isAutoCorrection || mayBegin(snapshot.context.selection)
           },
-          mayBegin: { mayBegin(snapshot.range) }, keyboardStays: keyboardStays,
+          mayBegin: { mayBegin(snapshot.range) }, checkKeyboard: keyboardStays,
+          keyboardStays: { !self.keyboardIsElsewhere && self.origin == snapshot.context.origin },
           write: { value in
             axWrite(self.view.selectedRange(), value)
             return self.selectedTextStatus

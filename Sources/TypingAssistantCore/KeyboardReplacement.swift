@@ -19,6 +19,7 @@ import AppKit
       CGEventSource.flagsState(.combinedSessionState)
     },
     eventSource: @MainActor () -> CGEventSource? = { CGEventSource(stateID: .privateState) },
+    checkKeyboard: @MainActor () -> Bool = { true },
     mayBegin: @MainActor (NSRange) -> Bool = { _ in true }, post: @MainActor (CGEvent) -> Bool
   ) async -> WriteResult {
     let isAnswer = !forDictation && caret == .endOfResult && snapshot.layoutWrite == nil
@@ -137,7 +138,9 @@ import AppKit
           && evidence.permitsPreparation(
             forDictation: forDictation, mayBegin: { mayBegin(originalSelection) })
       }
-      guard maySelect() else { return .notStarted }
+      guard maySelect(), evidence.mayWrite(ifKeyboardStays: checkKeyboard()) else {
+        return .notStarted
+      }
       let mayExpand = caret != .endOfResult || originalSelection == target.range.endCaret
       tracker?.step = .select(target.range, mayExpand: mayExpand)
       let accepted = field.select(
@@ -207,6 +210,9 @@ import AppKit
     // Editors can navigate CRLF and combining marks differently from Swift Character.
     // Even a refused key-up can leave the accepted key-down in flight.
     while selection != write.range {
+      if temporary == nil, !evidence.mayWrite(ifKeyboardStays: checkKeyboard()) {
+        return .notStarted
+      }
       let before = TextContext(origin: origin, selection: selection)
       tracker?.step = .extend(from: selection, to: write.range)
       let step = key(
@@ -246,6 +252,9 @@ import AppKit
     let layout = snapshot.layoutWrite
     var expected = selected
     var expectedCount = originalCount
+    if temporary == nil, !evidence.mayWrite(ifKeyboardStays: checkKeyboard()) {
+      return .notStarted
+    }
     func maySubmit() -> Bool {
       if evidence.submitted {
         if let expectedCount, field.characterCount(ifMatching: expected) != expectedCount {

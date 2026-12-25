@@ -6775,3 +6775,18 @@ func aRewriteWithALinkIsShownBeforeItReplaces(source: String, answer: String) as
   await h.perform(.rewrite)
   #expect(h.text == "Please send 3.5 kg by 10.30 a.m." && h.aiResult == nil)
 }
+
+@Test(arguments: [WriteWay.selectedText, .keys, .arrowKeys]) @MainActor
+private func focusQuestionsNeverExposeATemporarySelection(way: WriteWay) async throws {
+  let h = SessionHarness("I said wmp")
+  defer { h.close() }
+  h.use(way)
+  var questions = 0
+  h.field.onKeyboardQuestion = { [unowned h] in
+    questions += 1
+    if h.range.length > 0 { h.field.insert("x") }
+  }
+  await h.perform(.layout)
+  #expect(questions > 0)
+  #expect(h.text == "I said ไทย")
+}

@@ -55,6 +55,9 @@ import ApplicationServices
   /// The app that the last answer found behind a panel.
   private static var behindPanel: pid_t?
 
+  /// No system query while a key could replace Pim's temporary selection.
+  static func lastAnswerAllows(_ pid: pid_t) -> Bool { behindPanel != pid }
+
   /// Nil for a process without a bundle address, which can be anything.
   private static func isElsewhere(front: pid_t, focused: pid_t, asking ask: Questions) -> Bool? {
     guard focused != front, focused != ProcessInfo.processInfo.processIdentifier

@@ -1357,6 +1357,12 @@ struct TextReplacement {
     isWriting = true
     defer { isWriting = false }
     let destination = pid
+    // While a temporary selection is live, use the last focus answer and local state only.
+    func sameTarget() -> Bool {
+      self.origin == snapshot.context.origin && !IsSecureEventInputEnabled()
+        && NSWorkspace.shared.frontmostApplication?.processIdentifier == destination
+        && KeyboardFocus.lastAnswerAllows(destination)
+    }
     let postKeyboard: @MainActor (CGEvent) -> Bool = { event in
       guard
         evidence.permitsKeyboardPost(
@@ -1365,7 +1371,7 @@ struct TextReplacement {
           foregroundPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
           destination: destination),
         KeyboardReplacement.mayPost(
-          event, evidence: evidence, keyboardStays: KeyboardFocus.pid == destination)
+          event, evidence: evidence, keyboardStays: KeyboardFocus.lastAnswerAllows(destination))
       else { return false }
       event.postToPid(destination)
       return true
@@ -1373,7 +1379,8 @@ struct TextReplacement {
     func keyboardWrite() async -> WriteResult {
       return await KeyboardReplacement.replace(
         snapshot, with: text, caret: caret, field: self, evidence: evidence,
-        forDictation: forDictation, mayBegin: mayBegin, post: postKeyboard)
+        forDictation: forDictation, checkKeyboard: { KeyboardFocus.pid == destination },
+        mayBegin: mayBegin, post: postKeyboard)
     }
     if commandUsesKeyboardEvents && !forDictation {
       return await keyboardWrite()
@@ -1449,8 +1456,7 @@ struct TextReplacement {
           !snapshot.isAutoCorrection || mayBegin(snapshot.context.selection)
         },
         mayBegin: { mayBegin(snapshot.range) },
-        // Spotlight can open during the last read, and the saved field would still take the text.
-        keyboardStays: { KeyboardFocus.pid == destination },
+        checkKeyboard: { KeyboardFocus.pid == destination }, keyboardStays: sameTarget,
         write: { value in
           element.setAttribute(kAXSelectedTextAttribute, to: value as CFString)
         })
@@ -1522,6 +1528,7 @@ struct TextReplacement {
     confirmedCount: (@MainActor (TextContext) -> Int?)? = nil,
     forDictation: Bool = false, mayPrepareSelection: @MainActor () -> Bool = { true },
     mayBegin: @MainActor () -> Bool = { true },
+    checkKeyboard: @MainActor () -> Bool = { true },
     keyboardStays: @MainActor () -> Bool = { true },
     write: @MainActor (String) -> AXError
   ) async -> WriteResult {
@@ -1560,7 +1567,9 @@ struct TextReplacement {
       guard evidence.confirm(context() == snapshot.context), !Task.isCancelled else { return nil }
       if selected != snapshot.context {
         guard isCurrent(), mayPrepareSelection(),
-          evidence.mayWrite(ifKeyboardStays: keyboardStays()), requestSelection(snapshot.range)
+          evidence.mayWrite(ifKeyboardStays: checkKeyboard()),
+          evidence.confirm(context() == snapshot.context), evidence.mayPrepare,
+          requestSelection(snapshot.range)
         else {
           return nil
         }
@@ -1602,6 +1611,7 @@ struct TextReplacement {
         }
       }
       guard length.stillMatches(submissionCount()),
+        temporary != nil || evidence.mayWrite(ifKeyboardStays: checkKeyboard()),
         evidence.mayWrite(ifKeyboardStays: keyboardStays()), isCurrent(),
         snapshot.layoutWrite?.canContinue != false, !Task.isCancelled
       else { return nil }
