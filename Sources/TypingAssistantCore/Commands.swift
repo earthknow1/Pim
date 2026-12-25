@@ -98,6 +98,10 @@ public enum CommandStatus: String, Error, Sendable {
   case noSmartFix
   /// Copy and Paste would expose a password or a passing entry that is on the clipboard.
   case clipboardProtected
+
+  var isLineRefusal: Bool {
+    [.lineBelow, .singleLineOnly, .caretElsewhere, .noFieldAnswer].contains(self)
+  }
 }
 
 public struct TextContext: Equatable, Sendable {
@@ -816,6 +820,8 @@ extension TextAccess {
   private var undoLifetime = UUID()
   private var restoreSelection: RestoreSelection?
   package private(set) var undoSelectionRevision = UUID()
+  /// The field in which the last accepted detection met a line that Pim may not write in.
+  package private(set) var autoRefusedIn: UUID?
   /// A submitted edit supersedes the previous result and its reason for losing Undo.
   private var undoLostToEdit: (origin: UUID, lifetime: UUID)?
   /// UTF-16 units from typing keystrokes already released by the background event tap and queued
@@ -1289,18 +1295,21 @@ extension TextAccess {
     switchKeyboard: Bool = true, eligible: () -> Bool
   ) async -> CommandStatus {
     replacedBeyondLastWordSpan = false
+    autoRefusedIn = nil
     guard let candidate else { return .nothingToConvert }
     contextChanged()
     let token = generation
     guard canAutoCorrect, field.matches(candidate.window) else { return .stale }
     interruptedTyping = nil
-    return await replace(
+    let status = await replace(
       candidate.snapshot, with: candidate.result.converted, isLayout: true,
       switchingTo: switchKeyboard ? candidate.result.layout.opposite : nil, token: token
     ) { selection in
       self.holdsAutoWindow(candidate.window, selection: selection)
         && self.canAutoCorrect && eligible() && self.isCurrent(token)
     }
+    if status.isLineRefusal { autoRefusedIn = candidate.snapshot.context.origin }
+    return status
   }
 
   private func holdsAutoWindow(_ window: TextSnapshot, selection: NSRange) -> Bool {

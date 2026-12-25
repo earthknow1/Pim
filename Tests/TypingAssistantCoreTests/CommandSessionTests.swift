@@ -1291,6 +1291,26 @@ func aRefusalToJoinLinesIsFinal(isSelected: Bool, canRead: Bool) async {
   #expect(h.text == "first l;ylfu" && h.statuses.last == CommandStatus.noUndo.message)
 }
 
+/// Auto meets the same line end with every word, and every notice covers the text.
+@Test @MainActor func autoExplainsARefusedLineOnceInEachField() async throws {
+  let h = SessionHarness("")
+  defer { h.close() }
+  let reason = CommandStatus.lineBelow.message
+  h.field.hidesLineEnds = true
+  for _ in 1...3 { await (try h.startAuto("wmp ")).value }
+  #expect(h.text == "wmp wmp wmp " && h.seenNotices == [reason])
+  // A key that the person presses is answered every time, and does not start Auto again.
+  await h.perform(.layout)
+  await h.perform(.layout)
+  #expect(h.seenNotices == [reason, reason, reason])
+  await (try h.startAuto("wmp ")).value
+  #expect(h.seenNotices.count == 3)
+  // The next field gets its own notice.
+  h.field.origin = UUID()
+  for _ in 1...2 { await (try h.startAuto("wmp ")).value }
+  #expect(h.seenNotices.count == 4)
+}
+
 @Test @MainActor func aRewriteThatCouldJoinLinesIsOfferedAsACopy() async throws {
   let h = SessionHarness("first we need it") { _, _, _ in "We need it." }
   defer { h.close() }
