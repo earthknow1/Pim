@@ -3,6 +3,6 @@ import AppKit
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 Preferences.migrateDefaults()
-let delegate = AppDelegate()
+let delegate = AppDelegate(spokenResult: .voiceOver())
 app.delegate = delegate
 app.run()
