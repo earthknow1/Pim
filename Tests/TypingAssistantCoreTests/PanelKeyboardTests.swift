@@ -45,6 +45,143 @@ import Testing
   #expect(!panel.isVisible && changes == [true, false])
 }
 
+/// VoiceOver makes a panel key when it moves into it, and typing would no longer reach the app.
+@Test @MainActor func onlyPimGivesAPanelTheKeyboard() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let window = AIResultWindow(panel: panel)
+  defer { window.hide() }
+  window.show(
+    .init(
+      action: .rewrite, text: "Send the report.", anchor: try topCenterTestAnchor(),
+      canReplace: true))
+  try await waitForQuickInput {
+    (viewWithID("ai.result.text", in: panel.contentView) as? NSTextView)?.window === panel
+  }
+  func othersAsk() async throws {
+    panel.makeKey()
+    panel.makeKeyAndOrderFront(nil)
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try await othersAsk()
+  #expect(!window.hasKeyboard && panel.isVisible)
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  panel.releaseKeyboard()
+  try await othersAsk()
+  #expect(!window.hasKeyboard && panel.isVisible)
+}
+
+/// The user clicks back into the app while the result stays open.
+@Test @MainActor func aPanelThatLostTheKeyboardAsksAgain() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let window = AIResultWindow(panel: panel)
+  let draft = makeTestPanel()
+  let quick = QuickActionsWindow(
+    model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: draft)
+  let other = NSWindow(
+    contentRect: NSRect(x: 100, y: 100, width: 200, height: 100), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  other.isReleasedWhenClosed = false
+  defer {
+    window.hide()
+    quick.hide()
+    other.close()
+  }
+  func moveElsewhere() async throws {
+    other.makeKeyAndOrderFront(nil)
+    try await waitForQuickInput { other.isKeyWindow }
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  let anchor = try topCenterTestAnchor()
+  window.show(.init(action: .rewrite, text: "Send it.", anchor: anchor, canReplace: true))
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  try await moveElsewhere()
+  panel.makeKeyAndOrderFront(nil)
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(!window.hasKeyboard && panel.isVisible)
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  window.hide()
+
+  // Spotlight and the emoji picker only borrow the keyboard from a draft.
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  try await waitForQuickInput { draft.isKeyWindow }
+  try await moveElsewhere()
+  draft.makeKey()
+  try await waitForQuickInput { draft.isKeyWindow }
+
+  // The language chooser replaces the empty draft in the same panel.
+  try await moveElsewhere()
+  quick.show(
+    preferred: .translation, selection: .init(text: "12345", writable: nil), anchor: anchor)
+  try #require(quick.isMenu)
+  draft.makeKeyAndOrderFront(nil)
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(!draft.isKeyWindow && draft.isVisible)
+  quick.handle(.enter)
+  try await waitForQuickInput { draft.isKeyWindow }
+}
+
+/// The user went back into the empty draft while Translate was still reading the selection.
+@Test @MainActor func aLateLanguageChooserLeavesADraftInUseAlone() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let quick = QuickActionsWindow(
+    model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: panel)
+  defer { quick.hide() }
+  var modes: [InputMonitor.QuickMode?] = []
+  quick.onModeChange = { modes.append($0) }
+  let anchor = try topCenterTestAnchor()
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  try await waitForQuickInput { panel.isKeyWindow }
+  let shown = quick.show(
+    preferred: .translation, selection: .init(text: "12345", writable: nil), anchor: anchor)
+  #expect(!shown && !quick.isMenu && panel.isKeyWindow && modes.last == .editor)
+}
+
+/// Selecting text to copy it needs the keyboard, a button does not. A click on a real text view
+/// would run an event loop inside the test, and its end also ends the test process.
+@Test @MainActor func aClickTakesTheKeyboardOnlyWhereItIsNeeded() async throws {
+  final class Target: NSView {
+    var needsKeyboard = false
+    override var needsPanelToBecomeKey: Bool { needsKeyboard }
+    override var acceptsFirstResponder: Bool { needsKeyboard }
+    var onClick: () -> Void = {}
+    override func mouseDown(with event: NSEvent) { onClick() }
+  }
+  launchTestApp()
+  let panel = makeTestPanel()
+  defer { panel.hideImmediately() }
+  panel.setFrame(NSRect(x: 200, y: 200, width: 200, height: 100), display: false)
+  let target = Target(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+  panel.contentView = target
+  panel.orderFrontRegardless()
+  func click() throws {
+    panel.sendEvent(
+      try #require(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: NSPoint(x: 100, y: 50), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+          context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+  }
+  try click()
+  panel.makeKey()
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(!panel.isKeyWindow)
+  target.needsKeyboard = true
+  try click()
+  try await waitForQuickInput { panel.isKeyWindow }
+  // Replace gives the keyboard back while its click is still being handled.
+  target.onClick = { panel.releaseKeyboard() }
+  try click()
+  panel.makeKey()
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(!panel.isKeyWindow)
+}
+
 @Test @MainActor func replaceFromTheKeyboardGivesItBackFirst() async throws {
   launchTestApp()
   let panel = makeTestPanel()

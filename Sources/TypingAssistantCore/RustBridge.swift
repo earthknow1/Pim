@@ -168,7 +168,7 @@ extension LayoutDetection {
       options: options(truncated: truncated, activeLayout: activeLayout)
     ) { result in
       RustText.range(result).map { ConversionSpan(range: $0, extended: result.flags & 2 != 0) }
-    }
+    }.flatMap { InsertionPointText.followsOptionLetter($0.range.location, in: text) ? nil : $0 }
   }
 
   /// Repairs wrong-layout tokens in an explicit mixed-script Selection.

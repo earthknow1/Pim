@@ -12,6 +12,12 @@ public enum Command: String, CaseIterable, Sendable {
   package static func acceptsReplacement(_ text: String) -> Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf16.count <= 32_768
   }
+
+  /// Terminals disagree on what one Backspace removes from a base letter with marks.
+  package static func countableInTerminal(_ text: String) -> Bool {
+    // Include a base outside the text so a leading mark cannot hide a deletion of that base.
+    !text.isEmpty && ("ก" + text).count == text.unicodeScalars.count + 1
+  }
 }
 
 package enum RewriteTone: String, CaseIterable, Sendable {
@@ -74,9 +80,15 @@ public enum CommandStatus: String, Error, Sendable {
   case undoTextChanged
   /// The focused text field hides its Insertion point and Selection, so no write method can work.
   case noInsertionPoint
+  /// A panel of another app, such as Spotlight, has the keyboard in front of the text.
+  case keyboardElsewhere
+  /// A terminal does not remove a Thai letter with marks the way Pim counts it.
+  case terminalMarks
   /// The write was sent but the field never showed the result within the readback deadline.
   case unverified
   case noSmartFix
+  /// Copy and Paste would expose a password or a passing entry that is on the clipboard.
+  case clipboardProtected
 }
 
 public struct TextContext: Equatable, Sendable {
@@ -294,6 +306,8 @@ public struct TextReadObserver {
   var context: TextContext? { get }
   /// Whether written text lands at a terminal prompt instead of over the Selection.
   var isTerminal: Bool { get }
+  /// Whether a panel of another app hides the field for now.
+  var keyboardIsElsewhere: Bool { get }
   var keyboardID: String { get }
   /// Let an active write validate the context already queried by the adapter.
   func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String?
@@ -474,6 +488,8 @@ enum ReplacementReadback {
 }
 
 extension TextAccess {
+  public var keyboardIsElsewhere: Bool { false }
+
   public func replace(
     _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
     mayBegin: @MainActor () -> Bool = { true }
@@ -790,6 +806,9 @@ extension TextAccess {
   /// without letting uncommitted keys or moved carets authorize Auto detection.
   public var pendingTypingUnits: @MainActor () -> Int = { 0 }
   package var hasPendingAutoInterruption: @MainActor () -> Bool = { false }
+  /// A letter, arrow, shortcut or click that the app may already have and main has not handled.
+  /// Handled, each one would end a command that has not written yet.
+  package var hasPendingKeyOrClick: @MainActor () -> Bool = { false }
   public var onUndoInvalidated: () -> Void = {}
   /// A Replacement was sent to the field before verification; superseded history must retire.
   public var onWriteSubmitted: () -> Void = {}
@@ -851,7 +870,8 @@ extension TextAccess {
   }
 
   package func noteUndoTyping(_ text: String) {
-    guard let undo else { return }
+    // What is typed in a panel, such as Spotlight, never reaches the field of the record.
+    guard let undo, !field.keyboardIsElsewhere else { return }
     guard text.utf16.count <= InsertionPointText.readLimit - undo.typed.units else {
       expireUndo()
       return
@@ -1180,7 +1200,8 @@ extension TextAccess {
       let found = LayoutDetection.detect(
         before: window.snapshot.text, mode: mode, truncated: window.truncated,
         autoConvertsOnSpace: autoConvertsOnSpace),
-      found.layout == layout
+      found.layout == layout,
+      !field.isTerminal || Command.countableInTerminal(found.source)
     else { return nil }
     let protection = exceptions.protection(in: window.snapshot.text)
     guard
@@ -1305,7 +1326,7 @@ extension TextAccess {
     }
     return await performLayout(
       settings: settings, preflight: layoutPreflight, expected: nil, sourceReadable: true,
-      onRefusal: onRefusal)
+      typed: "", onRefusal: onRefusal)
   }
 
   package struct LayoutPreflight {
@@ -1317,9 +1338,10 @@ extension TextAccess {
     LayoutPreflight(token: generation, revision: valueRevision)
   }
 
+  /// `typed` is what Pim saw typed up to the Insertion point, if it holds a letter.
   package func performLayout(
     settings: Settings, preflight: LayoutPreflight, expected: TextContext?, sourceReadable: Bool,
-    onRefusal: (@escaping @MainActor (String?) -> Bool) -> Void
+    typed: String, onRefusal: (@escaping @MainActor (String?) -> Bool) -> Void
   ) async -> CommandStatus {
     replacedBeyondLastWordSpan = false
     requiresVerifiedLayout = false
@@ -1377,17 +1399,30 @@ extension TextAccess {
         return unavailable()
       }
       guard check(window.snapshot.context), confirmSource() else { return .stale }
+      var line = window.snapshot.text
+      var prompt = 0
+      if field.isTerminal, line.utf16.suffix(typed.utf16.count).elementsEqual(typed.utf16) {
+        // A prompt ends in a space or in one of these signs. With nothing typed behind it, it is
+        // all there is to convert. A word right behind a sign must not take the prompt along.
+        let before = (line as NSString).substring(to: line.utf16.count - typed.utf16.count)
+        let endsInSign = before.last.map { "%$#>❯".contains($0) } == true
+        if typed.isEmpty, endsInSign || before.last?.isWhitespace == true {
+          return .nothingToConvert
+        }
+        if endsInSign { (line, prompt) = (typed, before.utf16.count) }
+      }
       guard
         let span = LayoutDetection.conversionSpan(
-          before: window.snapshot.text, truncated: window.truncated,
+          before: line, truncated: window.truncated && prompt == 0,
           activeLayout: KeyboardLayout(sourceID: activeKeyboardID))
       else { return .nothingToConvert }
       extended = span.extended
       let range = NSRange(
-        location: window.snapshot.range.location + span.range.location,
+        location: window.snapshot.range.location + prompt + span.range.location,
         length: span.range.length)
-      let text = (window.snapshot.text as NSString).substring(with: span.range)
+      let text = (line as NSString).substring(with: span.range)
       snapshot = TextSnapshot(context: context, range: range, text: text)
+      guard !field.isTerminal || Command.countableInTerminal(text) else { return .terminalMarks }
     }
     guard current() else { return .stale }
     guard Command.layout.acceptsSourceLength(snapshot.text) else { return unavailable() }
@@ -1558,14 +1593,29 @@ extension TextAccess {
     return await restore(context, repeating: nil)
   }
 
+  /// The notice and the command must agree about what a terminal can undo or redo.
+  package var canOfferRestore: Bool {
+    guard let undo, !undo.restoring else { return false }
+    return (try? restoreText(undo)) != nil
+  }
+
+  private func restoreText(_ undo: UndoRecord) throws(CommandStatus) -> FieldText {
+    guard !field.isTerminal || Command.countableInTerminal(undo.after.text) else {
+      throw .terminalMarks
+    }
+    // A terminal prompt is one line, so a break at the edge of the old text stays behind.
+    let original =
+      field.isTerminal ? undo.before.trimmingCharacters(in: .newlines) : undo.before
+    guard let before = FieldText(original, for: field) else { throw .failed }
+    return before
+  }
+
   private func restore(_ context: TextContext, repeating action: RepeatAction?) async
     -> CommandStatus
   {
     guard let undo, !undo.restoring else { return .noUndo }
-    // A terminal prompt is one line, so a break at the edge of the old text stays behind.
-    let original =
-      field.isTerminal ? undo.before.trimmingCharacters(in: .newlines) : undo.before
-    guard let before = FieldText(original, for: field) else { return .failed }
+    let before: FieldText
+    do { before = try restoreText(undo) } catch { return error }
     let lifetime = undoLifetime
     let token = generation
     guard let count = verifiedUndoCount(undo, at: context.selection), lifetime == undoLifetime
@@ -1582,13 +1632,15 @@ extension TextAccess {
       action == nil
       ? .bestEffort(
         Self.selectionAfterUndo(
-          context.selection, result: undo.after.range, restored: original.utf16.count))
+          context.selection, result: undo.after.range, restored: before.string.utf16.count))
       : .endOfResult
     let selection = RestoreSelection(context)
     let source = TextSnapshot(context: context, range: undo.after.range, text: undo.after.text)
-    let evidence = ReplacementEvidence {
-      self.isCurrent(token) && self.undoLifetime == lifetime && !selection.moved
-    }
+    let evidence = ReplacementEvidence(
+      hasPendingInput: { self.hasPendingInput() },
+      commandIsCurrent: {
+        self.isCurrent(token) && self.undoLifetime == lifetime && !selection.moved
+      })
     let restored = await write(
       source, with: before, caret: caret, evidence: evidence, observing: selection
     ) { _ in
@@ -1609,7 +1661,7 @@ extension TextAccess {
         self.undo?.restoring = false
         if action == .redo && self.undo?.repeatAction == nil { self.undo = nil }
       }
-      return isCurrent(token) ? .failed : .stale
+      return isCurrent(token) && !evidence.isHeldBack ? .failed : .stale
     case .written, .unverified: break
     }
     if lifetime == undoLifetime { self.undo = nil }
@@ -1644,6 +1696,8 @@ extension TextAccess {
     token == generation && !Task.isCancelled
   }
 
+  private func hasPendingInput() -> Bool { pendingTypingUnits() > 0 || hasPendingKeyOrClick() }
+
   private func replace(
     _ snapshot: TextSnapshot, with result: String, isLayout: Bool = false,
     switchingTo keyboard: KeyboardLayout? = nil,
@@ -1673,11 +1727,13 @@ extension TextAccess {
     // the editor can report our own edit, so only readback decides whether it succeeded.
     let lifetime = undoLifetime
     let selection = RestoreSelection(snapshot.context)
-    let evidence = ReplacementEvidence {
-      self.isCurrent(token) && revision == self.valueRevision && !selection.moved
-    }
+    let evidence = ReplacementEvidence(
+      hasPendingInput: { self.hasPendingInput() },
+      commandIsCurrent: {
+        self.isCurrent(token) && revision == self.valueRevision && !selection.moved
+      })
     func authorized(_ expected: NSRange) -> Bool {
-      evidence.mayPrepare && evidence.confirm(mayBegin(expected) && evidence.mayPrepare)
+      evidence.mayPrepare && evidence.confirm(mayBegin(expected)) && evidence.mayPrepare
     }
     let replacement = await write(
       source, with: text, caret: .endOfResult, evidence: evidence, observing: selection,

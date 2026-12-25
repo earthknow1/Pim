@@ -8,13 +8,16 @@ import Testing
 private let abc = "com.apple.keylayout.ABC"
 private let us = "com.apple.keylayout.US"
 private let canadian = "com.apple.keylayout.Canadian"
+private let extended = "com.apple.keylayout.USExtended"
 private let thai = "com.apple.keylayout.Thai"
 private let french = "com.apple.keylayout.French"
 
 @Test func onlyLayoutsThatTypeLikeABCCountAsEnglish() {
-  for id in [abc, us, canadian] { #expect(KeyboardLayout(sourceID: id) == .english) }
+  for id in [abc, us, canadian, extended] {
+    #expect(KeyboardLayout(sourceID: id) == .english)
+  }
   #expect(KeyboardLayout(sourceID: thai) == .thai)
-  for name in ["British", "USExtended", "USInternational-PC", "Dvorak", "Thai-PattaChote"] {
+  for name in ["British", "USInternational-PC", "Dvorak", "Thai-PattaChote"] {
     #expect(KeyboardLayout(sourceID: "com.apple.keylayout.\(name)") == nil)
   }
   // Stored app rules keep their names.
@@ -35,6 +38,112 @@ func equalLayoutsTypeTheSameOnEveryKey(id: String, keyboardType: UInt32) throws 
   }
 }
 
+/// ABC – Extended equals ABC only without Option, where many keys wait for the next letter.
+@Test(arguments: [UInt32(40), 41, 42]) @MainActor
+func abcExtendedDiffersOnlyWithOption(keyboardType: UInt32) throws {
+  let expected = try layoutData(abc)
+  let actual = try layoutData(extended)
+  var different = 0
+  for key in UInt16(0)...127 {
+    for modifiers in [0, 2, 4, 6] as [UInt32] {
+      let typed = try typedText(key, modifiers, actual, keyboardType)
+      #expect(try typed == typedText(key, modifiers, expected, keyboardType), "\(key) \(modifiers)")
+      #expect(typed.hasSuffix("|0"), "\(key) \(modifiers) must type at once")
+      let withOption = modifiers | 8
+      if try typedText(key, withOption, actual, keyboardType)
+        != typedText(key, withOption, expected, keyboardType)
+      {
+        different += 1
+      }
+    }
+  }
+  #expect(different > 0)
+}
+
+@Test @MainActor func onlyAKeyThatWaitsForTheNextLetterIsDead() {
+  // ⌥E waits on both. ⌥A types a letter on ABC and waits for the macron on ABC – Extended.
+  for (id, key, dead) in [
+    (abc, 14, true), (extended, 14, true), (abc, 0, false), (extended, 0, true), (thai, 14, false),
+    (abc, 49, false), (extended, 49, false), ("com.example.none", 14, false),
+  ] as [(String, UInt16, Bool)] {
+    let typed = Keyboard.withOption(keyCode: key, shift: false, in: id)
+    #expect(typed?.isDead ?? false == dead, "\(id) \(key)")
+  }
+}
+
+@Test(arguments: [abc, extended]) @MainActor
+func aWordWithAnAccentIsNotFollowedUntilTheNextWord(id: String) async throws {
+  let monitor = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
+    keyboardID: { id })
+  var typed: [String] = []
+  monitor.onTyping = { text, _, _ in typed.append(text) }
+  monitor.onInvalidate = { typed.append("|") }
+  func press(_ keys: [(CGKeyCode, CGEventFlags)]) async throws -> String {
+    typed = []
+    for (key, flags) in keys {
+      let event = try #require(
+        CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
+      event.flags = flags
+      #expect(monitor.handle(.keyDown, event) != nil)
+      await drainInputQueue()
+      await drainInputQueue()
+    }
+    return typed.joined()
+  }
+  // r ⌥E e s u m, Space, w m p: the field holds "résum wmp".
+  let word: [(CGKeyCode, CGEventFlags)] = [
+    (15, []), (14, .maskAlternate), (14, []), (1, []), (32, []), (46, []),
+  ]
+  let next: [(CGKeyCode, CGEventFlags)] = [(13, []), (46, []), (35, [])]
+  #expect(try await press(word + [(49, [])] + next) == "r||||| wmp")
+  // The accent alone, typed with Space, is still a part of the word.
+  #expect(
+    try await press([(14, .maskAlternate), (49, []), (13, []), (49, [])] + next) == "||| wmp")
+  // A click or an arrow leaves the word.
+  #expect(try await press([(14, .maskAlternate), (14, []), (123, [])] + next) == "|||wmp")
+  // ⌥S types ß at once, which belongs to a word like straße.
+  #expect(try await press([(1, .maskAlternate), (14, []), (49, [])] + next) == "|| wmp")
+  // ⌥8 types its character at once, so the next word is followed as before.
+  #expect(try await press([(28, .maskAlternate)] + next) == "|wmp")
+}
+
+@Test(arguments: [abc, extended], ["café", "résume", "naïve", "Hawaiʻi", "5 µm", "πr"]) @MainActor
+func aWordWithAnAccentIsNeverConverted(id: String, word: String) async {
+  let (field, commands) = commandFixture("ok \(word)")
+  field.keyboardID = id
+  #expect(await commands.perform(.layout, settings: .init()) == .nothingToConvert)
+  #expect(field.view.string == "ok \(word)")
+}
+
+@Test @MainActor func aSelectionKeepsItsWordsWithAnAccent() throws {
+  func converted(_ text: String) -> String? {
+    LayoutDetection.manualConversion(
+      text, activeKeyboardID: abc, preservingLiterals: true, isSelection: true)?.text
+  }
+  #expect(converted("wmp résumé  wmp\ncafé") == "ไทย résumé  ไทย\ncafé")
+  // Signs that stay in every Selection stay here, too.
+  #expect(converted("- wmp café") == "- ไทย café")
+  // These words become ones that start with a mark, which joins the space before it.
+  #expect(converted("wmp hello café") == "ไทย ้ำสสน café")
+  #expect(converted("wmp be café") == "ไทย ิำ café")
+  for text in ["résumé", "- café", "café & résumé", "5 µm"] {
+    #expect(converted(text) == nil, "\(text)")
+  }
+}
+
+@Test @MainActor func autoAndManualWorkOnABCExtended() async throws {
+  let (field, commands) = commandFixture("")
+  field.keyboardID = extended
+  commands.typed("wmp ", layout: .english)
+  field.insert("wmp ")
+  _ = try #require(commands.detect(.auto))
+  #expect(await commands.acceptDetection() == .replaced)
+  #expect(field.view.string == "ไทย " && field.keyboardID == thai)
+  #expect(await commands.undo() == .undone)
+  #expect(field.view.string == "wmp " && field.keyboardID == extended)
+}
+
 @Test @MainActor func autoAndManualWorkOnAUSLayout() async throws {
   let (field, commands) = commandFixture("")
   field.keyboardID = us
@@ -48,7 +157,7 @@ func equalLayoutsTypeTheSameOnEveryKey(id: String, keyboardType: UInt32) throws 
   #expect(field.view.string == "wmp " && field.keyboardID == us)
 }
 
-@Test(arguments: [abc, us, canadian]) @MainActor
+@Test(arguments: [abc, us, canadian, extended]) @MainActor
 func symbolsBeforeTheCaretFollowTheEnglishLayoutThatIsOn(id: String) async {
   // Nothing in the text itself says which layout typed it.
   let (field, commands) = commandFixture("/-")
@@ -68,6 +177,7 @@ func symbolsBeforeTheCaretFollowTheEnglishLayoutThatIsOn(id: String) async {
   #expect(english([abc, thai], last: us) == abc)
   #expect(english([us, thai, french], last: french) == us)
   #expect(english([us, thai], last: nil) == us)
+  #expect(english([abc, extended, thai], last: extended) == extended)
   #expect(english([thai, french], last: french) == nil)
   #expect(Keyboard.enabledSource(for: .thai, enabled: [us, thai], lastLatin: us) == thai)
 }
@@ -190,4 +300,14 @@ private func typedText(
     &length, &output)
   #expect(status == noErr)
   return String(utf16CodeUnits: output, count: length) + "|\(dead)"
+}
+
+@Test(arguments: ["\u{200B}", "\u{FEFF}", "\u{85}", "\u{2028}", "\u{2029}"]) @MainActor
+func aHardBoundarySeparatesAccentedWordsFromCorrections(separator: String) {
+  for id in [abc, us, extended] {
+    let converted = LayoutDetection.manualConversion(
+      "é\(separator)wmp\(separator)café", activeKeyboardID: id, preservingLiterals: false,
+      isSelection: true)
+    #expect(converted?.text == "é\(separator)ไทย\(separator)café")
+  }
 }

@@ -4,6 +4,9 @@ import Foundation
 
 /// A fresh filesystem identity. The change time also detects edits that preserve mtime.
 struct ModelFileStamp: Equatable, Sendable {
+  /// The file was read and is not the pinned one. Every other error leaves that open.
+  struct WrongContent: Error {}
+
   let device: dev_t
   let inode: ino_t
   let mode: mode_t
@@ -20,6 +23,12 @@ struct ModelFileStamp: Equatable, Sendable {
     self.init(info)
   }
 
+  init?(_ descriptor: Int32) {
+    var info = stat()
+    guard fstat(descriptor, &info) == 0 else { return nil }
+    self.init(info)
+  }
+
   private init(_ info: stat) {
     device = info.st_dev
     inode = info.st_ino
@@ -29,10 +38,7 @@ struct ModelFileStamp: Equatable, Sendable {
     nanoseconds = info.st_ctimespec.tv_nsec
   }
 
-  func matches(_ descriptor: Int32) -> Bool {
-    var info = stat()
-    return fstat(descriptor, &info) == 0 && Self(info) == self
-  }
+  func matches(_ descriptor: Int32) -> Bool { Self(descriptor) == self }
 
   static func safeDirectory(_ url: URL) -> Bool {
     guard Self(url)?.isDirectory == true, let resolved = realpath(url.path, nil) else {
@@ -43,6 +49,20 @@ struct ModelFileStamp: Equatable, Sendable {
     let path = url.standardizedFileURL.path
     let systemAlias = ["/var", "/tmp", "/etc"].contains { path == $0 || path.hasPrefix($0 + "/") }
     return String(cString: resolved) == (systemAlias ? "/private" + path : path)
+  }
+
+  /// A directory can gain or lose entries without changing identity.
+  struct DirectoryID: Equatable, Sendable {
+    private let device: dev_t
+    private let inode: ino_t
+
+    init?(_ directory: URL) {
+      guard ModelFileStamp.safeDirectory(directory),
+        let stamp = ModelFileStamp(directory), stamp.isDirectory
+      else { return nil }
+      device = stamp.device
+      inode = stamp.inode
+    }
   }
 
   static func createDirectory(_ url: URL) throws {
@@ -61,9 +81,12 @@ struct ModelFileStamp: Equatable, Sendable {
       path: "Preserved-\(UUID())-\(destination.lastPathComponent)")
   }
 
-  /// Stage on the destination volume so a verified replacement can be swapped atomically.
+  /// Verify the download where it lies, so quitting during the check loses nothing. Then stage it
+  /// beside the destination, so a verified replacement can be swapped atomically. Only the file
+  /// that the transfer owns is installed or removed, never one that took its place. A file that
+  /// could not be read stays, so the next try only checks it again.
   @MainActor static func installDownload(
-    _ download: URL, to destination: URL, preserving existing: Self?,
+    _ download: URL, owned: Self? = nil, to destination: URL, preserving existing: Self?,
     verify: (URL, Self) async throws -> Void
   ) async throws -> Self {
     let directory = destination.deletingLastPathComponent()
@@ -71,17 +94,27 @@ struct ModelFileStamp: Equatable, Sendable {
       throw CocoaError(.fileWriteInvalidFileName)
     }
     try Task.checkCancellation()
+    guard let stamp = Self(download), stamp.isFile, owned == nil || stamp == owned else {
+      throw CocoaError(.fileReadNoSuchFile)
+    }
+    do {
+      try await verify(download, stamp)
+    } catch let error as WrongContent {
+      if !Task.isCancelled, Self(download) == stamp { unlink(download.path) }
+      throw error
+    }
+    try Task.checkCancellation()
+    // Moving the file changes its stamp, so this is the last look at the one that was verified.
+    guard Self(download) == stamp else { throw CocoaError(.fileReadCorruptFile) }
     let staged = stagingURL(for: destination)
     try FileManager.default.moveItem(at: download, to: staged)
-    guard let stamp = Self(staged) else { throw CocoaError(.fileReadNoSuchFile) }
     do {
-      try await verify(staged, stamp)
-      try Task.checkCancellation()
-      try stamp.publish(staged, to: destination, preserving: existing)
+      guard let moved = Self(staged), moved.device == stamp.device, moved.inode == stamp.inode,
+        moved.bytes == stamp.bytes
+      else { throw CocoaError(.fileReadCorruptFile) }
+      try moved.publish(staged, to: destination, preserving: existing)
     } catch {
-      if safeDirectory(directory), Self(staged) == stamp {
-        try? FileManager.default.removeItem(at: staged)
-      }
+      try? FileManager.default.moveItem(at: staged, to: download)
       throw error
     }
     guard let installed = Self(destination), installed.device == stamp.device,
@@ -102,6 +135,7 @@ struct ModelFileStamp: Equatable, Sendable {
     }
   }
 
+  /// Throws `WrongContent` or, when the file could not be checked, `failure` or the read error.
   func verify(
     _ url: URL, sha256: String, header: Data? = nil, failure: any Error & Sendable
   ) async throws {
@@ -113,18 +147,26 @@ struct ModelFileStamp: Equatable, Sendable {
       defer { try? file.close() }
       guard matches(descriptor) else { throw failure }
       if let header {
-        guard try file.read(upToCount: header.count) == header else { throw failure }
+        var prefix = Data()
+        while prefix.count < header.count {
+          guard let part = try file.read(upToCount: header.count - prefix.count), !part.isEmpty
+          else { throw failure }
+          prefix.append(part)
+        }
+        guard matches(descriptor) else { throw failure }
+        guard prefix == header else { throw WrongContent() }
         try file.seek(toOffset: 0)
       }
+      var length: Int64 = 0
       var hash = SHA256()
       while let data = try file.read(upToCount: 1_048_576), !data.isEmpty {
         try Task.checkCancellation()
+        length += Int64(data.count)
         hash.update(data: data)
       }
       let actual = hash.finalize().map { String(format: "%02x", $0) }.joined()
-      guard actual == sha256, matches(descriptor) else {
-        throw failure
-      }
+      guard length == bytes, matches(descriptor) else { throw failure }
+      guard actual == sha256 else { throw WrongContent() }
     }
     try await withTaskCancellationHandler {
       try await work.value

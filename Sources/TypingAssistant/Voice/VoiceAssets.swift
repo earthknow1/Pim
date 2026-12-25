@@ -7,9 +7,8 @@ struct VoiceAsset: Sendable {
   let sha256: String
 
   @discardableResult func verify(_ file: URL) async throws -> ModelFileStamp {
-    guard let stamp = ModelFileStamp(file), stamp.bytes == bytes else {
-      throw VoiceSpeechError.modelUnavailable
-    }
+    guard let stamp = ModelFileStamp(file) else { throw VoiceSpeechError.modelUnavailable }
+    guard stamp.bytes == bytes else { throw ModelFileStamp.WrongContent() }
     try await stamp.verify(file, sha256: sha256, failure: VoiceSpeechError.modelUnavailable)
     try Task.checkCancellation()
     guard ModelFileStamp(file) == stamp else { throw VoiceSpeechError.modelUnavailable }
@@ -18,11 +17,11 @@ struct VoiceAsset: Sendable {
 }
 
 enum VoiceAssetStatus: Sendable, Equatable {
-  case unsupported, notInstalled, downloading, ready, failed
+  case unsupported, notInstalled, downloading, ready, failed, spaceNeeded
 }
 
 @MainActor @Observable final class VoiceAssets {
-  typealias Fetch = @Sendable (URL) async throws -> URL
+  typealias Fetch = @Sendable (ModelDownload) async throws -> URL
   static let shared = VoiceAssets()
   private static let revision = "66337ad560b75ac7e440987ba603cf71838e1c95"
   private static let manifest = [
@@ -36,10 +35,30 @@ enum VoiceAssetStatus: Sendable, Equatable {
       name: "model.safetensors", bytes: 332_299_168,
       sha256: "bacf996ff7ccef3fdac3a17eaf8f6be1d707784653a0375dd7b0aa5a2ea66b89"),
   ]
+  private static let source = URL(
+    string: "https://huggingface.co/lomasub/lomasub-open/resolve/\(revision)/")!
+  /// The pinned addresses, one for each file.
+  static var sources: [URL] { manifest.map { source.appending(path: $0.name) } }
+
+  private static func root(in models: URL) -> URL { models.appending(path: "Voice/Lomasub") }
+
+  /// The folders of all versions, also of those that an earlier Pim loaded. They are put together
+  /// by name, because a listing of URLs hides a link on the way.
+  static func folders(in models: URL) -> [URL] {
+    let root = root(in: models)
+    guard ModelFileStamp.safeDirectory(root) else { return [] }
+    let names = try? FileManager.default.contentsOfDirectory(atPath: root.path)
+    return (names ?? []).map { root.appending(path: $0) }
+  }
+
   private let directory: URL
+  private let source: URL
   private let files: [VoiceAsset]
   private let fetch: Fetch
   private let trash: (URL) throws -> Void
+  private let availableCapacity: ModelDownload.Capacity
+  private var abandoned = false
+  private var needsRepair = false
   private(set) var status = VoiceAssetStatus.notInstalled
   private var job: Task<Void, Never>?
   private var users = 0
@@ -56,7 +75,19 @@ enum VoiceAssetStatus: Sendable, Equatable {
 
   var installedBytes: Int64 {
     _ = revision
-    return storedFiles.reduce(0) { $0 + $1.stamp.bytes }
+    return storedFiles.reduce(partialBytes) { $0 + $1.stamp.bytes }
+  }
+
+  /// What an unfinished download keeps on disk, also after a restart of Pim.
+  var partialBytes: Int64 {
+    _ = revision
+    return safeDirectory ? files.reduce(0) { $0 + download(for: $1).loaded } : 0
+  }
+
+  private func download(for file: VoiceAsset) -> ModelDownload {
+    ModelDownload(
+      url: source.appending(path: file.name), bytes: Int64(file.bytes),
+      destination: directory.appending(path: file.name), availableCapacity: availableCapacity)
   }
 
   var hasStoredFiles: Bool {
@@ -80,23 +111,27 @@ enum VoiceAssetStatus: Sendable, Equatable {
   }
 
   init(
-    directory: URL = LocalModelStore.defaultDirectory.appending(path: "Voice/Lomasub/\(revision)"),
-    files: [VoiceAsset] = manifest, fetch: @escaping Fetch = VoiceAssets.download,
+    directory: URL = root(in: LocalModelStore.defaultDirectory).appending(path: revision),
+    files: [VoiceAsset] = manifest, source: URL = source,
+    fetch: @escaping Fetch = { try await $0.run { _ in } },
     trash: @escaping (URL) throws -> Void = {
       try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
-    }
+    },
+    availableCapacity: @escaping ModelDownload.Capacity = ModelDownload.importantCapacity
   ) {
     self.directory = directory
     self.files = files
+    self.source = source
     self.fetch = fetch
     self.trash = trash
+    self.availableCapacity = availableCapacity
     refresh()
   }
 
   func refresh() {
     revision += 1
     // A size check must never override a previously detected digest mismatch.
-    guard job == nil, status != .failed else { return }
+    guard job == nil, status != .failed, status != .spaceNeeded else { return }
     #if arch(arm64)
       let stored = storedFiles
       if stored.contains(where: { $0.stamp.bytes != $0.asset.bytes }) {
@@ -115,15 +150,25 @@ enum VoiceAssetStatus: Sendable, Equatable {
     guard status != .unsupported, !isBusy else { return Task {} }
     let previous = status
     status = .downloading
+    // Low space says nothing about a file that was already found damaged.
+    needsRepair = previous == .failed || previous == .spaceNeeded && needsRepair
     let work = Task {
-      var needsRepair = previous == .failed
+      var startedIn: ModelFileStamp.DirectoryID?
       defer {
         job = nil
+        if abandoned, let startedIn, ModelFileStamp.DirectoryID(directory) == startedIn {
+          for file in files { download(for: file).discard() }
+        }
+        abandoned = false
         if Task.isCancelled { status = needsRepair ? .failed : .notInstalled }
         refresh()
       }
       do {
         try ModelFileStamp.createDirectory(directory)
+        guard let parent = ModelFileStamp.DirectoryID(directory) else {
+          throw VoiceSpeechError.modelUnavailable
+        }
+        startedIn = parent
         var installed: [(url: URL, stamp: ModelFileStamp)] = []
         for file in files {
           try Task.checkCancellation()
@@ -132,7 +177,9 @@ enum VoiceAssetStatus: Sendable, Equatable {
           if let existing {
             guard existing.isFile else { throw VoiceSpeechError.modelUnavailable }
             do {
-              guard try await file.verify(destination) == existing, safeDirectory else {
+              guard try await file.verify(destination) == existing,
+                ModelFileStamp.DirectoryID(directory) == parent
+              else {
                 throw VoiceSpeechError.modelUnavailable
               }
               installed.append((destination, existing))
@@ -144,19 +191,24 @@ enum VoiceAssetStatus: Sendable, Equatable {
             }
           }
           try Task.checkCancellation()
-          let source = URL(
-            string: "https://huggingface.co/lomasub/lomasub-open/resolve/\(Self.revision)/")!
-          let temp = try await fetch(source.appending(path: file.name))
-          let manager = FileManager.default
-          defer { try? manager.removeItem(at: temp) }
+          guard ModelFileStamp.DirectoryID(directory) == parent,
+            ModelFileStamp(destination) == existing
+          else { throw VoiceSpeechError.modelUnavailable }
+          let download = download(for: file)
+          defer { download.release() }
+          try download.checkSpace()
+          let temp = try await fetch(download)
+          guard ModelFileStamp.DirectoryID(directory) == parent else {
+            throw VoiceSpeechError.modelUnavailable
+          }
           let stamp = try await ModelFileStamp.installDownload(
-            temp, to: destination, preserving: existing
+            temp, owned: download.owned, to: destination, preserving: existing
           ) { staged, expected in
             guard try await file.verify(staged) == expected else {
               throw VoiceSpeechError.modelUnavailable
             }
           }
-          installed.append((destination, stamp))
+          installed.append((destination, try download.published(stamp)))
           revision += 1
         }
         try Task.checkCancellation()
@@ -166,14 +218,19 @@ enum VoiceAssetStatus: Sendable, Equatable {
         status = .ready
       } catch {
         guard !Task.isCancelled else { return }
-        status = .failed
+        status = error as? ModelDownload.Failure == .spaceNeeded ? .spaceNeeded : .failed
       }
     }
     job = work
     return work
   }
 
-  func cancel() { job?.cancel() }
+  /// The user gives up this download, so no partial file stays on disk.
+  func cancel() {
+    guard let job else { return }
+    abandoned = true
+    job.cancel()
+  }
 
   func beginUse() -> Bool {
     guard status == .ready, job == nil, !isRemoving else { return false }
@@ -184,11 +241,20 @@ enum VoiceAssetStatus: Sendable, Equatable {
   func endUse() { users -= 1 }
 
   func remove() async throws {
-    guard !isBusy, let root = ModelFileStamp(directory), safeDirectory else {
+    guard !isBusy, safeDirectory else {
       throw VoiceSpeechError.modelUnavailable
     }
     isRemoving = true
     defer { isRemoving = false }
+    // Partial files are Pim's own, so a damaged file beside them must not hold them back.
+    let unfinished = files.map { download(for: $0) }.filter { $0.loaded > 0 }
+    for part in unfinished { try part.remove(trash) }
+    if !unfinished.isEmpty, !hasStoredFiles {
+      status = .notInstalled
+      return refresh()
+    }
+    // Moving the partial files changed the folder, so its stamp is only taken now.
+    let root = ModelFileStamp(directory)
     var verified: [(url: URL, stamp: ModelFileStamp)] = []
     do {
       for asset in files {
@@ -197,12 +263,12 @@ enum VoiceAssetStatus: Sendable, Equatable {
         verified.append((url, try await asset.verify(url)))
       }
       try Task.checkCancellation()
-      guard !verified.isEmpty, safeDirectory, ModelFileStamp(directory) == root,
+      guard !verified.isEmpty, safeDirectory, root != nil, ModelFileStamp(directory) == root,
         verified.allSatisfy({ ModelFileStamp($0.url) == $0.stamp })
       else { throw VoiceSpeechError.modelUnavailable }
     } catch {
       if !Task.isCancelled { status = .failed }
-      throw error
+      throw error is ModelFileStamp.WrongContent ? VoiceSpeechError.modelUnavailable : error
     }
     let manager = FileManager.default
     // Trash one folder as a unit while preserving every file outside the pinned manifest.
@@ -254,16 +320,5 @@ enum VoiceAssetStatus: Sendable, Equatable {
       if !Task.isCancelled { status = .failed }
       throw VoiceSpeechError.modelUnavailable
     }
-  }
-
-  private nonisolated static func download(_ url: URL) async throws -> URL {
-    let session = URLSession(configuration: .ephemeral)
-    defer { session.finishTasksAndInvalidate() }
-    let (file, response) = try await session.download(from: url)
-    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-      try? FileManager.default.removeItem(at: file)
-      throw VoiceSpeechError.modelUnavailable
-    }
-    return file
   }
 }

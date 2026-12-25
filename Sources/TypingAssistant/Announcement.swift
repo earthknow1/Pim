@@ -42,12 +42,25 @@ import TypingAssistantCore
   static func capture(copying: Bool) -> String {
     copying
       ? Localized(
-        "คัดลอกข้อความจากหน้าจอ ลากเมาส์ครอบข้อความ หรือกด Escape เพื่อยกเลิก",
-        "Capture text. Drag over the text with the pointer, or press Escape to cancel."
+        "คัดลอกข้อความจากหน้าจอ กด Return เพื่ออ่านหน้าต่างที่ใช้อยู่ ลากเมาส์ครอบข้อความ หรือกด Escape เพื่อยกเลิก",
+        "Capture text. Press Return to read the window in front, drag over the text with the pointer, or press Escape to cancel."
       ).s
       : Localized(
-        "แปลจากหน้าจอ ลากเมาส์ครอบข้อความ หรือกด Escape เพื่อยกเลิก",
-        "Translate from the screen. Drag over the text with the pointer, or press Escape to cancel."
+        "แปลจากหน้าจอ กด Return เพื่ออ่านหน้าต่างที่ใช้อยู่ ลากเมาส์ครอบข้อความ หรือกด Escape เพื่อยกเลิก",
+        "Translate from the screen. Press Return to read the window in front, drag over the text with the pointer, or press Escape to cancel."
+      ).s
+  }
+
+  /// Why Return read nothing. Drawn on the overlay, and said with VoiceOver.
+  static func noCapture(isCovered: Bool) -> String {
+    isCovered
+      ? Localized(
+        "มีอย่างอื่นบังหน้าต่างนี้อยู่ กด Escape แล้วย้ายหน้าต่างที่บังออก หรือลากกรอบเอง",
+        "Something covers this window. Press Escape and move it away, or drag over the text yourself."
+      ).s
+      : Localized(
+        "Pim ไม่แน่ใจว่าหน้าต่างไหนอยู่หน้าสุด กด Escape แล้วขยับหน้าต่างก่อนลองใหม่ หรือลากกรอบเอง",
+        "Pim can’t tell which window is in front. Press Escape and move the window before you try again, or drag over the text yourself."
       ).s
   }
 

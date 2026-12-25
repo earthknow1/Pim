@@ -9,14 +9,23 @@ import TypingAssistantCore
   #expect(I(field: .editable) == .editable)
   #expect(I(field: .none) == .noField)
   #expect(I(field: .unsupported) == .unsupported)
+  #expect(I(field: .nothingBefore) == .nothingBefore)
+  #expect(I(field: .unconfirmed) == .unconfirmed)
   #expect(I(field: .secure) == .secure)
-  #expect(I.inactive(trusted: true, running: true, paused: false, enabled: true) == nil)
-  #expect(I.inactive(trusted: true, running: true, paused: false, enabled: false) == .disabledInApp)
-  #expect(I.inactive(trusted: true, running: true, paused: true, enabled: false) == .paused)
-  #expect(I.inactive(trusted: true, running: false, paused: true, enabled: true) == .paused)
-  #expect(I.inactive(trusted: true, running: false, paused: false, enabled: true) == .stopped)
+  #expect(I.inactive(access: .allApps, running: true, paused: false, enabled: true) == nil)
   #expect(
-    I.inactive(trusted: false, running: false, paused: true, enabled: false) == .needsAccessibility)
+    I.inactive(access: .allApps, running: true, paused: false, enabled: false) == .disabledInApp)
+  #expect(I.inactive(access: .allApps, running: true, paused: true, enabled: false) == .paused)
+  #expect(I.inactive(access: .allApps, running: false, paused: true, enabled: true) == .paused)
+  #expect(I.inactive(access: .allApps, running: false, paused: false, enabled: true) == .stopped)
+  #expect(
+    I.inactive(access: .missing, running: false, paused: true, enabled: false)
+      == .needsAccessibility)
+  // A tap can count as running although it hears nothing.
+  #expect(
+    I.inactive(access: .someApps, running: true, paused: false, enabled: true) == .someAppsOnly)
+  #expect(
+    I.inactive(access: .someApps, running: false, paused: true, enabled: false) == .someAppsOnly)
 }
 
 @Test func secureInputOverridesCachedFieldDuringCooldown() {
@@ -27,7 +36,12 @@ import TypingAssistantCore
     MenuBarIcon.duringCooldown(previous: .field(.editable), secureInput: false) == .field(.editable)
   )
   #expect(
-    MenuBarIcon.duringCooldown(previous: .field(.paused), secureInput: false) == .field(.noField))
+    MenuBarIcon.duringCooldown(previous: .field(.unconfirmed), secureInput: false)
+      == .field(.unconfirmed))
+  for old in [MenuBarIndicator.nothingBefore, .paused] {
+    #expect(
+      MenuBarIcon.duringCooldown(previous: .field(old), secureInput: false) == .field(.noField))
+  }
 }
 
 @Test @MainActor func statusMenuUsesConfiguredShortcutAndDropsObsoleteCommands() throws {
@@ -84,11 +98,13 @@ import TypingAssistantCore
     MenuBarIcon.field(.secure).tooltip
       == "Pim doesn’t read password fields or text protected by Secure Input.")
   Preferences.setLanguage(.thai)
-  #expect(MenuBarIcon.field(.editable).tooltip.hasPrefix("Pim แก้ข้อความในช่องนี้ได้"))
+  #expect(MenuBarIcon.field(.editable).tooltip.hasPrefix("กดปุ่มลัดแล้ว Pim จะลองแก้ให้"))
   let directory = ProcessInfo.processInfo.environment["TA_SETTINGS_RENDER_DIR"]
   for (state, name) in [
-    (MenuBarIndicator.editable, "green"), (.noField, "gray"), (.secure, "red"),
+    (MenuBarIndicator.editable, "filled"), (.noField, "hollow"), (.secure, "red"),
+    (.nothingBefore, "nothing-before"), (.unconfirmed, "unconfirmed"),
     (.paused, "paused"), (.disabledInApp, "disabled"), (.needsAccessibility, "permission"),
+    (.someAppsOnly, "some-apps"),
     (.unsupported, "unsupported"), (.stopped, "stopped"),
   ] {
     for dark in [false, true] {
@@ -106,18 +122,27 @@ import TypingAssistantCore
       #expect(mark.alphaComponent > 0.9)
       #expect(dark ? mark.redComponent > 0.9 : mark.redComponent < 0.25)
       let dot = try pixel(22, 9)
-      #expect(state.winks == [.editable, .noField, .secure, .unsupported].contains(state))
-      if state != .paused { #expect(dot.alphaComponent > 0.9) }
+      let ready: [MenuBarIndicator] = [
+        .editable, .nothingBefore, .unconfirmed, .noField, .secure, .unsupported,
+      ]
+      #expect(state.winks == ready.contains(state))
       switch state {
       case .paused:
         #expect(try pixel(19, 9).alphaComponent > 0.9)
         #expect(try pixel(21, 9).alphaComponent < 0.1)
         #expect(try pixel(23, 9).alphaComponent > 0.9)
-      case .editable: #expect(dot.greenComponent > dot.redComponent + 0.5)
-      case .noField, .unsupported, .disabledInApp:
-        #expect(abs(dot.greenComponent - dot.redComponent) < 0.05)
-      case .secure, .stopped, .needsAccessibility:
-        #expect(dot.redComponent > dot.greenComponent + 0.5)
+      // The filled dot and the ring have the ink of the P, so they stand out as well as it does.
+      case .editable: #expect(dot == mark)
+      case .nothingBefore, .noField, .unsupported, .disabledInApp:
+        #expect(dot.alphaComponent == 0)
+        let edge = try pixel(19, 9)
+        #expect(edge.alphaComponent > 0.9)
+        #expect(abs(edge.redComponent - mark.redComponent) < 0.05)
+        #expect(abs(edge.greenComponent - mark.greenComponent) < 0.05)
+      case .unconfirmed:
+        #expect(dot.alphaComponent > 0.9 && dot.redComponent > dot.greenComponent + 0.2)
+      case .secure, .stopped, .needsAccessibility, .someAppsOnly:
+        #expect(dot.alphaComponent > 0.9 && dot.redComponent > dot.greenComponent + 0.5)
       }
       if let directory {
         let file = "icon-\(name)-\(dark ? "dark" : "light").png"
@@ -265,7 +290,7 @@ import TypingAssistantCore
       input.paused = paused
       let state = try #require(
         MenuBarIndicator.inactive(
-          trusted: AXIsProcessTrusted(), running: false, paused: paused, enabled: !paused))
+          access: ControlAccess.current, running: false, paused: paused, enabled: !paused))
       delegate.menuWillOpen(menu)
       let shown = try #require(menu.items.first?.attributedTitle?.string)
       #expect(shown.replacing("\n", with: "") == MenuBarIcon.field(state).tooltip)
@@ -290,7 +315,7 @@ import TypingAssistantCore
     let secure = try silhouette(.secure, dark: dark)
     let editable = try silhouette(.editable, dark: dark)
     #expect(difference(secure, editable) > 0.05)
-    #expect(difference(editable, try silhouette(.noField, dark: dark)) == 0)
+    #expect(difference(editable, try silhouette(.noField, dark: dark)) > 0)
   }
 }
 
@@ -460,11 +485,35 @@ import TypingAssistantCore
       }
     }
   }
-  let states = [MenuBarIndicator.editable, .noField, .stopped]
-  let same = try states.map { try silhouette($0, shapes: false) }
-  #expect(same[0] == same[1] && same[1] == same[2])
-  let distinct = try states.map { try silhouette($0, shapes: true) }
-  #expect(distinct[0] != distinct[1] && distinct[1] != distinct[2] && distinct[0] != distinct[2])
+  let states = [MenuBarIndicator.editable, .nothingBefore, .unconfirmed, .secure, .paused]
+  let plain = try states.map { try silhouette($0, shapes: false) }
+  #expect(Set(plain).count == states.count)
+  // Only the red dot still needs the setting of the Mac.
+  #expect(try silhouette(.stopped, shapes: false) == plain[0])
+  let cross = try silhouette(.stopped, shapes: true)
+  #expect(!plain.contains(cross))
+}
+
+@Test @MainActor func voiceOverHearsWhatTheFieldMarkMeans() throws {
+  let restore = preserveDefaults(["appLanguage"])
+  defer { restore() }
+  let button = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 26, height: 18))
+  let states = [MenuBarIndicator.editable, .nothingBefore, .unconfirmed, .noField, .unsupported]
+  for language in [AppLanguage.thai, .english] {
+    Preferences.setLanguage(language)
+    var heard: Set<String> = []
+    for state in states {
+      MenuBarIcon.field(state).apply(to: button, dark: false)
+      #expect(button.accessibilityLabel() == "Pim")
+      let help = try #require(button.accessibilityHelp())
+      #expect(help == button.toolTip && help.contains("Pim"))
+      heard.insert(help)
+    }
+    #expect(heard.count == states.count)
+  }
+  // A person can have typed here and sent it, or gone back to the start of the text. So the ring
+  // may not conclude from the typing that Pim cannot help here.
+  #expect(!MenuBarIcon.field(.nothingBefore).tooltip.contains("typed"))
 }
 
 @Test(arguments: [NSAppearance.Name.aqua, .darkAqua]) @MainActor

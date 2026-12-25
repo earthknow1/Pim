@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 import TypingAssistantCore
-import os
 
 struct LocalModel: Equatable, Sendable {
   enum Profile: String, Sendable {
@@ -97,16 +96,15 @@ struct LocalModel: Equatable, Sendable {
     case verifying, installed, failed, spaceNeeded
   }
 
-  typealias Fetch = @Sendable (LocalModel, @escaping @Sendable (Double) -> Void) async throws -> URL
-
   private let directory: URL
   let helperURL: URL
   let chinda4 = TranslationModelSession()
   private var preload: Task<Void, Never>?
   private let chinda4Fingerprint: (bytes: Int64, sha256: String)
-  private let fetch: Fetch
+  private let fetch: ModelDownload.Fetch
   private var states: [String: State] = [:]
   private var transfers: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var abandoned: Set<String> = []
   private var verified: [String: ModelFileStamp] = [:]
   private var rejectedDownloads: [String: ModelFileStamp] = [:]
   @ObservationIgnored private var verifiedPacks: [String: ModelPack] = [:]
@@ -133,7 +131,7 @@ struct LocalModel: Equatable, Sendable {
     chinda4Fingerprint: (bytes: Int64, sha256: String) = (
       LocalModel.chinda4.bytes, LocalModel.chinda4.sha256
     ),
-    fetch: @escaping Fetch = ModelDownload.fetch
+    fetch: @escaping ModelDownload.Fetch = { try await $0.run(progress: $1) }
   ) {
     self.directory = directory
     self.helperURL = helperURL
@@ -240,6 +238,21 @@ struct LocalModel: Equatable, Sendable {
 
   private var hasModelDirectory: Bool {
     ModelFileStamp.safeDirectory(directory)
+  }
+
+  private func download(
+    for model: LocalModel,
+    availableCapacity: @escaping ModelDownload.Capacity = ModelDownload.importantCapacity
+  ) -> ModelDownload {
+    ModelDownload(
+      url: model.url, bytes: fingerprint(for: model).bytes, destination: file(for: model),
+      availableCapacity: availableCapacity)
+  }
+
+  /// What an unfinished download keeps on disk, also after a restart of Pim.
+  func partialBytes(_ model: LocalModel) -> Int64 {
+    _ = revision
+    return model.isPack || !hasModelDirectory ? 0 : download(for: model).loaded
   }
 
   func fileStamp(for model: LocalModel) -> ModelFileStamp? {
@@ -428,7 +441,16 @@ struct LocalModel: Equatable, Sendable {
   }
 
   /// Only auto-clean reproducible downloads. Imported packs have no download URL.
-  func removeUnusedDownloads() async { await removeUnused { isSavedForCustom($0) } }
+  func removeUnusedDownloads() async {
+    if hasModelDirectory {
+      let wanted = LocalModel.catalog.map(\.url) + VoiceAssets.sources
+      ModelDownload.removeStale(in: directory, wanted: wanted)
+      for folder in VoiceAssets.folders(in: directory) {
+        ModelDownload.removeStale(in: folder, wanted: wanted, voice: true)
+      }
+    }
+    await removeUnused { isSavedForCustom($0) }
+  }
 
   /// Recheck references and active use after hashing. Never sweep by extension.
   func removeUnused(
@@ -457,49 +479,53 @@ struct LocalModel: Equatable, Sendable {
 
   @discardableResult func install(
     _ model: LocalModel,
-    availableCapacity: @escaping (URL) throws -> Int64? = {
-      try $0.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        .volumeAvailableCapacityForImportantUsage
-    }
+    availableCapacity: @escaping ModelDownload.Capacity = ModelDownload.importantCapacity
   ) -> Task<Void, Never> {
     if model.isPack || LocalModel.retired.contains(where: { $0.id == model.id }) { return Task {} }
     if let running = transfers[model.id] { return running }
     if state(of: model) == .installed || isBusy(model) { return Task {} }
     let previous = states[model.id]
-    states[model.id] = .downloading(0)
+    let download = download(for: model, availableCapacity: availableCapacity)
+    states[model.id] = .downloading(download.fraction)
     let task = Task { @MainActor [self] in
-      defer { transfers[model.id] = nil }
+      defer {
+        download.release()
+        transfers[model.id] = nil
+        abandoned.remove(model.id)
+        revision += 1
+      }
       do {
-        let manager = FileManager.default
         try ModelFileStamp.createDirectory(directory)
         let destination = file(for: model)
         let existing = ModelFileStamp(destination)
         guard existing == nil || existing?.isFile == true else {
           throw CommandStatus.modelUnavailable
         }
-        if let free = try availableCapacity(directory), free < model.bytes {
-          states[model.id] = .spaceNeeded
-          return
-        }
-        let downloaded = try await fetch(model) { [weak self] fraction in
+        try download.checkSpace()
+        let downloaded = try await fetch(download) { [weak self] fraction in
           Task { @MainActor in
             guard let self, case .downloading = self.states[model.id] else { return }
             self.states[model.id] = .downloading(fraction)
           }
         }
-        defer { try? manager.removeItem(at: downloaded) }
         try Task.checkCancellation()
+        try download.checkParent()
         states[model.id] = .verifying
-        verified[model.id] = try await ModelFileStamp.installDownload(
-          downloaded, to: destination, preserving: existing
+        let installed = try await ModelFileStamp.installDownload(
+          downloaded, owned: download.owned, to: destination, preserving: existing
         ) { staged, stamp in
           try await Self.verify(staged, stamp: stamp, fingerprint: fingerprint(for: model))
         }
+        verified[model.id] = try download.published(installed)
         rejectedDownloads[model.id] = nil
         states[model.id] = nil
-        revision += 1
       } catch {
-        states[model.id] = Task.isCancelled ? previous : .failed
+        if abandoned.contains(model.id), hasModelDirectory { download.discard() }
+        let failed: State =
+          error as? ModelDownload.Failure == .spaceNeeded ? .spaceNeeded : .failed
+        // Nothing is left to complain about once the user gave up and no file remains.
+        let cancelled = hasStoredEntry(model) || partialBytes(model) > 0 ? previous : nil
+        states[model.id] = Task.isCancelled ? cancelled : failed
       }
     }
     transfers[model.id] = task
@@ -576,19 +602,38 @@ struct LocalModel: Equatable, Sendable {
     return task
   }
 
-  func cancel(_ model: LocalModel) { transfers[model.id]?.cancel() }
+  /// The user gives up this download, so nothing of it stays on disk.
+  func cancel(_ model: LocalModel) {
+    guard let transfer = transfers[model.id] else { return }
+    abandoned.insert(model.id)
+    transfer.cancel()
+  }
 
+  /// Pim quits. An unfinished download stays and goes on at the next request.
   func cancelAll() {
     for task in transfers.values { task.cancel() }
     cancelPreload()
     chinda4.cancel()
   }
 
-  @discardableResult func remove(_ model: LocalModel) async throws -> Bool {
+  @discardableResult func remove(
+    _ model: LocalModel,
+    trash: (URL) throws -> Void = {
+      try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }
+  ) async throws -> Bool {
     guard !isBusy(model) else { throw CommandStatus.modelUnavailable }
     if model.profile == .chinda4 { chinda4.releaseWhenIdle() }
+    let unfinished = partialBytes(model) > 0
+    if unfinished {
+      try download(for: model).remove(trash)
+      revision += 1
+    }
     let url = file(for: model)
-    guard hasModelDirectory, let stamp = ModelFileStamp(url) else { return false }
+    guard hasModelDirectory, let stamp = ModelFileStamp(url) else {
+      if unfinished { forget(model) }
+      return unfinished
+    }
     removing.insert(model.id)
     defer { removing.remove(model.id) }
     do {
@@ -609,9 +654,9 @@ struct LocalModel: Equatable, Sendable {
         if !model.isPack { rejectedDownloads[model.id] = stamp }
         states[model.id] = .failed
       }
-      throw error
+      throw error is ModelFileStamp.WrongContent ? CommandStatus.modelUnavailable : error
     }
-    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    try trash(url)
     forget(model)
     return true
   }
@@ -627,54 +672,9 @@ struct LocalModel: Equatable, Sendable {
   private nonisolated static func verify(
     _ url: URL, stamp: ModelFileStamp, fingerprint: (bytes: Int64, sha256: String)
   ) async throws {
-    guard stamp.bytes == fingerprint.bytes else { throw CommandStatus.modelUnavailable }
+    guard stamp.bytes == fingerprint.bytes else { throw ModelFileStamp.WrongContent() }
     try await stamp.verify(
       url, sha256: fingerprint.sha256, header: Data("GGUF".utf8),
       failure: CommandStatus.modelUnavailable)
-  }
-}
-
-private final class ModelDownload: NSObject, URLSessionTaskDelegate, Sendable {
-  let model: LocalModel
-  let progress: @Sendable (Double) -> Void
-  private let observation = OSAllocatedUnfairLock<NSKeyValueObservation?>(initialState: nil)
-
-  init(model: LocalModel, progress: @escaping @Sendable (Double) -> Void) {
-    self.model = model
-    self.progress = progress
-  }
-
-  static func fetch(_ model: LocalModel, progress: @escaping @Sendable (Double) -> Void)
-    async throws -> URL
-  {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.timeoutIntervalForRequest = 60
-    configuration.timeoutIntervalForResource = 3600
-    let session = URLSession(configuration: configuration)
-    defer { session.finishTasksAndInvalidate() }
-    let delegate = ModelDownload(model: model, progress: progress)
-    let (file, response) = try await session.download(from: model.url, delegate: delegate)
-    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-      try? FileManager.default.removeItem(at: file)
-      throw CommandStatus.modelUnavailable
-    }
-    return file
-  }
-
-  // The async download call never delivers didWriteData, so watch the task itself.
-  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-    let received = task.observe(\.countOfBytesReceived) { [model, progress] task, _ in
-      guard task.countOfBytesReceived <= model.bytes else { return task.cancel() }
-      progress(Double(task.countOfBytesReceived) / Double(model.bytes))
-    }
-    observation.withLock { $0 = received }
-  }
-
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
-  ) {
-    completionHandler(request.url?.scheme == "https" ? request : nil)
   }
 }

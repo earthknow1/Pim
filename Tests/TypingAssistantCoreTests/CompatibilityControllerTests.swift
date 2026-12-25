@@ -303,6 +303,49 @@ func aCopyLimitedToThisMacStaysLimitedAfterTheFix(hostOnly: Bool) async {
   #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
 }
 
+/// The next app clears the board first and publishes later, as the target of a fix can.
+@Test @MainActor func aSlowCopyInAnotherAppSurvivesAFixThatFoundNothing() async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  #expect(harness.pasteboard.writeString("previous clipboard"))
+  var publication: Task<Void, Never>?
+  harness.onCopyAttempt = { [unowned harness] in
+    publication = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(40))
+      harness.frontmost = 42_425
+      try? await Task.sleep(for: .milliseconds(80))
+      harness.pasteboard.clearContents()
+      try? await Task.sleep(for: .milliseconds(20))
+      harness.pasteboard.setString("copied in the next app", forType: .string)
+    }
+  }
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .stale)
+  await publication?.value
+  #expect(harness.pasteboard.copiedString() == "copied in the next app")
+  #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
+}
+
+/// Spotlight can open before a slow app copies. The app behind it is still the front one, so the
+/// copy is Pim's own.
+@Test @MainActor func aPanelDuringTheCopyDoesNotCostTheClipboard() async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  harness.fallbackSelection = "I said l;ylfu"
+  harness.copyDelay = .milliseconds(80)
+  #expect(harness.pasteboard.writeString("previous clipboard"))
+  harness.onCopyAttempt = { [unowned harness] in
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(20))
+      harness.panelHasKeyboard = true
+    }
+  }
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(harness.copies == 1 && harness.pastedText.isEmpty)
+  #expect(harness.pasteboard.copiedString() == "previous clipboard")
+}
+
 @Test(arguments: [Duration?.none, .milliseconds(200)]) @MainActor
 func aSlowAppNeverPastesTheClipboardFromBeforeTheFix(copyDelay: Duration?) async throws {
   let harness = CompatibilityHarness()
@@ -387,6 +430,102 @@ func selectionClipboardFallbackRestoresOwnedSnapshotAfterCancellation(committed:
   #expect(harness.pastedText.isEmpty)
 }
 
+/// A letter or a click can come while Pim still builds the shortcut, which would then reach
+/// another place. ⌘C, ⌘V and ⌘Z all ask last.
+@Test(arguments: [8, 9, 6] as [CGKeyCode]) @MainActor
+func aWaitingKeyStopsEachShortcut(key: CGKeyCode) async {
+  let h = CompatibilityHarness()
+  h.fallbackSelection = "wmp"
+  #expect(h.pasteboard.writeString("saved"))
+  let earlier = key == 8 ? 0 : key == 9 ? 1 : 2
+  var built = 0
+  h.onEventSource = { [unowned h] in
+    if built == earlier { h.hasPendingKeyOrClick = true }
+    built += 1
+  }
+  let controller = h.controller()
+  let status = await controller.performSelectionFallback(.layout, settings: .init())
+  if key == 6 {
+    #expect(status == .replaced)
+    #expect(await controller.undoSelectionFallback() == .stale)
+    #expect(h.fallbackSelection == "ไทย" && controller.hasSelectionUndo)
+  } else {
+    #expect(status == .stale && !controller.hasSelectionUndo)
+    #expect(h.fallbackSelection == "wmp" && h.pastedText.isEmpty)
+    #expect(h.keyboardID == KeyboardLayout.english.rawValue)
+  }
+  #expect(built == earlier + 1 && h.postedFlags.count == earlier * 2)
+  #expect(h.pasteboard.copiedString() == "saved")
+}
+
+/// An app that got the key-down also gets the key-up, whatever comes in between.
+@Test @MainActor func aKeyDuringPasteDoesNotKeepItsKeyDown() async {
+  let h = CompatibilityHarness()
+  h.fallbackSelection = "wmp"
+  h.onPosted = { [unowned h] in if h.postedFlags.count == 3 { h.hasPendingKeyOrClick = true } }
+  #expect(
+    await h.controller().performSelectionFallback(.layout, settings: .init()) == .replaced)
+  #expect(h.hasPendingKeyOrClick && h.postedFlags.count == 4 && h.pastedText == ["ไทย"])
+}
+
+/// What editors write next to the text when ⌘C had nothing selected.
+private let wholeLineMarks: [(type: String, data: Data)] = [
+  ("zed-metadata", Data(#"[{"len":14,"is_entire_line":true,"first_line_indent":0}]"#.utf8)),
+  ("org.mozilla.custom-clipdata", vsCodeMetadata(emptySelection: true)),
+  ("org.chromium.web-custom-data", vsCodeMetadata(emptySelection: true)),
+]
+
+/// Browsers store the types of a page as UTF-16 behind a binary header.
+private func vsCodeMetadata(emptySelection: Bool) -> Data {
+  let json = #"{"version":1,"isFromEmptySelection":\#(emptySelection),"mode":"plaintext"}"#
+  return Data([0, 0, 4]) + ("vscode-editor-data" + json).data(using: .utf16LittleEndian)!
+}
+
+/// Zed and web code editors copy the line of the cursor when nothing is selected. Pasting it
+/// leaves the old word and puts a second, converted line behind it.
+@Test(arguments: [nil, 0, 1, 2] as [Int?]) @MainActor
+func aWholeLineCopyIsNotTakenForASelection(mark: Int?) async {
+  let h = CompatibilityHarness()
+  h.focusAvailable = false
+  // The marks also cover the last line of a file, which has no line break to copy.
+  h.fallbackSelection = mark == nil ? "I said l;ylfu\n" : "I said l;ylfu"
+  #expect(h.pasteboard.writeString("saved"))
+  if let mark {
+    let mark = wholeLineMarks[mark]
+    h.onCopy = { [unowned h] in h.pasteboard.setData(mark.data, forType: .init(mark.type)) }
+  }
+  let controller = h.controller()
+  let status = await controller.performSelectionFallback(.layout, settings: .init())
+  #expect(status == (mark == nil ? .unconvertibleSelection : .noSelection))
+  #expect(h.copies == 1 && h.pastedText.isEmpty)
+  #expect(h.pasteboard.copiedString() == "saved" && !controller.hasSelectionUndo)
+  #expect(h.keyboardID == KeyboardLayout.english.rawValue)
+}
+
+@Test(arguments: ["l;ylfu", "l;ylfu\n8iy[\n", "\nl;ylfu"]) @MainActor
+func aRealSelectionFromACodeEditorIsStillConverted(copied: String) async {
+  for mark in [
+    ("zed-metadata", Data(#"[{"len":14,"is_entire_line":false}]"#.utf8)),
+    ("org.mozilla.custom-clipdata", vsCodeMetadata(emptySelection: false)),
+  ] {
+    let h = CompatibilityHarness()
+    h.focusAvailable = false
+    h.fallbackSelection = copied
+    h.onCopy = { [unowned h] in h.pasteboard.setData(mark.1, forType: .init(mark.0)) }
+    let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+    #expect(status == .replaced && h.pastedText.count == 1)
+  }
+}
+
+@Test @MainActor func aWholeLineThatTheFieldReportsAsSelectedIsStillConverted() async {
+  let h = CompatibilityHarness()
+  h.fallbackSelection = "l;ylfu\n"
+  h.selectedRange = NSRange(location: 0, length: 7)
+  #expect(
+    await h.controller().performSelectionFallback(.layout, settings: .init()) == .replaced)
+  #expect(h.pastedText == ["สวัสดี\n"])
+}
+
 /// Simulates the pasteboard server without depending on a GUI login session or desktop clipboard.
 @MainActor
 final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
@@ -402,7 +541,18 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
     return items
   }
 
-  func copiedString() -> String? { string(forType: .string) }
+  private(set) var reads = 0
+  func copiedString() -> String? {
+    reads += 1
+    return string(forType: .string)
+  }
+
+  var holdsProtectedCopy: Bool {
+    items.contains { NSPasteboard.isProtected($0.map(\.0)) }
+  }
+
+  var isCleared: Bool { items.isEmpty }
+  var hasPublishedTypes: Bool { !items.isEmpty && items.allSatisfy { !$0.isEmpty } }
 
   var rejectsWrites = false
 
@@ -460,6 +610,10 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
 final class CompatibilityHarness {
   let pid: pid_t = 42_424
   var frontmost: pid_t?
+  var panelHasKeyboard = false
+  var hasPendingKeyOrClick = false
+  var onEventSource: () -> Void = {}
+  var onPosted: () -> Void = {}
   var element = AXUIElementCreateApplication(811_004)
   let pasteboard = MemoryCompatibilityPasteboard()
   var fallbackSelection: String?
@@ -494,8 +648,9 @@ final class CompatibilityHarness {
       secureInputEnabled: { [unowned self] in self.secureInput },
       frontmostPID: { [unowned self] in
         self.onPIDRead()
-        return self.frontmost ?? self.pid
+        return self.panelHasKeyboard ? nil : self.frontmost ?? self.pid
       },
+      frontAppPID: { [unowned self] in self.frontmost ?? self.pid },
       focusedElement: { [unowned self] _ in
         self.focusReads += 1
         return self.focusAvailable ? self.element : nil
@@ -515,13 +670,18 @@ final class CompatibilityHarness {
         self.keyboardID = requested
         return true
       },
-      eventSource: { [unowned self] in self.canPost ? CGEventSource(stateID: .privateState) : nil },
+      hasPendingKeyOrClick: { [unowned self] in self.hasPendingKeyOrClick },
+      eventSource: { [unowned self] in
+        self.onEventSource()
+        return self.canPost ? CGEventSource(stateID: .privateState) : nil
+      },
       post: { [unowned self] event, pid in self.post(event, to: pid) })
   }
 
   private func post(_ event: CGEvent, to pid: pid_t) {
     precondition(pid == self.pid)
     postedFlags.append(event.flags)
+    onPosted()
     let key = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     guard event.type == .keyDown else { return }
     if key == 8 && event.flags.contains(.maskCommand) {
@@ -672,4 +832,150 @@ final class CompatibilityHarness {
       == .unconvertibleSelection)
   #expect(fallback.pastedText.isEmpty)
   #expect(fallback.fallbackSelection == selection)
+}
+
+@Test(
+  arguments: [
+    "org.nspasteboard.ConcealedType", "com.agilebits.onepassword",
+    "org.nspasteboard.TransientType", "de.petermaurer.TransientPasteboardType",
+    "com.typeit4me.clipping", "Pasteboard generator type",
+  ], [true, false]) @MainActor
+func aCopiedPasswordNeverEntersTheClipboardRepair(mark: String, hasSelection: Bool) async {
+  let h = CompatibilityHarness()
+  h.focusAvailable = false
+  h.fallbackSelection = hasSelection ? "l;ylfu" : nil
+  h.pasteboard.setString("synthetic secret", forType: .string)
+  h.pasteboard.setData(Data(), forType: .init(mark))
+  let revision = h.pasteboard.changeCount
+  var snapshots = 0
+  h.pasteboard.onSnapshot = { snapshots += 1 }
+  let controller = h.controller()
+  var committed = false
+  let status = await controller.performSelectionFallback(
+    .layout, settings: .init(), onCommitted: { committed = true })
+  #expect(status == .clipboardProtected)
+  // Not even read, so the secret never enters the memory of Pim.
+  #expect(snapshots == 0 && h.postedFlags.isEmpty && h.pasteboard.restores == 0)
+  #expect(h.pasteboard.changeCount == revision)
+  #expect(h.pasteboard.string(forType: .string) == "synthetic secret")
+  #expect(h.fallbackSelection == (hasSelection ? "l;ylfu" : nil) && !committed)
+  #expect(!controller.hasSelectionUndo && !controller.clipboardCaptureInFlight)
+
+  // Copying anything else makes the same field work again.
+  h.fallbackSelection = "l;ylfu"
+  h.pasteboard.clearContents()
+  h.pasteboard.setString("ordinary text", forType: .string)
+  #expect(await controller.performSelectionFallback(.layout, settings: .init()) == .replaced)
+  #expect(h.fallbackSelection == "สวัสดี")
+  #expect(h.pasteboard.copiedString() == "ordinary text")
+}
+
+@Test @MainActor func aMarkOnAnyClipboardItemProtectsIt() {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  func write(_ marks: String?...) {
+    board.clearContents()
+    #expect(
+      board.writeObjects(
+        marks.map { mark in
+          let item = NSPasteboardItem()
+          item.setString("synthetic", forType: .string)
+          if let mark { item.setData(Data(), forType: .init(mark)) }
+          return item
+        }))
+  }
+  #expect(!board.holdsProtectedCopy)
+  write(nil)
+  #expect(!board.holdsProtectedCopy)
+  // Text that an app made without Copy, such as a generated link, is not a secret.
+  write("org.nspasteboard.AutoGeneratedType")
+  #expect(!board.holdsProtectedCopy)
+  write(nil, "org.nspasteboard.ConcealedType")
+  #expect(board.holdsProtectedCopy)
+  write("org.nspasteboard.TransientType")
+  #expect(board.holdsProtectedCopy)
+  // Declared without contents, as some password managers do.
+  board.declareTypes([.string, .init("org.nspasteboard.ConcealedType")], owner: nil)
+  board.setString("synthetic", forType: .string)
+  #expect(board.holdsProtectedCopy)
+}
+
+@Test(arguments: [
+  "org.nspasteboard.ConcealedType", "com.agilebits.onepassword",
+  "org.nspasteboard.TransientType", "de.petermaurer.TransientPasteboardType",
+  "com.typeit4me.clipping", "Pasteboard generator type", "unknown",
+]) @MainActor
+func aNewProtectedOrUnreadableCopyIsNeverClaimed(mark: String) async {
+  let h = CompatibilityHarness()
+  let board = h.pasteboard
+  board.setString("previous", forType: .string)
+  h.fallbackSelection = nil
+  h.onCopyAttempt = {
+    board.clearContents()
+    if mark != "unknown" {
+      board.setString("wmp", forType: .string)
+      board.setData(Data(), forType: .init(mark))
+    }
+  }
+  let started = ContinuousClock.now
+  let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+  if mark == "unknown" {
+    #expect(started.duration(to: .now) >= .milliseconds(600))
+    #expect(status == .unavailable && board.restores == 1 && board.reads == 0)
+    #expect(board.string(forType: .string) == "previous")
+  } else {
+    #expect(status == .clipboardProtected)
+    #expect(board.changeCount == 1 && board.restores == 0 && board.reads == 0)
+  }
+  #expect(h.pastedText.isEmpty && h.postedFlags.count == 2)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func copyWaitsForTheSameRevisionToPublishItsTypes(protected: Bool) async {
+  let h = CompatibilityHarness()
+  let board = h.pasteboard
+  board.setString("note", forType: .string)
+  h.fallbackSelection = nil
+  var publication: Task<Void, Never>?
+  h.onCopyAttempt = {
+    board.clearContents()
+    publication = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(20))
+      #expect(board.changeCount == 1)
+      board.setString("wmp", forType: .string)
+      if protected { board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")) }
+    }
+  }
+  let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+  #expect(board.hasPublishedTypes)
+  await publication?.value
+  if protected {
+    #expect(status == .clipboardProtected && board.holdsProtectedCopy)
+    #expect(board.restores == 0 && board.reads == 0 && board.changeCount == 1)
+    #expect(h.pastedText.isEmpty && board.string(forType: .string) == "wmp")
+  } else {
+    #expect(status == .replaced && h.pastedText == ["ไทย"])
+    #expect(board.restores == 1 && board.string(forType: .string) == "note")
+  }
+}
+
+@Test @MainActor func switchingAppsWhileTheTargetPublishesKeepsTheOldClipboard() async {
+  let h = CompatibilityHarness()
+  let board = h.pasteboard
+  board.setString("note", forType: .string)
+  h.fallbackSelection = nil
+  var publication: Task<Void, Never>?
+  h.onCopyAttempt = {
+    // The target clears the board while it is in front, and only then the user leaves it.
+    board.clearContents()
+    h.frontmost = h.pid + 1
+    publication = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(20))
+      board.setString("wmp", forType: .string)
+    }
+  }
+  let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+  await publication?.value
+  #expect(status == .stale && h.pastedText.isEmpty)
+  #expect(board.restores == 1 && board.string(forType: .string) == "note")
 }
