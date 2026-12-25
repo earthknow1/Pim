@@ -1,0 +1,24 @@
+{
+  "source": "Sources/TypingAssistant/FrontWindow.swift",
+  "boundary": "From Return over the overlay of a screen capture, through the search for the window in front, to the same picture that a drag over its frame would give.",
+  "success": "Record selected for the region and captured for the picture with the same traceID, exactly as after a drag. The later text recognition and copy or translation stay unchanged.",
+  "failure": "Record one unavailable region event for every Return that reads nothing, because no single window fits or something covers it, and keep the overlay. Record changed for the picture when the window is no longer the same right before it.",
+  "cancellation": "Escape, a right click, a drag or a second Return ends the search. Its late answer must not take a picture, change the overlay or record another event.",
+  "metadata": [
+    "time",
+    "version",
+    "build",
+    "commit",
+    "traceID",
+    "origin",
+    "stage",
+    "action",
+    "app",
+    "status",
+    "milliseconds",
+    "error"
+  ],
+  "privacy": "Never record a window title, number, position, size or owner, which window covered it, or that Return was used instead of a drag. Other windows are only compared in memory.",
+  "test": "Tests/TypingAssistantCoreTests/CaptureWindowTests.swift#withoutAClearWindowPimSaysWhatToDoAndWaitsForAnotherTry",
+  "verification": "Press Return through the event tap handler with made-up windows, covered, unknown and changed, for both captures. Compare the recorded stages and codes and confirm that no picture was asked for."
+}

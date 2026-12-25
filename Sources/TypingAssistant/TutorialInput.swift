@@ -53,10 +53,20 @@ struct TutorialPhysicalKeys {
     return repeated ? .consume : .practice
   }
 
-  @MainActor static func convert(_ text: String) -> String? {
-    guard !text.isEmpty else { return nil }
-    let thai = text.unicodeScalars.contains { (0x0E01...0x0E5B).contains($0.value) }
-    return Keyboard.convert(text, from: thai ? .thai : .english, preservingSelectionLiterals: true)
+  /// What the shortcut does in other apps to this text before the insertion point.
+  @MainActor static func fix(_ text: String) -> String? {
+    Keyboard.withShippedLayouts {
+      let keyboard = Keyboard.currentID
+      guard
+        let span = LayoutDetection.conversionSpan(
+          before: text, truncated: false,
+          activeLayout: keyboard.flatMap(KeyboardLayout.init(sourceID:))),
+        let result = LayoutDetection.manualConversion(
+          (text as NSString).substring(with: span.range), activeKeyboardID: keyboard,
+          preservingLiterals: true, isSelection: false)
+      else { return nil }
+      return (text as NSString).replacingCharacters(in: span.range, with: result.text)
+    }
   }
 }
 
@@ -126,6 +136,9 @@ struct TutorialPhysicalKeys {
     super.didChangeText()
     edit(string)
   }
+  /// Tab goes to the buttons. The practice text has no use for a tab character.
+  override func insertTab(_ sender: Any?) { window?.selectNextKeyView(self) }
+  override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(self) }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard let window = window as? TutorialWindow else { return }
@@ -161,6 +174,8 @@ struct TutorialEditor: NSViewRepresentable {
   let sample: String
   let draft: String?
   let expanded: Bool
+  /// VoiceOver reads this after the text of the field.
+  let help: String
   let edit: (String) -> Void
   let handle: (NSEvent) -> Bool
   let resetKeys: () -> Void
@@ -188,7 +203,7 @@ struct TutorialEditor: NSViewRepresentable {
     editor.isAutomaticQuoteSubstitutionEnabled = false
     editor.isAutomaticDashSubstitutionEnabled = false
     editor.setAccessibilityIdentifier("tutorial.editor")
-    editor.setAccessibilityLabel(Localized("ช่องแชทสำหรับฝึก", "Practice message").s)
+    editor.setAccessibilityLabel(Localized("ช่องสำหรับฝึก", "Practice field").s)
     scroll.documentView = editor
     return scroll
   }
@@ -198,6 +213,7 @@ struct TutorialEditor: NSViewRepresentable {
     editor.edit = edit
     editor.handle = handle
     editor.resetKeys = resetKeys
+    editor.setAccessibilityHelp(help)
     guard !editor.hasMarkedText() else { return }
     let text = draft ?? sample
     let changed = editor.example != sample || editor.expanded != expanded

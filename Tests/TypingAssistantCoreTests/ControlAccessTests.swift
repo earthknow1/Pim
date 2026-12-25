@@ -170,10 +170,11 @@ private let someApps = answers(trusted: true, allApps: false)
   #expect(model.awaitingPermission && guides == 1)
   model.revealPermissionIfNeeded()
   #expect(model.pane == .permissions && model.reveal == .permission)
-  for expected in [PermissionSetup.Launch.setup, .settings] {
+  for expected in [PermissionSetup.Launch.firstRun, .settings] {
     #expect(
       PermissionSetup.launch(model: model, requestedSettings: false, defaults: defaults)
         == expected)
+    PermissionSetup.finishFirstRun(defaults: defaults)
   }
 
   access = .allApps

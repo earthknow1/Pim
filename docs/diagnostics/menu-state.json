@@ -5,5 +5,5 @@
   "metadata": [],
   "privacy": "Show only Pim's fixed state sentences. One of them may name an app: the one since which Secure Input has been on, as docs/diagnostics/secure-input-origin.json describes. Keep every other app name, the field role, window title and field contents out of the menu line, and all of them out of diagnostics.",
   "test": "Tests/TypingAssistantCoreTests/MenuBarIndicatorTests.swift#statusMenuStartsWithTheCurrentStateInWords",
-  "verification": "Open the menu while running and while paused in both languages and compare the first line with the state sentence. Compare icon silhouettes without color so a secure field stays distinct from an editable one."
+  "verification": "Open the menu while running and while paused in both languages and compare the first line with the state sentence. Compare icon silhouettes without color so a secure field stays distinct from the filled dot."
 }

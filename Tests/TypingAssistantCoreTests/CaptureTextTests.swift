@@ -469,7 +469,9 @@ func captureTextRejectedBeforeSelectionDoesNotDismissADraftOnFastEscape(
   defer { defaults.removePersistentDomain(forName: name) }
   var events: [DiagnosticEvent] = []
   for action in [ShortcutAction.captureText, .screenshot] {
-    for outcome in [CommandTrace.Outcome.cancelled, .permissionDenied, .captureFailed] {
+    for outcome in [
+      CommandTrace.Outcome.cancelled, .permissionDenied, .captureFailed, .changed,
+    ] {
       let trace = CommandTrace(action, origin: .screenshot, app: "test.editor") {
         events.append($0)
         UsageCount.recordScreenOutcome($0, defaults: defaults)
@@ -489,7 +491,7 @@ func captureTextRejectedBeforeSelectionDoesNotDismissADraftOnFastEscape(
   }
   #expect(events.filter { $0.status == "captureFailed" }.count == 2)
   let result = UsageCount.summary(defaults: defaults)
-  #expect(result.commands == [.other: 2, .translation: 2])
-  #expect(result.apps == ["test.editor": 2, Preferences.ownBundle: 2])
-  #expect(result.failures == 4)
+  #expect(result.commands == [.other: 3, .translation: 3])
+  #expect(result.apps == ["test.editor": 3, Preferences.ownBundle: 3])
+  #expect(result.failures == 6)
 }

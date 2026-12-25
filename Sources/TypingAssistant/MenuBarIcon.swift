@@ -9,7 +9,7 @@ extension CaptureText.Status {
     case .noText: Localized("ไม่พบข้อความ", "No text found").s
     case .permissionDenied: Localized("ต้องขอสิทธิ์", "Access needed").s
     case .readFailed: Localized("อ่านไม่ได้", "Couldn’t read").s
-    case .busy: Localized("ลองอีกครั้ง", "Try again").s
+    case .windowChanged, .busy: Localized("ลองอีกครั้ง", "Try again").s
     case .changed: Localized("ไม่ได้คัดลอกจากจอ", "Text not copied").s
     case .copyFailed: Localized("คัดลอกไม่ได้", "Copy failed").s
     }
@@ -42,6 +42,7 @@ extension CaptureText.Status {
         "อ่านข้อความจากหน้าจอไม่ได้ ลองเลือกพื้นที่ให้เล็กลง",
         "Couldn’t read text from the screen. Try a smaller area."
       ).s
+    case .windowChanged: S.windowChanged.s
     case .busy: S.copiedTextBusy.s
     case .copyFailed:
       Localized(
@@ -60,7 +61,10 @@ enum MenuBarIcon: Equatable {
 
   static func duringCooldown(previous: Self?, secureInput: Bool) -> Self {
     if secureInput { return .field(.secure) }
-    if case .field(let field) = previous, field.winks { return .field(field) }
+    // Typing alone makes “no text before the cursor” false, and nobody can ask the app now.
+    if case .field(let field) = previous, field.winks, field != .nothingBefore {
+      return .field(field)
+    }
     return .field(.noField)
   }
 
@@ -88,7 +92,8 @@ enum MenuBarIcon: Equatable {
     button.setAccessibilityHelp(label)
   }
 
-  /// With Differentiate Without Color on, green, gray and red also get their own shapes.
+  /// The filled dot, the ring and “!” need no color. With Differentiate Without Color on, the red
+  /// dot becomes a cross.
   func image(
     dark: Bool,
     shapes: Bool = NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor
@@ -100,6 +105,10 @@ enum MenuBarIcon: Equatable {
         <circle cx="22" cy="9" r="1"/>
         <circle cx="24.95" cy="9" r="1"/>
       </g>
+      """
+    let alert = """
+      <path d="M22 4v6m0 3v.1" stroke="\(dark ? "#FFB659" : "#AE4400")"
+        fill="none" stroke-width="2" stroke-linecap="round"/>
       """
     let winks: Bool
     let badge: String
@@ -113,11 +122,11 @@ enum MenuBarIcon: Equatable {
       }
       badge =
         switch state {
-        case .editable: dot("#04C755")
-        case .noField, .unsupported, .disabledInApp:
-          shapes
-            ? "<circle cx=\"22\" cy=\"9\" r=\"2.6\" stroke=\"\(ink)\" fill=\"none\" stroke-width=\"1.3\"/>"
-            : dot("#929298")
+        // Not green. Pim cannot know here that a fix will be right.
+        case .editable: dot(ink)
+        case .unconfirmed: alert
+        case .nothingBefore, .noField, .unsupported, .disabledInApp:
+          "<circle cx=\"22\" cy=\"9\" r=\"2.6\" stroke=\"\(ink)\" fill=\"none\" stroke-width=\"1.3\"/>"
         case .needsAccessibility, .someAppsOnly, .stopped:
           shapes
             ? """
@@ -141,11 +150,7 @@ enum MenuBarIcon: Equatable {
           <path d="M17.5 9.5l2.5 2.6L25 6" stroke="\(dark ? "#61E39F" : "#087544")"
             fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
           """
-      default:
-        badge = """
-          <path d="M22 4v6m0 3v.1" stroke="\(dark ? "#FFB659" : "#AE4400")"
-            fill="none" stroke-width="2" stroke-linecap="round"/>
-          """
+      default: badge = alert
       }
     case .voice(let status):
       winks = true
@@ -205,6 +210,8 @@ enum MenuBarIcon: Equatable {
     case .field(let state):
       return switch state {
       case .editable: S.fieldEditable.s
+      case .nothingBefore: S.fieldNothingBefore.s
+      case .unconfirmed: S.fieldUnconfirmed.s
       case .noField: S.fieldNone.s
       case .unsupported: S.fieldUnsupported.s
       case .secure: S.fieldSecure.s

@@ -2,7 +2,8 @@ import AppKit
 
 @MainActor final class CaptureText {
   enum Status: Equatable {
-    case reading, copied, noText, readFailed, permissionDenied, busy, changed, copyFailed
+    case reading, copied, noText, readFailed, windowChanged, permissionDenied, busy, changed
+    case copyFailed
 
     var kind: NoticeKind { self == .copied ? .done : .problem }
   }

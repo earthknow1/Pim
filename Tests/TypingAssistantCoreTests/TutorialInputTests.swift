@@ -54,10 +54,10 @@ import Testing
     #expect(listening)
     #expect(key(.flagsChanged, 63, [], .dictation) == .stop)
     #expect(keys.down.isEmpty)
-    let typed = try #require(TutorialPhysicalKeys.convert("hello"))
+    let typed = try #require(TutorialPhysicalKeys.fix("hello"))
     #expect(typed == "้ำสสน")
-    #expect(TutorialPhysicalKeys.convert(typed) == "hello")
-    #expect(TutorialPhysicalKeys.convert("") == nil)
+    #expect(TutorialPhysicalKeys.fix(typed) == "hello")
+    #expect(TutorialPhysicalKeys.fix("") == nil)
   }
   #expect(events.isEmpty)
 }

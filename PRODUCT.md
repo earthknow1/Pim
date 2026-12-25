@@ -51,7 +51,7 @@ Capture Text to Clipboard คัดลอกข้อความต้นฉบ
 - ภาพอ้างอิงที่ Earth กำหนดให้เป็นต้นแบบของพื้นผิวลอยคือ Apple Writing Tools บน macOS 26+ Liquid Glass (ปุ่มลอยวงกลมใต้ขอบซ้ายของ Selection, เมนูคำสั่งการ์ดคู่ใน popover, และหน้าต่างผล 3 ส่วน Header / Scrollable Body / Soft Pill Action Bar พร้อมลูกศรเนื้อเดียวชี้หา Selection).
 - ภาพอ้างอิงของ `Settings` คือโครงสร้าง Vorssaint macOS Settings ก่อน commit `91be250` (`General` มี 3 card สะอาดตา แถวมี tinted SF Symbol `26×26` คำอธิบายที่ขึ้นบรรทัดใหม่ได้ใต้ชื่อ และ control ชิดขวา) ผสานกับ macOS 26+ Liquid Glass chrome.
 - ใช้ [Pim Wink แบบ 36B Cherry](Resources/Pim.svg) เป็นไอคอนแอป และใช้ตัวอักษร `type-wink` ในสื่อของ Pim พร้อมคำว่า “พิมพ์ผิด ให้พิมช่วย” และ “Type freely.”
-- เมนูบาร์ใช้ตัว P ขยิบตาขาวดำกับจุดสีเขียว เทา หรือแดง และแม่กุญแจสำหรับช่องรหัสผ่าน.
+- เมนูบาร์ใช้ตัว P ขยิบตาขาวดำกับจุดทึบ วงกลมโปร่ง เครื่องหมายตกใจสีส้ม หรือจุดแดง และแม่กุญแจสำหรับช่องรหัสผ่าน โดยไม่ใช้สีเขียวก่อนแก้ เพราะจะเหมือนสัญญาว่าแก้ถูก.
   tooltip และบรรทัดแรกของเมนู P อธิบาย Field indicator เป็นข้อความ เพื่อไม่ต้องแยกสถานะจากสีอย่างเดียว.
 
 ## Evidence on Hand

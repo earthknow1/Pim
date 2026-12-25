@@ -30,7 +30,8 @@ import Testing
       PermissionSetup.launch(model: model, requestedSettings: settings, defaults: defaults)
     }
 
-    #expect(launch() == .setup)
+    #expect(launch() == .firstRun)
+    PermissionSetup.finishFirstRun(defaults: defaults)
     #expect(launch() == .settings)
     trusted = true
     #expect(launch() == .settings)

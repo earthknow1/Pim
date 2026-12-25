@@ -10,12 +10,6 @@ import TypingAssistantCore
   voice: VoiceShortcuts(hold: .rightOption, twice: .rightOption, single: .unassigned)
 )
 
-@Test @MainActor func tutorialMessageMatchesKeyboardConversion() {
-  #expect(
-    Keyboard.convert(TutorialMessage.mistyped, from: .english, preservingSelectionLiterals: true)
-      == TutorialMessage.corrected)
-}
-
 @Test @MainActor func tutorialKeyboardUsesConfiguredKeys() {
   var events = [DiagnosticEvent]()
   CommandTrace.$current.withValue(CommandTrace { events.append($0) }) {
@@ -40,7 +34,6 @@ import TypingAssistantCore
     #expect(state.lesson == .layout)
     #expect(state.step == .ready)
     #expect(state.completed.isEmpty)
-    #expect(state.position == 1 && state.total == 3)
     #expect(!state.canGoBack && !state.showsResult && !state.isLastLesson)
 
     // Replaying an unfinished lesson or stepping back before the first are no-ops.
@@ -59,18 +52,24 @@ import TypingAssistantCore
     #expect(state.lesson == .layout && state.step == .ready)
     #expect(state.completed == [.layout])
     state.skip()
+    #expect(state.lesson == .translation && state.step == .ready)
+    state.back()
+    #expect(state.lesson == .secondWord && state.step == .ready)
     state.back()
     #expect(state.lesson == .layout && state.step == .ready)
 
     state.practice()
     state.next()
+    #expect(state.lesson == .secondWord && state.step == .ready)
+    #expect(state.canGoBack)
+    state.practice()
+    state.next()
     #expect(state.lesson == .translation && state.step == .ready)
-    #expect(state.position == 2 && state.canGoBack)
 
     state.practice()
-    #expect(state.completed == [.layout, .translation])
+    #expect(state.completed == [.layout, .secondWord, .translation])
     state.back()
-    #expect(state.lesson == .layout && state.step == .practiced)
+    #expect(state.lesson == .secondWord && state.step == .practiced)
     state.skip()
     #expect(state.lesson == .translation && state.step == .practiced)
 
@@ -100,6 +99,8 @@ import TypingAssistantCore
     #expect(state.completed.isEmpty)
 
     state.replay()
+    state.practice()
+    state.next()
     state.practice()
     state.next()
     state.practice()
@@ -177,88 +178,6 @@ import TypingAssistantCore
       == TutorialShortcutHint(key: "—", caption: "No shortcut set", isConfigured: false))
 }
 
-@Test @MainActor func tutorialRoutesFirstLaunchAndPreservesExistingLaunchBehavior() throws {
-  let suite = "Pim.tutorial.\(UUID())"
-  let defaults = try #require(UserDefaults(suiteName: suite))
-  defer { defaults.removePersistentDomain(forName: suite) }
-  var events = [DiagnosticEvent]()
-  let trace = CommandTrace { events.append($0) }
-  let model = SettingsModel()
-  var trusted = false
-  var running = false
-  model.readAccess = { trusted ? .allApps : .missing }
-  model.inputStatus = { (running, false) }
-  model.readScreenAccess = { false }
-  model.openSystemSettings = { Issue.record("Unexpected Accessibility settings") }
-  model.openScreenSettings = { Issue.record("Unexpected Screen Recording settings") }
-  model.requestScreenAccess = { Issue.record("Unexpected Screen Recording request") }
-  model.onEnable = {
-    Issue.record("A status check must not start input")
-    return ""
-  }
-
-  CommandTrace.$current.withValue(trace) {
-    @MainActor func route(settings: Bool = false) -> Tutorial.Route {
-      Tutorial.launchRoute(model: model, requestedSettings: settings, defaults: defaults)
-    }
-
-    // First launch without access follows the permission guide, then shows the tutorial once.
-    #expect(route() == .permissionSetup(thenTutorial: true))
-    #expect(!PermissionSetup.firstLaunch(defaults: defaults))
-    #expect(route() == .settings)
-    trusted = true
-    #expect(route() == .settings)
-    running = true
-    #expect(route() == .background)
-    #expect(route(settings: true) == .settings)
-
-    // First launch with access already granted goes straight to the tutorial.
-    for ready in [true, false] {
-      defaults.removePersistentDomain(forName: suite)
-      trusted = true
-      running = ready
-      #expect(route() == .tutorial)
-      #expect(route() == (ready ? .background : .settings))
-    }
-
-    // --settings wins on first launch and consumes the one-shot first-launch decision.
-    defaults.removePersistentDomain(forName: suite)
-    trusted = true
-    running = true
-    #expect(route(settings: true) == .settings)
-    #expect(route() == .background)
-
-    defaults.removePersistentDomain(forName: suite)
-    trusted = false
-    running = false
-    #expect(route(settings: true) == .settings)
-    #expect(route() == .settings)
-    #expect(route() == .settings)
-
-    // Returning users keep their existing behavior.
-    trusted = true
-    running = true
-    #expect(route() == .background)
-    running = false
-    #expect(route() == .settings)
-    #expect(route(settings: true) == .settings)
-
-    // Direct routing agrees on first launch even if PermissionSetup.launch ran separately.
-    defaults.removePersistentDomain(forName: suite)
-    trusted = false
-    running = false
-    let first = PermissionSetup.firstLaunch(defaults: defaults)
-    let launch = PermissionSetup.launch(
-      model: model, requestedSettings: false, defaults: defaults)
-    #expect(first && launch == .setup)
-    #expect(
-      Tutorial.route(firstLaunch: first, launch: launch, requestedSettings: false)
-        == .permissionSetup(thenTutorial: true))
-    #expect(events.isEmpty)
-  }
-  #expect(events.isEmpty)
-}
-
 @Test @MainActor func tutorialPracticeButtonCorrectsTheSampleAndAdvances() async throws {
   launchTestApp()
   let window = Tutorial.makeWindow(rootView: TutorialView())
@@ -269,13 +188,16 @@ import TypingAssistantCore
     ui.find("tutorial.practice") != nil && window.firstResponder is TutorialTextView
   }
   let editor = try #require(window.firstResponder as? NSTextView)
-  #expect(editor.string == TutorialMessage.mistyped)
+  let words = TutorialWord.inOrder(for: Preferences.resolvedLanguage)
+  #expect(editor.string == words[0].typed)
   try #require(ui.find("tutorial.practice")).click(in: window)
   try await waitForQuickInput {
-    ui.find("tutorial.next") != nil && editor.string == TutorialMessage.corrected
+    ui.find("tutorial.next") != nil && editor.string == words[0].meant
   }
   try #require(ui.find("tutorial.next")).click(in: window)
-  try await waitForQuickInput { ui.find("tutorial.sample.translation") != nil }
+  try await waitForQuickInput {
+    ui.find("tutorial.sample.secondWord") != nil && editor.string == words[1].typed
+  }
   #expect(ui.find("tutorial.practice") != nil && ui.find("tutorial.back") != nil)
 }
 
@@ -353,6 +275,8 @@ import TypingAssistantCore
   try await waitForQuickInput { ui.find("tutorial.skip") != nil }
   try #require(ui.find("tutorial.skip")).click(in: window)
   try await waitForQuickInput { ui.find("tutorial.sample.translation") != nil }
+  try #require(ui.find("tutorial.back")).click(in: window)
+  try await waitForQuickInput { ui.find("tutorial.sample.secondWord") != nil }
   try #require(ui.find("tutorial.back")).click(in: window)
   try await waitForQuickInput {
     ui.find("tutorial.sample.layout") != nil && editor.string == "hello"

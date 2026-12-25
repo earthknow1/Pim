@@ -610,6 +610,86 @@ import Testing
     #expect(refreshed.origin != original.origin)
   }
 
+  /// A field of this process, told apart by its element alone.
+  private func focus(
+    _ element: pid_t, at selection: NSRange = NSRange(location: 6, length: 0)
+  ) -> AccessibilityText.Probe {
+    let field = AccessibilityText.Field(
+      element: AXUIElementCreateApplication(element), app: .current, role: kAXTextAreaRole,
+      secure: false, enabled: true, selection: selection)
+    return .editable(field, selection)
+  }
+
+  /// Focus a field the way a command does, then end one write there.
+  private func write(
+    _ result: WriteResult, to element: pid_t, in field: AccessibilityText,
+    during: () -> Void = {}
+  ) async throws {
+    let context = try #require(
+      FocusedElement.withInputBudget { field.context(after: focus(element)) })
+    _ = await field.noting(AXUIElementCreateApplication(element), in: context.origin) {
+      during()
+      return result
+    }
+  }
+
+  @Test func fieldIndicatorPromisesNoFixAndFindsNoTextAtTheStart() {
+    let field = AccessibilityText()
+    #expect(field.support(after: .none) == .none)
+    #expect(field.support(after: .behindPanel) == .none)
+    #expect(field.support(after: .secure) == .secure)
+    #expect(field.support(after: .unsupported) == .unsupported)
+    // An empty field, the start of a text and an editor that hides its text all look like this.
+    #expect(field.support(after: focus(811_005, at: NSRange())) == .nothingBefore)
+    #expect(field.support(after: focus(811_005)) == .editable)
+    let selected = NSRange(location: 0, length: 6)
+    #expect(field.support(after: focus(811_005, at: selected)) == .editable)
+  }
+
+  @Test func onlyTheFieldThatGotAnUnconfirmedWriteIsMarkedUntilOneIsConfirmed() async throws {
+    let field = AccessibilityText()
+    let written = TextSnapshot(
+      context: TextContext(origin: UUID(), selection: NSRange()), range: NSRange(), text: "")
+    // The person moves on while Pim still looks for the result.
+    try await write(.unverified, to: 811_005, in: field) {
+      _ = FocusedElement.withInputBudget { field.context(after: self.focus(811_006)) }
+    }
+    #expect(field.support(after: focus(811_005)) == .unconfirmed)
+    #expect(field.support(after: focus(811_006)) == .editable)
+    // Nothing is left to check in an empty field, and a password field stays closed.
+    #expect(field.support(after: focus(811_005, at: NSRange())) == .nothingBefore)
+    #expect(field.support(after: .secure) == .secure)
+
+    // A terminal never confirms a write. That must not wipe the mark of another app.
+    try await write(.unverified, to: 811_007, in: field)
+    #expect(field.support(after: focus(811_005)) == .unconfirmed)
+    #expect(field.support(after: focus(811_007)) == .unconfirmed)
+
+    // Where nothing was sent, the last write is still the unconfirmed one.
+    for refused in [WriteResult.notStarted, .sourceChanged] {
+      try await write(refused, to: 811_005, in: field)
+      try await write(refused, to: 811_006, in: field)
+      #expect(field.support(after: focus(811_005)) == .unconfirmed)
+      #expect(field.support(after: focus(811_006)) == .editable)
+    }
+    try await write(.written(written), to: 811_005, in: field)
+    #expect(field.support(after: focus(811_005)) == .editable)
+    #expect(field.support(after: focus(811_007)) == .unconfirmed)
+  }
+
+  @Test func aPasteIsUnconfirmedOnlyInTheFieldOfItsCommand() throws {
+    let field = AccessibilityText()
+    let first = try #require(
+      FocusedElement.withInputBudget { field.context(after: focus(811_005)) })
+    field.noteUnconfirmedWrite(in: UUID())
+    #expect(field.support(after: focus(811_005)) == .editable)
+    field.noteUnconfirmedWrite(in: first.origin)
+    #expect(field.support(after: focus(811_005)) == .unconfirmed)
+    _ = FocusedElement.withInputBudget { field.context(after: focus(811_006)) }
+    field.noteUnconfirmedWrite(in: first.origin)
+    #expect(field.support(after: focus(811_006)) == .editable)
+  }
+
   @Test func rangeReadbackRejectsFocusMovingToAnotherFieldDuringRead() async {
     let field = TestField("result")
     let range = NSRange(location: 0, length: 6)

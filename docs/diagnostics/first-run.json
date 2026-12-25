@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Settings/PermissionSetup.swift",
+  "boundary": "On the first launch Pim shows two practice corrections in its own window, then asks for the permission that other apps need and answers a refusal.",
+  "noLogReason": "Every step and its result are visible in the open window, and nothing in another app is read or changed. Input readiness after the permission is already covered by the lifecycle events.",
+  "metadata": [],
+  "privacy": "Keep practice text, the chosen steps, a skipped or refused permission and the enabled keyboards out of logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/FirstRunTests.swift#theFirstRunComesBackUntilItWasSeenAndNeverForOthers",
+  "verification": "Simulate a new Mac, an interrupted first run, a finished one and a Mac with an earlier permission. Verify the chosen window, both corrections with one keyboard and the answer to a refusal."
+}
