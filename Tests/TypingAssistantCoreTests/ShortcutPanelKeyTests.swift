@@ -10,8 +10,11 @@ import Testing
 ) throws -> Bool {
   let down = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
   down.flags = flags
-  down.setIntegerValueField(.keyboardEventAutorepeat, value: repeats ? 1 : 0)
   let passed = monitor.handle(.keyDown, down) != nil
+  if repeats {
+    down.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+    #expect((monitor.handle(.keyDown, down) != nil) == passed)
+  }
   let up = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false))
   up.flags = flags
   // The app must never see half of a key press.
@@ -51,7 +54,6 @@ import Testing
   #expect(try press(97, .maskControl, in: monitor))
   monitor.scrollTargets = visibleResult()
   #expect(try press(97, in: monitor))
-  #expect(try !press(97, .maskControl, in: monitor))
   #expect(try !press(97, .maskControl, repeats: true, in: monitor))
   await drainInputQueue()
   #expect(entered == 1)

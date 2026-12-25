@@ -4,7 +4,7 @@ import Testing
 @testable import TypingAssistant
 @testable import TypingAssistantCore
 
-@MainActor private final class SessionHarness {
+@MainActor final class SessionHarness {
   let field: TestField
   let commands: CommandController
   let clipboard = CompatibilityHarness()
