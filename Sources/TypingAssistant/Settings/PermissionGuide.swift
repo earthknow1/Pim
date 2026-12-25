@@ -36,7 +36,8 @@ import SwiftUI
 
   /// The steps from macOS 27.3, where the page has no switch and takes no dragged app.
   static func steps(someApps: Bool) -> [Localized] {
-    let remove = Localized("เลือก Pim ในรายการ แล้วกด −", "Select Pim in the list, then click −.")
+    let remove = Localized(
+      "ถ้ามี Pim ในรายการ ให้เลือกแล้วกด −", "If Pim is in the list, select it and click −.")
     return (someApps ? [remove] : []) + [
       Localized(
         "กด + แล้วเลือก Pim ถ้าไม่เห็น ให้กด Choose App…",

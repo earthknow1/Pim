@@ -113,8 +113,8 @@ struct PermissionSetupView: View {
   private var instruction: String {
     if model.access == .someApps {
       return Localized(
-        "อนุญาต Pim ไว้แค่บางแอป ปุ่มลัดจึงใช้ไม่ได้",
-        "Pim is allowed for some apps only, so shortcuts won’t work."
+        "Pim ยังไม่ได้รับอนุญาตให้ใช้กับทุกแอป ปุ่มลัดจึงใช้ไม่ได้",
+        "Pim isn’t allowed for all apps, so shortcuts won’t work."
       ).s
     }
     if !model.trusted {

@@ -41,8 +41,8 @@ enum S {
   }
   /// Only macOS 27.3 and later can give access to single apps, so this uses its button names.
   static let someAppsOnly = Localized(
-    "อนุญาต Pim ไว้แค่บางแอป ปุ่มลัดจึงใช้ไม่ได้ ในการตั้งค่าระบบ ให้ลบ Pim ด้วยปุ่ม − แล้วเพิ่มใหม่ โดยเลือก Override System Protections",
-    "Pim is allowed for some apps only, so shortcuts won’t work. In System Settings, remove Pim with −, then add it again and choose Override System Protections."
+    "Pim ยังไม่ได้รับอนุญาตให้ใช้กับทุกแอป ปุ่มลัดจึงใช้ไม่ได้ ในการตั้งค่าระบบ ถ้ามี Pim ในรายการ ให้ลบด้วยปุ่ม − แล้วเพิ่มใหม่ โดยเลือก Override System Protections",
+    "Pim isn’t allowed for all apps, so shortcuts won’t work. In System Settings, remove Pim with − if it’s listed, then add it and choose Override System Protections."
   )
   @MainActor static func accessProblem(_ access: ControlAccess) -> String {
     access == .someApps ? someAppsOnly.s : needsAccessibility.s
@@ -259,8 +259,8 @@ enum S {
     "กด + เลือก Pim แล้วกด Override System Protections",
     "Click +, choose Pim, then click Override System Protections.")
   static let addPimAgain = Localized(
-    "ลบ Pim ด้วยปุ่ม − แล้วเพิ่มใหม่ โดยเลือก Override System Protections",
-    "Remove Pim with −, then add it again and choose Override System Protections.")
+    "ถ้ามี Pim ในรายการ ให้ลบด้วยปุ่ม − แล้วเพิ่มใหม่ โดยเลือก Override System Protections",
+    "Remove Pim with − if it’s listed, then add it and choose Override System Protections.")
   static let screenPermission = Localized("การบันทึกหน้าจอ", "Screen Recording")
   static let screenPermissionDetail = Localized(
     "แปลหรือคัดลอกข้อความเฉพาะบริเวณที่ลากเลือกบน Mac โดยไม่บันทึกภาพ",
@@ -271,7 +271,7 @@ enum S {
   static let permissionGranted = Localized("อนุญาตแล้ว", "Granted")
   static let permissionMissing = Localized(
     "ยังไม่ได้อนุญาต", "Not granted")
-  static let permissionSomeApps = Localized("แค่บางแอป", "Some apps only")
+  static let permissionSomeApps = Localized("ไม่ครบทุกแอป", "Not all apps")
 
   // Shortcuts page
   static let shortcutInstruction = Localized(

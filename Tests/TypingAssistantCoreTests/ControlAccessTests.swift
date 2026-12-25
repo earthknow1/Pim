@@ -224,7 +224,11 @@ func openingAccessSettingsListsPimFirstWhereMacOSHasAList(
   let again = PermissionGuide.steps(someApps: true)
   #expect(add.count == 3 && again.count == 4)
   #expect(again.dropFirst().map(\.en) == add.map(\.en))
-  #expect(again[0].en.contains("−") && again[0].th.contains("−"))
+  // After Pim was removed macOS can answer the same for a while, and then no entry is left.
+  for text in [again[0], S.addPimAgain, S.someAppsOnly] {
+    #expect(text.en.contains("−") && text.en.contains(/if .*list/.ignoresCase()))
+    #expect(text.th.contains("−") && text.th.contains("ถ้ามี Pim ในรายการ"))
+  }
   for text in [add[1].en, add[1].th] {
     #expect(text.contains("Override System Protections") && text.contains("Choose Apps"))
   }

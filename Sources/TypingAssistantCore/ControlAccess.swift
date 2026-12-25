@@ -4,7 +4,9 @@ import os
 /// How much of the Mac macOS lets Pim read and control.
 public enum ControlAccess: Equatable, Sendable {
   case missing
-  /// From macOS 27.3 a person can allow Pim for single apps. Its event tap then hears no keys.
+  /// macOS trusts Pim, but not for all apps, so its event tap hears no keys. From macOS 27.3 a
+  /// person can allow Pim for single apps. The answer can look the same for a while after Pim was
+  /// removed, so the texts must not claim that Pim is still in the list.
   case someApps
   case allApps
 
