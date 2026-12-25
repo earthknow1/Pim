@@ -87,6 +87,8 @@ public enum CommandStatus: String, Error, Sendable {
   /// A web editor hides where its lines end. A write there could join two of them, or put the
   /// Insertion point in the next one.
   case lineBelow
+  /// The same field, and nothing was found below. A picture in the line can look like this.
+  case lineUnclear
   /// The same field, but the text or the result has several lines.
   case singleLineOnly
   /// The same field, and the Insertion point is not behind the text.
@@ -100,7 +102,7 @@ public enum CommandStatus: String, Error, Sendable {
   case clipboardProtected
 
   var isLineRefusal: Bool {
-    [.lineBelow, .singleLineOnly, .caretElsewhere, .noFieldAnswer].contains(self)
+    [.lineBelow, .lineUnclear, .singleLineOnly, .caretElsewhere, .noFieldAnswer].contains(self)
   }
 }
 

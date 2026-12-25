@@ -176,6 +176,7 @@ extension VoiceSpeechError {
     case .recognitionFailed:
       Localized("ถอดเสียงไม่สำเร็จ ลองอีกครั้ง", "Couldn’t transcribe the audio. Try again.")
     case .lineBelow: S.lineBelow
+    case .lineUnclear: S.lineUnclear
     case .singleLineOnly: S.singleLineOnly
     case .noFieldAnswer: S.noFieldAnswer
     case .fieldStoppedAnswering:

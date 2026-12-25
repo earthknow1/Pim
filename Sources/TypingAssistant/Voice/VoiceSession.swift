@@ -19,7 +19,7 @@ enum VoiceSpeechError: String, Error, Sendable {
   case microphonePermission, speechPermission, microphoneUnavailable, languageUnavailable
   case modelUnavailable, recognitionFailed
   /// See the same cases of `CommandStatus`.
-  case lineBelow, singleLineOnly, noFieldAnswer
+  case lineBelow, lineUnclear, singleLineOnly, noFieldAnswer
   /// The field did not answer in time while some words were in it already.
   case fieldStoppedAnswering
 
@@ -27,6 +27,7 @@ enum VoiceSpeechError: String, Error, Sendable {
     self =
       switch refusal {
       case .lineBelow: .lineBelow
+      case .lineUnclear: .lineUnclear
       case .singleLineOnly, .caretElsewhere: .singleLineOnly
       default: .noFieldAnswer
       }

@@ -123,6 +123,9 @@ enum S {
   static let lineBelow = Localized(
     "ในช่องนี้ Pim แก้ท้ายบรรทัดที่มีบรรทัดอื่นอยู่ข้างล่างไม่ได้",
     "In this field, Pim can’t edit the end of a line that has another line below it.")
+  static let lineUnclear = Localized(
+    "ในช่องนี้ Pim แยกไม่ออกว่าบรรทัดจบตรงไหน จึงแก้ตรงนี้ไม่ได้",
+    "In this field, Pim can’t tell where the line ends, so it can’t edit here.")
   static let singleLineOnly = Localized(
     "ในช่องนี้ Pim แก้ได้ครั้งละบรรทัดเดียว", "In this field, Pim can only edit one line at a time.")
   static let caretElsewhere = Localized(
@@ -355,6 +358,7 @@ extension CommandStatus {
     case .keyboardElsewhere: S.keyboardElsewhere.s
     case .terminalMarks: S.terminalMarks.s
     case .lineBelow: S.lineBelow.s
+    case .lineUnclear: S.lineUnclear.s
     case .singleLineOnly: S.singleLineOnly.s
     case .caretElsewhere: S.caretElsewhere.s
     case .noFieldAnswer: S.noFieldAnswer.s

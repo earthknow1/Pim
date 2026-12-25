@@ -2298,7 +2298,7 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
     .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
     .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified, .clipboardProtected,
-    .lineBelow, .singleLineOnly, .caretElsewhere, .noFieldAnswer,
+    .lineBelow, .lineUnclear, .singleLineOnly, .caretElsewhere, .noFieldAnswer,
   ]
   for language in [AppLanguage.thai, .english] {
     Preferences.setLanguage(language)

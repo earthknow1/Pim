@@ -65,7 +65,9 @@ import Foundation
     let field = Limited(field, until: now() + limit, now: now)
     let writer = decide(
       for: target, with: text, replacing: source, selection: selection, count: count, in: field)
-    return field.ranOut ? .refused(.noFieldAnswer) : writer
+    if field.ranOut { return .refused(.noFieldAnswer) }
+    guard writer == .refused(.lineUnclear), hasTextBelow(field) else { return writer }
+    return .refused(.lineBelow)
   }
 
   private static func decide<Field: TextMarkers>(
@@ -83,7 +85,7 @@ import Foundation
     }
     guard NSMaxRange(target) <= caret else { return .refused(.caretElsewhere) }
     guard caret > 0 else {
-      return isFree(end, count: count, in: field) ? .any : .refused(.lineBelow)
+      return isFree(end, count: count, in: field) ? .any : .refused(.lineUnclear)
     }
     guard let ownStart = field.previousParagraphStart(before: end),
       let sinceStart = field.length(from: ownStart, to: end), sinceStart > 0
@@ -107,14 +109,15 @@ import Foundation
     if atStart {
       // The text is in the line above the caret, at the same index.
       guard target.length == 0 || selection.length > 0 else { return .refused(.caretElsewhere) }
+      // A selection that ends here reaches into this line from the one above.
+      guard selection.length == 0 else { return .refused(.lineBelow) }
       // Dictation into a new last line. An empty paragraph shows one break, and the first word can
       // add a hidden one above it. The whole walk has to work now, because it follows every word.
       let rest = count - caret - 1
-      guard target.length == 0, selection.length == 0,
-        rest < longestWalk, hasElementBelow(end, in: field) != true,
+      guard rest < longestWalk, hasElementBelow(end, in: field) != true,
         let hidden = hiddenBreaks(above: end, hasText: false, position: caret, in: field),
         hidden.lowerBound == rest
-      else { return .refused(.lineBelow) }
+      else { return .refused(.lineUnclear) }
       return .keysOnly
     }
     if !isFirst, target.location == position {
@@ -127,7 +130,7 @@ import Foundation
     guard
       continues(end, sinceStart: sinceStart, in: field)
         || isLast(end, start: ownStart, position: position, rest: count - caret, in: field)
-    else { return .refused(.lineBelow) }
+    else { return .refused(.lineUnclear) }
     return isFirst ? .any : .keysOnly
   }
 
@@ -204,6 +207,33 @@ import Foundation
       else { return false }
     }
     return true
+  }
+
+  /// Whether another line with text, or an empty one, follows in the field. Only for the notice.
+  private static func hasTextBelow<Field: TextMarkers>(_ field: Field) -> Bool {
+    guard var end = field.selectedMarkers?.end, let atStart = startsParagraph(end, in: field)
+    else { return false }
+    // The caret of an empty line stands in front of its break.
+    if atStart {
+      guard let behind = field.marker(after: end) else { return false }
+      end = behind
+    }
+    guard let start = field.previousParagraphStart(before: end),
+      let ownLength = field.length(from: start, to: end),
+      let next = field.marker(after: end), holds(next, in: field),
+      let step = field.length(from: end, to: next),
+      let nextStart = field.previousParagraphStart(before: next)
+    else { return false }
+    return step == 0 || field.length(from: nextStart, to: next) != ownLength + step
+  }
+
+  private static func holds<Field: TextMarkers>(_ marker: Field.Marker, in field: Field) -> Bool {
+    var element = field.element(at: marker)
+    for _ in 0..<deepestElement {
+      guard let inner = element, inner != field.ownElement else { return element != nil }
+      element = field.parent(of: inner)
+    }
+    return false
   }
 
   /// Whether an element follows the line of the marker. A picture or a rule has no text, so no

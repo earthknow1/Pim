@@ -495,12 +495,18 @@ struct LineCase: CustomTestStringConvertible, Sendable {
     LineCase("first line of three breaks", [["see " + raw], ["\n"], ["last"]], .caret(0)),
     LineCase("first line, selected", [[raw], ["two"]], .selected(0)),
     LineCase("first line, triple click", [[raw], ["two"]], .triple(0)),
-    LineCase("middle line, bold behind", [["first"], [raw, " more"], ["last"]], .caret(1, 6)),
+    LineCase(
+      "middle line, bold behind", [["first"], [raw, " more"], ["last"]], .caret(1, 6),
+      reason: .lineUnclear),
     LineCase("middle line", [["first"], [raw], ["last"]], .caret(1)),
     LineCase("middle line, page goes on", [["first"], [raw], ["last"]], .caret(1), textBehind: 9),
-    LineCase("last line of text above a picture", [["first"], [raw], [""]], .caret(1)),
-    LineCase("only line of text above a picture", [[raw], [""]], .caret(0)),
-    LineCase("an empty line above, a picture below", [["\n"], [raw], [""]], .caret(1)),
+    LineCase(
+      "last line of text above a picture", [["first"], [raw], [""]], .caret(1),
+      reason: .lineUnclear),
+    LineCase("only line of text above a picture", [[raw], [""]], .caret(0), reason: .lineUnclear),
+    LineCase(
+      "an empty line above, a picture below", [["\n"], [raw], [""]], .caret(1),
+      reason: .lineUnclear),
     LineCase("middle line above one letter", [["first"], [raw], ["Q"]], .caret(1)),
     LineCase(
       "one letter below, empty and short lines above",
@@ -613,7 +619,7 @@ func theLastLineOfALongTextIsFixed(linesAbove: Int, isFixed: Bool) async {
   let page = ChromePage((0..<linesAbove).map { ["line \($0)"] } + [[raw]])
   page.placeCaret(linesAbove)
   let found = await fix(page)
-  #expect(found.status == (isFixed ? .replaced : .lineBelow))
+  #expect(found.status == (isFixed ? .replaced : .lineUnclear))
   #expect(found.lines.last == (isFixed ? fixed : raw) && found.lines.count == linesAbove + 1)
 }
 
@@ -704,7 +710,7 @@ private func silentField(in origin: UUID) -> (snapshot: TextSnapshot, element: A
     page.hidesText = true
     let isSafe = test.name.hasPrefix("text box")
     // Without the text there is no word to name.
-    let reason = test.reason == .caretElsewhere ? .lineBelow : test.reason
+    let reason = test.reason == .caretElsewhere ? .lineUnclear : test.reason
     #expect(await fix(page).status == (isSafe ? .unavailable : reason), "\(test.name)")
   }
 }
@@ -843,7 +849,8 @@ func dictationStartsOnlyWhereItCanCorrectItself(before: [String], line: Int, sta
       field: page, speech: VoiceSpeechSession(), mayWrite: { true }, record: { _ in },
       statusChanged: { _ in }, failure: { failures.append($0) })
     controller.start(VoicePreferences(enabled: true, engine: .apple))
-    #expect(!controller.isActive && failures == [.lineBelow])
+    #expect(
+      !controller.isActive && failures == [line < before.count - 1 ? .lineBelow : .lineUnclear])
     #expect(page.lines == before)
     return
   }
