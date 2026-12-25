@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Voice/VoiceController.swift",
+  "boundary": "From the first microphone samples of a dictation, through the start sound and the samples left out for it, to the sound that marks the end of listening, with VoiceOver on.",
+  "noLogReason": "The voice trace already tells the engine, when the decoder was ready and how the dictation ended. A cue adds no outcome, also when macOS does not play it or a dictation is cancelled, and an event for it would write down that the person uses VoiceOver.",
+  "metadata": [],
+  "privacy": "Microphone samples that are left out are dropped in memory at once. Never record samples, their level, the output device or whether VoiceOver is on in daily files or exports.",
+  "test": "Tests/TypingAssistantCoreTests/DictationSoundsTests.swift#theDecoderNeverHearsTheSoundThatStartsDictation",
+  "verification": "Drive the real controller with synthetic samples and a made-up player that begins at once or late. Check that the decoder gets no sample from before the audible part was over, everything after it, and that a player which refuses costs no sample."
+}

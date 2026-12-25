@@ -64,6 +64,8 @@ import notify
   private let ocrPreparation = OCRPreparation()
   private let captureText: CaptureText
   private let messages: MessageLog
+  private let spokenResult: SpokenResult
+  private let sounds: DictationSounds
   private lazy var screenshot: ScreenshotCapture = {
     let capture = ScreenshotCapture()
     capture.isPanning = { [weak input] in input?.panningScreenText == true }
@@ -168,7 +170,7 @@ import notify
       voicePanel.update(
         status, sourceWindow: FocusedElement.withInputBudget { field.focusedWindowFrame })
     },
-    failure: { [weak self] error in self?.session.showNotice(error.message.s) })
+    failure: { [weak self] error in self?.session.showNotice(error.message.s) }, sounds: sounds)
   private lazy var compatibility = CompatibilityController(
     environment: .init(hasPendingKeyOrClick: { [weak input] in
       input?.hasPendingKeyOrClick == true
@@ -245,13 +247,20 @@ import notify
 
   init(
     input: InputMonitor = InputMonitor(), selectionButton: SelectionButton = SelectionButton(),
-    captureText: CaptureText = CaptureText(), messages: MessageLog = MessageLog()
+    captureText: CaptureText = CaptureText(), messages: MessageLog = MessageLog(),
+    spokenResult: SpokenResult = SpokenResult(), sounds: DictationSounds = DictationSounds()
   ) {
     self.messages = messages
+    self.spokenResult = spokenResult
+    self.sounds = sounds
     self.input = input
     self.selectionButton = selectionButton
     self.captureText = captureText
     super.init()
+    spokenResult.maySpeak = { [weak self] in
+      guard let self else { return false }
+      return input.canInterruptSpeech && voiceStatus == nil
+    }
     captureText.canCopy = { [weak self] in self?.canCaptureScreenshot(.captureText) == true }
     captureText.allowsCommit = { [weak input] in input?.allowsScreenCopy($0) == true }
     captureText.clipboardBusy = { [weak self] in
@@ -300,6 +309,7 @@ import notify
     input.onVoice = { [weak self] action in
       guard let self else { return }
       if action.startsSession {
+        spokenResult.stop()
         guard canDictate, session.prepareForVoice() else {
           input.resetVoice()
           return
@@ -317,6 +327,7 @@ import notify
       }
     }
     input.onActionAtPoint = { [weak self] action, point, captureID in
+      self?.spokenResult.stop()
       self?.runCommand(
         action, mouse: Self.appKitPoint(point), invocation: .shortcut, captureID: captureID)
       if action.isAI || action.isScreenCapture { self?.refreshCommandRouting() }
@@ -327,6 +338,7 @@ import notify
     }
     input.onDismissAI = { [weak self] in
       guard let self else { return }
+      spokenResult.stop()
       if screenshot.isActive || captureText.isReading {
         cancelScreenCapture()
         return
@@ -391,6 +403,7 @@ import notify
       }
     }
     input.onTyping = { [weak self] text, layout, mode in
+      self?.spokenResult.inputArrived()
       self?.keyboardReturn.dropWork()
       guard let self, !input.suspended, ownAppIsFrontmost == false else { return }
       voice.invalidateUndo()
@@ -406,6 +419,7 @@ import notify
     input.onInvalidate = { [weak self] in
       Signposts.measure("tap-context-changed") {
         guard let self else { return }
+        self.spokenResult.inputArrived()
         // A click or key in the other app can select another text for the command that waits.
         self.keyboardReturn.dropWork()
         self.voice.invalidateUndo()
@@ -605,6 +619,7 @@ import notify
   func refreshTarget(bundle: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier) {
     let enabled = Preferences.assistantEnabled(in: bundle)
     indicatorState = nil
+    spokenResult.stop()
     input.activateApp(enabled: enabled, bundle: bundle)
     keyboardReturn.dropWork()
     voice.interrupt()
@@ -1191,9 +1206,10 @@ import notify
   func present(_ effect: CommandSession.Effect) {
     switch effect {
     case .showNotice(let text, let kind, let anchor):
+      spokenResult.stop()
       messages.post(text, kind)
       showNotice(text, anchor: anchor)
-    case .announce(let text): messages.say(text)
+    case .announce(let text): sayWithoutWindow(text)
     case .hideNotice: notice = nil
     case .showQuickActions(let action, let selection, let anchor, let onPresented):
       dismissSelectionButton()
@@ -1232,6 +1248,11 @@ import notify
         self?.refreshIndicator()
       }
     }
+  }
+
+  /// VoiceOver reads a notice or panel by itself. Without one it drops what Pim announces.
+  private func sayWithoutWindow(_ text: String) {
+    if !spokenResult.say(text) { messages.say(text) }
   }
 
   private func announce(_ result: CommandSession.AIResult) {

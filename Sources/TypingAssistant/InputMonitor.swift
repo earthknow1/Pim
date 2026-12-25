@@ -378,6 +378,9 @@ import os
     }
   }
 
+  /// Only speak when a key from the user can stop the sentence.
+  var canInterruptSpeech: Bool { isRunning && !paused && !secureInputEnabled() }
+
   init(
     secureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
     isOwnAppFrontmost: @escaping @MainActor () -> Bool = {
