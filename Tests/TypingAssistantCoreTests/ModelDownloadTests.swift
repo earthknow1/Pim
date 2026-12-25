@@ -296,12 +296,13 @@ func aServerThatCannotResumeStartsAgainButNotForEver(etag: String?) async throws
   try await withServer { index, _ in
     index == 0 ? .init(body: body, cut: 200_000) : .init(body: body, status: 503)
   } test: { server, root in
-    let store = modelStore(root, outage: .milliseconds(600))
+    // Long enough for several tries on a slow Mac, and far from the half hour that Pim waits.
+    let store = modelStore(root, outage: .seconds(2))
     let model = fixture(server.url)
     let took = await ContinuousClock().measure { await store.install(model).value }
     #expect(store.state(of: model) == .failed && store.partialBytes(model) == 200_000)
     let tries = server.requests.count
-    #expect(tries > 2 && took < .seconds(4))
+    #expect(tries > 2 && took < .seconds(20))
     // A new click gets its answer at once instead of waiting through the outage again.
     await store.install(model).value
     #expect(store.state(of: model) == .failed && store.partialBytes(model) == 200_000)

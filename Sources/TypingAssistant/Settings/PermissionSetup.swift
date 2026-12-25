@@ -56,6 +56,7 @@ extension SettingsStyle {
 
   private let model: SettingsModel
   private(set) var window: NSWindow?
+  var activate: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
 
   init(model: SettingsModel) {
     self.model = model
@@ -99,7 +100,7 @@ extension SettingsStyle {
       window.center()
       self.window = window
     }
-    NSApp.activate(ignoringOtherApps: true)
+    activate()
     window?.makeKeyAndOrderFront(nil)
   }
 
