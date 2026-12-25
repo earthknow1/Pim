@@ -1,10 +1,10 @@
 #!/bin/bash
-# Runs the browser test on a virtual Mac: run.sh <part>. Parts: rehearsal, full.
+# Runs the browser test on a virtual Mac: run.sh <part>. Parts: rehearsal, full-1, full-2.
 # It types into the app in front, installs browsers and starts them, so it refuses any other Mac.
 # It only writes lines. report.sh reads them, in a step of its own, also when this one was cut off.
 set -euo pipefail
 case "$(sysctl -n hw.model)" in VirtualMac*) ;; *) echo "Only for a virtual Mac that nobody works on."; exit 2 ;; esac
-part=${1:?rehearsal or full}
+part=${1:?rehearsal, full-1 or full-2}
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=${RUNNER_TEMP:-$(mktemp -d)}/web-lines
@@ -16,20 +16,28 @@ mkdir -p "$work"
 log=$work/lines.log
 : > "$log"
 say() { echo "$(date +%H:%M:%S) $*"; }
+# Chrome brings a new version of itself along while it runs. All versions of the code have to see the
+# same browser, so nobody can change these programs any more.
+for app in "Google Chrome" "Microsoft Edge"; do
+  [ ! -d "/Applications/$app.app" ] || sudo chflags -R schg "/Applications/$app.app"
+done
 # Every line also goes out at once, so that it is there even if this Mac is lost.
 tail -n +1 -f "$log" &
 trap 'sleep 1; kill '$!' 2> /dev/null || true' EXIT
 
-# The browsers of each part. Both Macs open stable Chrome and Safari. The rest is divided, so that
-# no job is longer than the other.
-if [ "$part" = rehearsal ]; then
-  steps=0,2,7,8,12,17
-  now="chrome edge-dev edge electron safari obsidian"
-elif [ "$major" -ge 27 ]; then
-  steps= now="chrome edge-dev safari obsidian"
-else
-  steps= now="chrome edge electron safari obsidian"
-fi
+# The browsers of each part. A job may take 45 minutes, so the full run is divided. What is compared
+# with each other stays in one job.
+steps=
+case $part in
+  rehearsal)
+    steps=0,2,7,8,12,17
+    older="chrome safari obsidian" now="chrome edge-dev edge electron safari obsidian" ;;
+  full-1) older="chrome safari" now="chrome safari" ;;
+  full-2)
+    older=obsidian now="edge electron obsidian"
+    [ "$major" -lt 27 ] || now="edge-dev obsidian" ;;
+  *) echo "There is no part $part."; exit 2 ;;
+esac
 
 echo "$steps" > "$work/steps"
 
@@ -52,7 +60,7 @@ npm=$!
 ) > "$work/edge-dev.log" 2>&1 &
 edge_dev=$!
 # Obsidian is free for every purpose and needs no account. The released app is used as it is.
-(
+[[ $now != *obsidian* ]] || (
   curl -fsSL --retry 3 --max-time 300 -o "$work/obsidian.dmg" \
     https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.dmg
   printf '%s  %s\n' fbe15c03e21526a54c8a770de4abbb3fa8b9771bdb8db5a6084c6b0ec50ec81c "$work/obsidian.dmg" | shasum -a 256 -c -
@@ -120,7 +128,7 @@ try() { # <code> <browser>
   port=$((port + 1))
   address="http://127.0.0.1:$port/"
   local profile=$work/profile-$port
-  local flags="\"--user-data-dir=$profile\", \"--no-first-run\", \"--no-default-browser-check\", \"--window-size=1100,800\", \"--window-position=40,60\""
+  local flags="\"--user-data-dir=$profile\", \"--no-first-run\", \"--no-default-browser-check\", \"--use-mock-keychain\", \"--window-size=1100,800\", \"--window-position=40,60\""
   arguments="[$flags, \"$address\"]"
   case $browser in
     chrome) program=$chrome ;;
@@ -139,10 +147,12 @@ try() { # <code> <browser>
   write_cases "$code" "$browser" > "$work/cases.json"
   cat > "$work/job.json" <<JSON
 {"mac": "$mac", "code": "$code", "browser": "$browser", "address": "$address", "program": "$program",
- "arguments": $arguments, "cases": "$work/cases.json", "log": "$log", "minutes": 15, "note": $note}
+ "arguments": $arguments, "cases": "$work/cases.json", "log": "$log", "minutes": 20, "note": $note}
 JSON
   python3 "$here/server.py" "$port" &
   server=$!
+  # A browser that asks too early shows an error page, and Electron never asks again.
+  for _ in $(seq 150); do nc -z 127.0.0.1 "$port" 2> /dev/null && break; sleep 0.2; done
   # A browser that does not work must not end the run of the others. The judge sees what is missing.
   # The probe is the only test in this folder.
   (cd "$tree" && PIM_WEB_LINES=$work/job.json env -u CI swift test --skip-build --no-parallel) \
@@ -152,15 +162,17 @@ JSON
   wait "$server" 2> /dev/null || true
 }
 plan() { echo "LINE {\"kind\": \"plan\", \"mac\": \"$mac\", \"code\": \"$1\", \"browser\": \"$2\"}" >> "$log"; }
-for browser in chrome safari; do plan before $browser; done
-plan reviewed chrome
+for browser in $older; do plan before "$browser"; done
+[[ $older != *chrome* ]] || plan reviewed chrome
 for browser in $now; do plan now "$browser"; done
 
-for browser in chrome safari; do try before $browser; done
-say "Build reviewed"
-place "$reviewed" before
-build
-try reviewed chrome
+for browser in $older; do try before "$browser"; done
+if [[ $older == *chrome* ]]; then
+  say "Build reviewed"
+  place "$reviewed" before
+  build
+  try reviewed chrome
+fi
 say "Build now"
 place HEAD now
 build

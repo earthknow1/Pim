@@ -13,7 +13,7 @@ jobs:
       # GitHub has few Macs, and other work waits for them too.
       max-parallel: 1
       matrix:
-        # First the rehearsal on one Mac. For the count: [macos-26, xcode-27] and [full].
+        # First the rehearsal on one Mac. For the count: [macos-26, xcode-27] and [full-1, full-2].
         # The second label is a Mac with macOS 27.
         mac: [macos-26]
         part: [rehearsal]
@@ -34,7 +34,7 @@ jobs:
       - name: Which Mac
         run: sw_vers && uname -m && sysctl -n hw.model && swift --version && node --version
       - name: The judge itself
-        run: cd experiments/web-lines && python3 -m unittest test_judge
+        run: cd experiments/web-lines && python3 -m unittest test_judge test_server
       - name: Pages, builds and browsers
         # Ends before the job does, so that the next steps can always read what was written.
         timeout-minutes: 38

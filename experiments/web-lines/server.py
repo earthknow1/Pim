@@ -6,6 +6,7 @@ The page asks for work itself, so the same way serves every browser, Safari too.
 import json
 import pathlib
 import queue
+import socketserver
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,7 +62,15 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404)
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        """Python asks for the name of the Mac here, before anybody can load a page. That can take half
+        a minute, and a browser that came too early shows an error page instead."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
-    server.daemon_threads = True
-    server.serve_forever()
+    Server(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()

@@ -191,12 +191,13 @@ lines = ["first", RAW, "last"]
 code_block = put(f"<pre>first\n{RAW}\nlast</pre>") + ";" + caret(0, 0, at=len("first\n" + RAW))
 refuse("6", "code block", code_block, lines, 1)
 
-# 7. Text boxes, typed with real keys. Undo comes from another place of the caret.
+# 7. Text boxes, typed with real keys. Undo comes from another place of the caret, and leaves the caret
+# there. So the person goes back behind the word before the second fix.
 lines = [RAW, "second", "last"]
 back = "chars(6)"
 case("7", "textarea", put("", "area"), act("type", "\n".join(lines), expect="right", right=lines),
      act("js", back, expect="same"), act("fix", expect="right", right=fixed(lines, 0), stop=("same",)),
-     act("line start", expect="same"), act("undo", expect="right", right=lines, stop=("same",)),
+     act("line start", expect="same"), act("undo", expect="right", right=lines, stop=("same",)), act("js", back, expect="same"),
      act("fix", expect="right", right=fixed(lines, 0), stop=("same",)), bang([RAW + "!", "second", "last"], [FIXED + "!", "second", "last"]),
      start=[""], browsers=EVERYWHERE, code=BOTH)
 case("7", "textarea middle", put("", "area"), act("type", f"first\n{RAW}\nlast", expect="right", right=["first", RAW, "last"]),
@@ -205,7 +206,8 @@ case("7", "textarea middle", put("", "area"), act("type", f"first\n{RAW}\nlast",
      start=[""], browsers=EVERYWHERE, code=BOTH)
 case("7", "input", put("", "input"), act("type", RAW, expect="right", right=[RAW]),
      act("fix", expect="right", right=[FIXED], stop=("same",)), act("line start", expect="same"),
-     act("undo", expect="right", right=[RAW], stop=("same",)), act("fix", expect="right", right=[FIXED], stop=("same",)),
+     act("undo", expect="right", right=[RAW], stop=("same",)), act("js", back, expect="same"),
+     act("fix", expect="right", right=[FIXED], stop=("same",)),
      bang([RAW + "!"], [FIXED + "!"]), start=[""], browsers=EVERYWHERE, code=BOTH)
 
 # 9. Empty chat boxes.
@@ -347,9 +349,11 @@ case("16", "Auto in the middle", page(*lines) + ";" + caret(1),
 # 8. The main process of the browser stops for a moment and then goes on. It answers the questions of
 # Accessibility, so this is a field that does not answer in time. Last, because it is hard on a browser.
 # The reviewed code has to end the dictation without a word, which shows that the stop reaches Pim.
+# A plain space at the end of a paragraph is not shown, and the browser drops it as soon as somebody types
+# behind it. A space that a person types there is a hard one, &nbsp;.
 words = SPOKEN.split(" ")
 grown = [" ".join(words[: i + 1]) for i in range(len(words))]
-for kind, setup in (("textarea", put("note ", "area") + ";chars(5)"), ("rich", page("first", "note ") + ";" + caret(1))):
+for kind, setup in (("textarea", put("note ", "area") + ";chars(5)"), ("rich", page("first", "note&nbsp;") + ";" + caret(1))):
     lines = ["note "] if kind == "textarea" else ["first", "note "]
     spoken = lambda text: lines[:-1] + ["note " + text]
     for name, hold, place in (("400 ms", 400, 9), ("3 s", 3000, 9), ("3 s before the end", 3000, len(grown) - 1)):
@@ -373,7 +377,7 @@ lines = ["first", "note "]
 heard = ["we", "we meet", "we meet at too", "we meet at two", "we meet at two tomorrow"]
 spoken = lambda text: ["first", "note " + text]
 for after in (0, 20, 60):
-    case("8", f"rich correction, 3 s after {after} ms", page(*lines) + ";" + caret(1),
+    case("8", f"rich correction, 3 s after {after} ms", page("first", "note&nbsp;") + ";" + caret(1),
          act("dictate", heard[:3] + [{"hold": 3000, "after": after}] + heard[3:], expect="right",
              right=spoken(heard[-1]), stop=("same",), parts=[spoken(text) for text in heard[:-1]]),
          act("undo dictation", expect="right", right=lines), start=lines, browsers=["chrome", "edge-dev"])
@@ -385,6 +389,9 @@ NOTE = [
     ("middle", ["first", RAW, "last"], ["down", "line end"], 1, "same"),
     ("whole line", ["first", RAW, "last"], ["down", "line end", "select to line start"], 1, "same"),
     ("into the next line", ["first", RAW, "last"], ["down", "line start", "select down"], 1, "same"),
+    # The first fix after the start and a later one can differ, and so can the only line and the last one.
+    ("only line", [RAW], ["line end"], 0, "right"),
+    ("last again", ["first", RAW], ["down", "line end"], 1, "right"),
 ]
 for name, lines, keys, line, expect in NOTE:
     right = fixed(lines, line)
@@ -392,8 +399,9 @@ for name, lines, keys, line, expect in NOTE:
     acts = [act("fix", expect=expect, right=right, reason="line" if expect == "same" else None)]
     if "select" not in keys[-1]:
         acts.append(bang(add(lines), add(right)))
-    case("12", f"Obsidian {name}", "\n".join(lines), *acts, start=lines, browsers=["obsidian"],
-         setup=[["key", key] for key in keys], control=expect == "right")
+    case("12", f"Obsidian {name}", "\n".join(lines), *acts, start=lines, browsers=["obsidian"], code=BOTH,
+         setup=[["key", key] for key in keys], control=name == "last")
+
 
 def ways():
     """The cases as the probe gets them, without the marks."""

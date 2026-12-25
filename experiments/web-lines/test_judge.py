@@ -56,9 +56,9 @@ def harm_of(name):
     start = BY_ID[name]["start"]
     if name.startswith("8-"):
         return ["silent", "right"]
-    if name.startswith("2-first"):
-        return ["right", [cases.FIXED, "!" + start[1]]]
     at = start.index(cases.RAW)
+    if name == "17-above another item":
+        return ["same", [*start[:at], "!" + start[at + 1], *start[at + 2 :]]]
     joined = [*start[:at], cases.FIXED + start[at + 1], *start[at + 2 :]]
     return [joined, [*joined[:-1], joined[-1] + "!"]]
 
@@ -217,13 +217,13 @@ class Judge(unittest.TestCase):
         ):
             self.assertEqual(judge.Lines(html).found, lines, html)
 
-    def log(self, folder, name, skip=(), change=lambda code, browser, case, outcomes: outcomes, plan=(), lines=None, only=None):
+    def log(self, folder, name, skip=(), change=lambda code, browser, case, outcomes: outcomes, plan=(), lines=None, only=None, versions={}):
         """The log of a whole run in which everything is as marked and the old code does its harm."""
         text = []
         places = [("before", "chrome"), ("reviewed", "chrome"), ("now", "chrome"), ("before", "safari"), ("now", "safari")]
         for code, browser in only or places:
             place = {"mac": "m", "code": code, "browser": browser}
-            text.append({"kind": "browser", "version": "1", **place})
+            text.append({"kind": "browser", "version": versions.get((code, browser), "1"), **place})
             for case in cases.cases:
                 if browser not in case["browsers"] or code not in case["code"] or case["id"] in skip:
                     continue
@@ -259,13 +259,33 @@ class Judge(unittest.TestCase):
         self.assertIn("Part 1 on m: confirmed.", text)
         self.assertIn("The writer for every line on m: confirmed.", text)
 
+    def test_two_jobs_of_one_mac(self):
+        with tempfile.TemporaryDirectory() as folder:
+            older = [("before", "chrome"), ("reviewed", "chrome"), ("before", "safari")]
+            logs = [
+                self.log(folder, "full-1", only=[*older, ("now", "chrome"), ("now", "safari")]),
+                self.log(folder, "full-2", only=[("before", "obsidian"), ("now", "obsidian"), ("now", "edge")]),
+            ]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(judge.main(logs), 0, out.getvalue())
+            self.assertIn("| m | now | obsidian 1 | 12 | passed |", out.getvalue())
+            self.assertIn("Part 1 on m: confirmed.", out.getvalue())
+
     def test_a_run_without_red_shows_nothing(self):
-        for name in ("2-middle p", "2-first p", "17-above a line", "8-rich dictate, 3 s"):
+        for name in ("2-middle p", "17-above a line", "17-above another item", "8-rich dictate, 3 s"):
             # Another harm is not the one that was looked for.
             for other in (["same", "same"], [["something", "else", "entirely"], "same"]):
                 code, text = self.run_all(change=lambda c, b, case, o: other if c != "now" and case["id"] == name else o)
                 self.assertEqual(code, 4)
                 self.assertIn("NO, so this run shows nothing", text)
+
+    def test_the_older_code_in_another_version_of_the_browser(self):
+        for browser in ("chrome", "safari"):
+            code, text = self.run_all(versions={("before", browser): "0.9"})
+            self.assertEqual(code, 4)
+            self.assertIn(f"{browser} on m changed its version during the run: 0.9, 1.", text)
+            self.assertIn(f"Part 1 on m: NOT confirmed: {browser} of two versions.", text)
+            self.assertIn(f"The writer for every line on m: NOT confirmed: {browser} of two versions.", text)
 
     def test_a_missing_case_or_browser_is_no_pass(self):
         self.assertEqual(self.run_all(skip={"3-rule"})[0], 4)

@@ -290,13 +290,14 @@ def joins(case, acts):
     return False
 
 
-def types_below(case, acts):
-    """The next letter stands at the start of the next line."""
+def takes_along(case, acts):
+    """The word stands there as before, but it is selected together with the break below it. The next
+    letter takes both away."""
     for mark, line in zip(case["acts"], acts):
         was, came = lines(line["before"]), lines(line["after"])
-        at = next((i for i, text in enumerate(was) if text.endswith(cases.FIXED)), None)
-        if mark.get("bang") and at is not None:
-            return came == [*was[: at + 1], *("!" + text for text in was[at + 1 : at + 2]), *was[at + 2 :]]
+        if mark.get("bang") and cases.RAW in was[:-1]:
+            at = was.index(cases.RAW)
+            return came == [*was[:at], "!" + was[at + 1], *was[at + 2 :]]
     return False
 
 
@@ -309,8 +310,9 @@ def ends_in_silence(case, acts):
 
 RED = [
     ("before", "joins two lines", joins, ["2-middle p", "2-middle div"]),
-    ("before", "leaves the caret in the next line", types_below, ["2-first p", "2-first div"]),
-    ("reviewed", "joins two lines of a list", joins, ["17-above an empty line", "17-above a line", "17-above another item"]),
+    ("before", "selects the break along", takes_along, ["17-above another item"]),
+    ("reviewed", "joins two lines of a list", joins, ["17-above an empty line", "17-above a line"]),
+    ("reviewed", "selects the break along", takes_along, ["17-above another item"]),
     ("reviewed", "ends a dictation without a word", ends_in_silence, ["8-textarea dictate, 3 s", "8-rich dictate, 3 s"]),
 ]
 
@@ -324,6 +326,15 @@ def red_first(run, mac):
             acts = lambda c: [line for line in run.found.get((mac, code, "chrome", c["id"]), []) if line["kind"] == "act"]
             answers.append((code, harm, all(shows(c, acts(c)) for c in own)))
     return answers
+
+
+def two_versions(run, mac):
+    """The browsers that brought a new version of themselves along between two versions of the code."""
+    found = collections.defaultdict(set)
+    for (own_mac, _, browser), version in run.versions.items():
+        if own_mac == mac and version not in ("unknown", "did not start"):
+            found[browser].add(version)
+    return {browser: sorted(versions) for browser, versions in found.items() if len(versions) > 1}
 
 
 def same_as_before(run, mac):
@@ -421,7 +432,10 @@ def main(arguments):
             shown[code, harm] = shown[code, harm] or is_red and counts_anew(first, second, (mac, code, "chrome"))
         for (code, harm), is_red in shown.items():
             print(f"Red first on {mac}: the code \"{code}\" {harm}: {'yes' if is_red else 'NO, so this run shows nothing about it'}.")
-        good = good and all(shown.values())
+        changed = {**two_versions(first, mac), **(two_versions(second, mac) if second else {})}
+        for browser, versions in changed.items():
+            print(f"{browser} on {mac} changed its version during the run: {', '.join(versions)}.")
+        good = good and all(shown.values()) and not changed
         if part is not None:
             continue
         compared, different, missing = same_as_before(first, mac)
@@ -435,6 +449,7 @@ def main(arguments):
         for what, wanted in (("Part 1", PART_1), ("The writer for every line", ["16"])):
             left = [f"{browser} {step} {steps[step][0]}" for browser, steps in own.items() for step in wanted if step in steps and steps[step][0] != "passed"]
             left += ["red first"] * (not all(shown.values())) + ["step 13"] * (what == "Part 1" and not is_same)
+            left += [f"{browser} of two versions" for browser in changed]
             print(f"{what} on {mac}: {'confirmed' if not left else 'NOT confirmed: ' + ', '.join(left)}.")
     return 0 if good else 4
 

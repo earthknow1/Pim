@@ -164,7 +164,7 @@ final class Log: @unchecked Sendable {
 
 // MARK: The browser
 
-/// The browser as a process, with a clean profile and without a switch for Accessibility.
+/// The browser as a process, with a clean profile. No argument switches Accessibility on.
 @MainActor final class Browser {
   private let job: Job
   private let process = Process()
@@ -202,6 +202,22 @@ final class Log: @unchecked Sendable {
 
   var isInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
   var front: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nothing" }
+
+  /// What is on the screen while a browser does not come up. A question of macOS has an owner too.
+  var scene: String {
+    let windows =
+      CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    let owners = Set(windows.compactMap { $0[kCGWindowOwnerName as String] as? String }).sorted()
+    return "it runs: \(kill(pid, 0) == 0), in front: \(front), windows of \(owners)"
+  }
+
+  /// Pim switches Accessibility on only in browsers that it knows by name, and Edge Dev is not one
+  /// of them. This asks in the way in which Pim asks Edge.
+  func showTree() {
+    guard job.browser == "edge-dev" else { return }
+    AXUIElementSetAttributeValue(
+      AXUIElementCreateApplication(pid), "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+  }
 
   /// Returns what helped. macOS can refuse a program that is not in front itself when it asks for
   /// another one, but a click always counts.
@@ -363,6 +379,9 @@ extension AXUIElement {
   private(set) var session: CommandSession!
   let voice: VoiceSession
   private(set) var notices: [Notice] = []
+  /// How each command ended, and what the field reported meanwhile. Only for the record.
+  private(set) var ended: [[String: Any]] = []
+  private(set) var reports: [(name: String, at: Double)] = []
   /// An answer that Pim shows and does not write.
   private(set) var card: String?
   private let answers = Answers()
@@ -381,8 +400,15 @@ extension AXUIElement {
       prepareTarget: { await field.warmFocusAsync() },
       clearWarmedFocus: { field.clearWarmedFocus() },
       target: { Self.target($0, in: field) }, resultMode: { _ in .replaceWhenPossible },
-      emit: { [weak self] in self?.show($0) })
+      emit: { [weak self] in self?.show($0) },
+      diagnose: { [weak self] event in
+        self?.ended.append([
+          "status": event.status ?? "-", "method": event.method ?? "-",
+          "ms": event.milliseconds ?? -1,
+        ])
+      })
     field.onFocusChange = { [weak self] in
+      self?.report("focus")
       FocusedElement.withInputBudget {
         self?.session.focusChanged()
         _ = self?.field.context
@@ -390,9 +416,11 @@ extension AXUIElement {
       }
     }
     field.onTextChange = { [weak self] in
+      self?.report("selection")
       FocusedElement.withInputBudget { self?.session.textDidChange() }
     }
     field.onValueChange = { [weak self] in
+      self?.report("value")
       FocusedElement.withInputBudget { self?.session.textDidChange(valueChanged: true) }
     }
     timer = .scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
@@ -453,13 +481,19 @@ extension AXUIElement {
     }
   }
 
+  private func report(_ name: String) {
+    if reports.count < 60 { reports.append((name, Machine.tick)) }
+  }
+
   private func hideNotice() {
     guard let last = notices.indices.last, notices[last].gone == nil else { return }
     notices[last].gone = Machine.tick
   }
 
   var isShowingNotice: Bool { notices.last.map { $0.gone == nil } ?? false }
-  func forgetNotices() { (notices, card) = (notices.filter { $0.gone == nil }, nil) }
+  func forgetNotices() {
+    (notices, card, ended, reports) = (notices.filter { $0.gone == nil }, nil, [], [])
+  }
 
   func fix() async { await session.handle(.layout, invocation: .shortcut).value }
   func undo() async { await session.handle(.undo, invocation: .shortcut).value }
@@ -584,32 +618,40 @@ extension AXUIElement {
 
   /// The first field takes a while: the browser builds its tree only when somebody asks.
   private func open() async throws {
+    let started = Machine.tick
+    var reached: [String] = []
+    func note(_ step: String) { reached.append("\(step) \(Int(Machine.tick - started))") }
     if job.note == nil {
       let answers = await wait(90_000) { (try? await text.run("1")) != nil }
-      guard answers else { throw Trouble("the page did not answer") }
+      guard answers else { throw Trouble("the page did not answer, \(browser.scene)") }
     } else {
       await pause(8_000)
     }
+    note("page")
+    browser.showTree()
     let front = try await browser.bringToFront()
+    note("front")
     await pause(500)
     // The keys go to the address bar until somebody clicks into the page.
     await browser.click()
     await pause(300)
     let keyboard = try await takeKeyboard()
+    note("keyboard")
     if job.note == nil { try await text.run("put('<p>warm</p>');caret([0],'end')") }
     let field = AccessibilityText()
     let isThere = await wait(30_000) {
       await field.warmFocusAsync()
       return field.context != nil
     }
+    note("field")
     let agent = job.note == nil ? try await text.run("navigator.userAgent") : "-"
     log.write([
       "kind": "browser", "browser": job.browser, "version": browser.version, "agent": agent,
       "macOS": ProcessInfo.processInfo.operatingSystemVersionString, "field": isThere,
       "layouts": [KeyboardLayout.english, .thai].map { Keyboard.sourceID(for: $0) },
-      "cameToFrontBy": front, "keyboardBy": keyboard,
+      "cameToFrontBy": front, "keyboardBy": keyboard, "reached": reached,
     ])
-    guard isThere else { throw Trouble("Accessibility shows no field") }
+    guard isThere else { throw Trouble("Accessibility shows no field, \(browser.scene)") }
   }
 
   /// Returns what helped. The front alone does not say that the page gets the keys. The page knows.
@@ -673,6 +715,8 @@ extension AXUIElement {
       line["clipboard"] = [clipboard, board.string(forType: .string) ?? ""]
       line["card"] = pim.card ?? NSNull()
       line["keyboard"] = Keyboard.currentID ?? "-"
+      line["ended"] = pim.ended
+      line["reports"] = pim.reports.map { "\($0.name) \(Int($0.at - started))" }
       line["notices"] = pim.notices.map {
         [
           "text": $0.text, "at": Int($0.at - started),

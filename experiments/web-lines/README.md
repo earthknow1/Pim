@@ -29,7 +29,7 @@ No account, no other website and no text of a person is part of it.
 
 | Code | What it is | Where it runs |
 |---|---|---|
-| `before` | without any check of the lines | stable Chrome, Safari |
+| `before` | without any check of the lines | stable Chrome, Safari, Obsidian |
 | `reviewed` | with the check, and with two mistakes that a reader found: lists, and a dictation that ends without a word | stable Chrome, steps 8 and 17 |
 | `now` | this branch | all |
 
@@ -38,6 +38,8 @@ No account, no other website and no text of a person is part of it.
 | macOS 26 | Chrome, Edge, Electron, Safari, Obsidian |
 | macOS 27 | Chrome, Edge Dev with Chromium 161, Safari, Obsidian |
 
+The full run has two jobs on each Mac: `full-1` for Chrome and Safari with the older code, `full-2` for the others.
+`judge.py <log of full-1> <log of full-2>` reads them together, and only that decides.
 Edge and Electron repeat only the steps that decide. The downloads have a fixed version and a sum that is checked.
 
 ## The marks
@@ -77,12 +79,12 @@ The rule asks only Chromium. In Safari a fix in any line is right too, and count
 | 4 | Dictation above, below and between pictures and rules, and above a signature | does not start and says why | |
 | 5 | The whole middle line selected, and a selection that reaches into the next line. A fix, and an answer of AI | refuses. An answer is shown and not written | |
 | 6 | A word in the middle of a list, behind bold text, beside lines of one letter, Thai marks, an emoji, in a code block | refuses | |
-| 7 | Text boxes, typed with real keys. The Undo comes from another place | fixes, one Undo | a refusal |
+| 7 | Text boxes, typed with real keys. The Undo comes from another place, and the caret goes back behind the word before the second fix | fixes, one Undo | a refusal |
 | 8 | The main process of the browser stands still for 400 ms or 3 s, during a dictation or a fix. Also while a dictation corrects a word that it has written | writes all, or ends and says so | nothing written, an end without a word |
 | 9 | Empty chat boxes in five shapes. Dictation, and a typed word that is fixed | writes, fixes | a refusal, except in the box with a hidden character |
 | 10 | An emoji as a picture, a picture above, a `<br>` behind the text | only measured | a notice about a line below that is not there |
 | 11 | Auto, typed with real keys, above a signature and in the last line | above a signature: refuses once, for at least 1.9 s of notice, also with a second word soon after. Last line: fixes | two notices or a shorter one. Last line: a refusal |
-| 12 | Obsidian: last, first and middle line, and two selections. The text is read from the note file | last line: fixes. Others: refuses | |
+| 12 | Obsidian: last, first, middle and only line, two selections, and the last line once more. The text is read from the note file | last and only line: fixes. Others: refuses | |
 | 13 | Safari: each text after each act is the same as with the code from before | no difference | |
 | 14 | The caret stands in the field between two lines | leaves the text alone and says something | |
 | 15 | 150 lines, text behind the editor, and two editors that redraw all the time | last line: fixes. Middle line: refuses | |
@@ -93,8 +95,9 @@ The rule asks only Chromium. In Safari a fix in any line is right too, and count
 | 20 | A hidden picture and an empty box below the last line | only measured. This gap is known | |
 
 **Red first.**
-In stable Chrome on the same Mac, the code `before` has to join two lines in step 2 and leave the caret in the next one.
-The code `reviewed` has to join two lines in each of the three lists of step 17, and to end both dictations "3 s" of step 8 early and without a word.
+In the same version of stable Chrome on the same Mac, the code `before` has to join two lines in the middle line of step 2.
+The code `reviewed` has to join two lines in the lists "above an empty line" and "above a line" of step 17, and to end both dictations "3 s" of step 8 early and without a word.
+In the list "above another item" both have to leave the word selected together with the break below it, so that the next letter takes both away.
 Only exactly this harm counts here, not any other one.
 Without it, the run shows nothing about these mistakes.
 
@@ -140,12 +143,13 @@ After a repair of Pim a new count begins from zero, with a new commit. The resul
 - Pim runs inside a test, with the real field, commands and dictation, but without its event tap, its panels and the shortcut. The test calls what the shortcut calls.
 - The words of a dictation come from a list and not from a microphone.
 - Keys and clicks are posted events.
+- Pim switches Accessibility on only in browsers that it knows by name, and Edge Dev is not one of them. There the probe does it, in the way in which Pim does it for Edge.
 - The questions of the rule are asked once more before each act, for the record. That costs the browser a few milliseconds more than in the app.
 - Obsidian is free for all purposes and needs no account. The released app is started as it is, with a folder of its own, and only keys go into it. This is our reading of its licence. To leave it out, take its name from `run.sh`.
 
 ## Changes after the first commit
 
-All before any run, so no number was known.
+These were made before any run, so no number was known.
 
 - **Keyboard.** The probe brings a browser to the front with a click if macOS does not do it when asked, asks the page itself whether it has the keyboard, and writes down which other program was in front during an act. An act without the keyboard that changed nothing is "not answered". Before, it would have counted as harm or as a stop. No text that changed is judged in another way. What helped the browser to the front is in the log, in its line "browser".
 
@@ -162,3 +166,32 @@ No mark became easier.
 - **Jobs that are cut off.** Each line goes out at once, and a step of its own reads and saves them in any case. Before, a job that ran out of time showed nothing, and could have run again.
 - **Which run counts** says more now. Before, only a browser that did not start or failed its control could run again, and nothing said what happens to the harm of its first run. Now one open case is enough for a second run, because one case without an answer already keeps its step from passing. In return harm and stops of both runs stay, there is no third run, and the judge itself puts the two together.
 - **The rehearsal** has step 8 too, because stopping the browser is the riskiest part of the setup.
+
+## The rehearsal, and what changed after it
+
+Commit `ca181b2`, macOS 26.7.3 on GitHub, run 51822076779, 26 December 2026. It does not count.
+
+In Chrome 159, `now` was as marked in every case of steps 0, 2 and 17. `before` and `reviewed` joined two lines in the same places, and in step 8 a dictation that was stopped in the middle of a correction ended with its notice.
+Safari did in steps 0 and 2 what it did with `before`.
+
+Each harm or stop for `now`, and where it came from:
+
+- **Step 7, Chrome and Safari.** The case pressed Undo with the caret at the start of the line, and then wanted a second fix. Pim leaves the caret where the person has put it, so there was no word in front of it. `before` does the same. The case now goes back behind the word first. A second fix is still asked for.
+- **Step 8, six dictations, "note please" became "noteplease".** The page held a plain space at the end of a paragraph. The browser does not show it and drops it when anybody types behind it, also without Pim. `test_pages.py` now types a letter in each page and found these six. They now hold the space that a browser writes when a person types one.
+- **Step 12, the last line in Obsidian.** Pim worked for 1.7 s, changed nothing and said nothing. This is not explained. It may be Pim's own fault, so the mark stays as it was.
+
+What did not run, and why:
+
+- **Edge and Electron did not show the page, Chrome and Safari needed up to a minute.** Python asks for the name of the Mac before a server listens. A slow answer keeps the page away, and Electron does not ask twice. A lookup of 6 s did this in a small test, but the time on GitHub's Mac was not measured. The server does not ask any more, and `run.sh` waits for it.
+- **Edge Dev showed no field**, because Pim does not switch Accessibility on there. See "Known limits".
+
+Changes:
+
+- **Red first.** Two of its sentences were wrong guesses about the older code, and are replaced by what it does. This is the only change of a mark. Nothing that `now` has to do became easier.
+  - `before` was expected to leave the caret in the next line after a fix in a first line. In Chrome 159 the word was right there, and so was the next letter. So this run does not show that the refusal in a first line prevents anything.
+  - `reviewed` was expected to join lines in the third list of step 17. It did another harm there, which is now named, and `before` has to show it too.
+- **One version of the browser.** Chrome updated itself between `before` and `reviewed`. The programs are locked now, and the judge confirms nothing if one browser had two versions.
+- **Obsidian** also runs with `before`, and has two more cases that should be fixed.
+- **The record** has how each command ended, what the field reported meanwhile, the time of each step of the start, and what was on the screen if a browser did not come up.
+- **Chromium** does not ask for the keychain of the Mac, so no question of macOS can stand in front of the page.
+- **Two jobs for each Mac** in the full run, because one would have needed about 38 minutes, which is all it has.

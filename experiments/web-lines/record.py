@@ -12,6 +12,10 @@ import cases
 import judge
 
 
+def ending(line):
+    return "; ".join(f"{e['status']} by {e['method']} after {e['ms']} ms" for e in line.get("ended", []))
+
+
 def main(paths):
     acts, times, equal = [], collections.defaultdict(list), collections.Counter()
     for line in judge.entries(paths):
@@ -25,8 +29,8 @@ def main(paths):
     for place, own in sorted(times.items()):
         slowest = max(own)
         print(f"| {' | '.join(place)} | {len(own)} | {sum(ms for ms, _ in own) / 1000:.0f} | {slowest[1]}, {slowest[0] / 1000:.1f} s |")
-    print("\n| Mac | Browser | Case | Act | Rule | ms | Questions | Count and range | Before | After | Notices |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|")
+    print("\n| Mac | Browser | Case | Act | Rule | ms | Questions | Count and range | Before | After | Notices | Ended |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for line in acts:
         rule = line["rule"]
         if not isinstance(rule, dict):
@@ -39,7 +43,7 @@ def main(paths):
             rule["answer"] + ("" if rule["again"] == rule["answer"] else f", with a log {rule['again']}"),
             f"{rule['ms']:.0f}", str(rule["asked"]), f"{tree.get('count')} {tree.get('range')}",
             str(judge.lines(line["before"])[-9:]), str(judge.lines(line["after"])[-9:]),
-            str([n["text"] for n in line["notices"]]),
+            str([n["text"] for n in line["notices"]]), ending(line),
         ]
         print("| " + " | ".join(c.replace("|", "/") for c in cells) + " |")
     print("\nTwo answers about the element at the caret (equal, way up ends at the field):")
@@ -50,6 +54,11 @@ def main(paths):
         away = judge.keyboard_away(line)
         if away or line["elsewhere"]:
             print(f"  {line['mac']} {line['code']} {line['browser']}, {line['case']}, {line['do']}: {away}, Pim {line['elsewhere']}")
+    print("\nActs of Pim that changed nothing and said nothing, how they ended and what the field reported:")
+    for line in acts:
+        is_pims = line["do"] not in judge.SILENT
+        if is_pims and not line["notices"] and judge.lines(line["before"]) == judge.lines(line["after"]):
+            print(f"  {line['mac']} {line['code']} {line['browser']}, {line['case']}, {line['do']}: {ending(line)}, {line.get('reports')}")
     print("\nThe questions of the first act of each case:")
     seen = set()
     for line in acts:

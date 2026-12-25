@@ -53,12 +53,15 @@ def main(chrome):
                     print(f"{case['id']}: starts with {found}, not {case['start']}")
                 last = case["acts"][-1]
                 typed_before = any(a["do"] in ("type", "js", "auto") for a in case["acts"][:-1])
-                if last.get("bang") and not typed_before and not case["setup"]:
-                    run("doc().execCommand('insertText', false, '!')")
-                    typed = judge.lines(run("state()"))
-                    if typed != last["same"]:
-                        bad += 1
-                        print(f"{case['id']}: typed {typed}, not {last['same']}, at {state['selection']}")
+                if typed_before or case["setup"]:
+                    continue
+                run("doc().execCommand('insertText', false, '!')")
+                typed = judge.lines(run("state()"))
+                # A space that the browser does not show is gone as soon as somebody types behind it.
+                is_only_more = "\n".join(typed).replace("!", "", 1) == "\n".join(case["start"])
+                if not is_only_more or last.get("bang") and typed != last["same"]:
+                    bad += 1
+                    print(f"{case['id']}: typed {typed}, from {case['start']}, at {state['selection']}")
         finally:
             browser.terminate()
             browser.wait()
