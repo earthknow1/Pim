@@ -337,13 +337,10 @@ struct TextReplacement {
   /// Warms Electron's AX tree asynchronously before preflight without blocking the main thread.
   public func warmFocusAsync() async {
     warmedFocus = nil
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
-      let app = NSWorkspace.shared.frontmostApplication
+    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let pid = KeyboardFocus.pid
     else { return }
-    let pid = app.processIdentifier
     guard let element = await FocusedElement.ofAsync(pid: pid), !Task.isCancelled,
-      AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
-      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+      AXIsProcessTrusted(), !IsSecureEventInputEnabled(), KeyboardFocus.pid == pid
     else { return }
     warmedFocus = (pid, element, .now)
   }
@@ -398,7 +395,7 @@ struct TextReplacement {
     warmedFocus = nil
     guard AXIsProcessTrusted() else { return (false, nil, false) }
     guard !IsSecureEventInputEnabled() else { return (true, nil, false) }
-    guard let app = NSWorkspace.shared.frontmostApplication else { return (false, nil, false) }
+    guard let app = KeyboardFocus.app else { return (false, nil, false) }
     let recent = warm.flatMap { cache in
       cache.pid == app.processIdentifier
         && ContinuousClock.now < cache.at.advanced(by: .milliseconds(100)) ? cache.element : nil
@@ -518,6 +515,8 @@ struct TextReplacement {
       let sameUnprotectedApp =
         AXIsProcessTrusted() && !IsSecureEventInputEnabled()
         && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !secure
+      // The field is still there while a panel has the keyboard, and so is its Undo.
+      if sameUnprotectedApp, KeyboardFocus.isElsewhere { return nil }
       if Self.shouldForgetFocus(sameUnprotectedApp: sameUnprotectedApp) {
         // A synchronous focus notification would cancel the command before it can fall back.
         forget()
@@ -708,8 +707,7 @@ struct TextReplacement {
     includeText: Bool = false, matching original: DragSelection? = nil,
     dragEndpoints: (CGPoint, CGPoint)? = nil
   ) -> AISelectionAccess {
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
-      let app = NSWorkspace.shared.frontmostApplication
+    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let app = KeyboardFocus.app
     else { return .init() }
     let pid = app.processIdentifier
     let application = AXUIElementCreateApplication(pid)
@@ -724,10 +722,7 @@ struct TextReplacement {
       application: application, focused: focused, window: focusedWindow,
       field: { self.textField(prefetched: (app, $0)) },
       parent: { self.relatedElement(kAXParentAttribute, of: $0) },
-      active: {
-        !IsSecureEventInputEnabled()
-          && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-      },
+      active: { !IsSecureEventInputEnabled() && KeyboardFocus.pid == pid },
       rangeBounds: selectionBounds, readRange: readRaw)
     return aiSelection(
       in: query, includeText: includeText, matching: original, dragEndpoints: dragEndpoints)
@@ -1145,7 +1140,7 @@ struct TextReplacement {
     prefetched: (NSRunningApplication, AXUIElement)? = nil, includingCount: Bool = false
   ) -> Field? {
     guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
-      let app = prefetched?.0 ?? NSWorkspace.shared.frontmostApplication,
+      let app = prefetched?.0 ?? KeyboardFocus.app,
       let target = prefetched?.1 ?? FocusedElement.of(pid: app.processIdentifier)
     else { return nil }
     var raw: CFArray?
@@ -1227,7 +1222,7 @@ struct TextReplacement {
 
   private func element(in origin: UUID) -> AXUIElement? {
     guard self.origin == origin, let element, !IsSecureEventInputEnabled(),
-      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+      KeyboardFocus.pid == pid
     else { return nil }
     return element
   }
@@ -1329,8 +1324,7 @@ struct TextReplacement {
         evidence.permitsKeyboardPost(
           secureInput: IsSecureEventInputEnabled(), origin: self.origin,
           expectedOrigin: snapshot.context.origin,
-          foregroundPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-          destination: destination)
+          foregroundPID: KeyboardFocus.pid, destination: destination)
       else { return false }
       event.postToPid(destination)
       return true

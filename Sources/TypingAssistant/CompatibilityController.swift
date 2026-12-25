@@ -6,7 +6,8 @@ import TypingAssistantCore
 @MainActor struct ReplacementEnvironment {
   var processTrusted: () -> Bool = { AXIsProcessTrusted() }
   var secureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
-  var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+  /// Nil while a panel of another app has the keyboard, although macOS still names a front app.
+  var frontmostPID: () -> pid_t? = { KeyboardFocus.pid }
   var focusedElement: (pid_t) -> AXUIElement? = { FocusedElement.of(pid: $0) }
   var focusedWindow: (pid_t) -> AXUIElement? = { pid in
     let app = AXUIElementCreateApplication(pid)

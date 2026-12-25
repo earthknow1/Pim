@@ -79,6 +79,8 @@ public enum CommandStatus: String, Error, Sendable {
   case undoTextChanged
   /// The focused text field hides its Insertion point and Selection, so no write method can work.
   case noInsertionPoint
+  /// A panel of another app, such as Spotlight, has the keyboard in front of the text.
+  case keyboardElsewhere
   /// The write was sent but the field never showed the result within the readback deadline.
   case unverified
   case noSmartFix

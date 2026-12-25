@@ -1307,6 +1307,24 @@ func sessionUndoCancelsAIImmediately(action: ShortcutAction) async throws {
   #expect(term.statuses.last == CommandStatus.noInsertionPoint.message)
 }
 
+/// Spotlight over a document. Everything Pim could reach belongs to the document behind.
+@Test(arguments: [ShortcutAction.layout, .undo, .translation, .rewrite]) @MainActor
+func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async throws {
+  let h = SessionHarness("behind l;ylfu") { _, _, _ in "an answer" }
+  defer { h.close() }
+  await h.perform(.layout)
+  try #require(h.text == "behind สวัสดี" && h.commands.hasUndo)
+  h.blocked = .keyboardElsewhere
+  h.clipboard.fallbackSelection = "l;ylfu"
+  await h.perform(action)
+  #expect(h.text == "behind สวัสดี")
+  #expect(h.clipboard.copies == 0 && h.aiResult == nil && h.quickActions == nil)
+  #expect(h.notice == CommandStatus.keyboardElsewhere.message)
+  h.blocked = nil
+  await h.perform(.undo)
+  #expect(h.text == "behind l;ylfu")
+}
+
 /// A terminal can expose its output as selected text, but writes land at the prompt.
 @Test(
   arguments: [
@@ -2013,7 +2031,8 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
   defer { restore() }
   let failures: [CommandStatus] = [
     .unavailable, .noSelection, .nothingToConvert, .unconvertibleSelection, .noInsertionPoint,
-    .stale, .failed, .undeterminedLanguage, .translationUnsupported, .translationMismatch,
+    .keyboardElsewhere, .stale, .failed, .undeterminedLanguage, .translationUnsupported,
+    .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
     .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified,
   ]
