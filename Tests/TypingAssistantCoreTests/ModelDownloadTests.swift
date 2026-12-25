@@ -671,6 +671,24 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
     }
   }
 
+  @Test @MainActor func oneClickRemovesFinishedAndUnfinishedVoiceFiles() async throws {
+    try await withServer { index, _ in
+      index == 0
+        ? .init(body: syntheticModel(50_000, seed: 3)) : .init(body: body, cut: 200_000)
+    } test: { server, root in
+      let trashed = OSAllocatedUnfairLock(initialState: [String]())
+      let assets = voiceAssets(root, server.url.deletingLastPathComponent()) { item in
+        trashed.withLock { $0.append(item.lastPathComponent) }
+        try FileManager.default.removeItem(at: item)
+      }
+      await assets.prepare().value
+      try #require(files(root) == ["Partial-model.safetensors", "tokenizer.json"])
+      try await assets.remove()
+      #expect(files(root) == [] && assets.status == .notInstalled)
+      #expect(trashed.withLock { $0.count } == 2)
+    }
+  }
+
   @Test @MainActor func voiceDownloadContinuesCancelsAndRemovesLikeAModel() async throws {
     try await withServer { index, request in
       let tokenizer = request.path == "/tokenizer.json"

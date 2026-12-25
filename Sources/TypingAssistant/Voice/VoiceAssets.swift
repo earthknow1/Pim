@@ -214,7 +214,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
   func endUse() { users -= 1 }
 
   func remove() async throws {
-    guard !isBusy, let root = ModelFileStamp(directory), safeDirectory else {
+    guard !isBusy, safeDirectory else {
       throw VoiceSpeechError.modelUnavailable
     }
     isRemoving = true
@@ -226,6 +226,8 @@ enum VoiceAssetStatus: Sendable, Equatable {
       status = .notInstalled
       return refresh()
     }
+    // Moving the partial files changed the folder, so its stamp is only taken now.
+    let root = ModelFileStamp(directory)
     var verified: [(url: URL, stamp: ModelFileStamp)] = []
     do {
       for asset in files {
@@ -234,7 +236,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
         verified.append((url, try await asset.verify(url)))
       }
       try Task.checkCancellation()
-      guard !verified.isEmpty, safeDirectory, ModelFileStamp(directory) == root,
+      guard !verified.isEmpty, safeDirectory, root != nil, ModelFileStamp(directory) == root,
         verified.allSatisfy({ ModelFileStamp($0.url) == $0.stamp })
       else { throw VoiceSpeechError.modelUnavailable }
     } catch {
