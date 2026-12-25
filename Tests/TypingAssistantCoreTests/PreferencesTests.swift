@@ -24,13 +24,34 @@ import os
 }
 
 /// Restores the Settings keys a test changed, including keys absent before the test.
+/// A key that the test changed without naming it here would change every later test.
 @MainActor func preserveDefaults(_ keys: [String]) -> @MainActor () -> Void {
   let defaults = UserDefaults.standard
+  let before = defaults.dictionaryRepresentation()
   let saved = keys.map { defaults.object(forKey: $0) }
   return {
     for (key, value) in zip(keys, saved) {
       if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
+    let after = defaults.dictionaryRepresentation()
+    for key in Set(before.keys).union(after.keys).sorted()
+    where before[key] as? NSObject != after[key] as? NSObject
+      && !["NS", "Apple", "com.apple."].contains(where: { key.hasPrefix($0) })
+    {
+      Issue.record("This test also changes \(key). Add it to preserveDefaults.")
+    }
+  }
+}
+
+@Test @MainActor func aSettingThatATestForgetsToRestoreIsReported() {
+  let key = "forgotten.\(UUID().uuidString)"
+  defer { UserDefaults.standard.removeObject(forKey: key) }
+  withKnownIssue {
+    let restore = preserveDefaults(["appLanguage"])
+    UserDefaults.standard.set(true, forKey: key)
+    restore()
+  } matching: {
+    $0.comments.contains { $0.rawValue.contains(key) }
   }
 }
 
