@@ -37,8 +37,7 @@ sh scripts/test-local.sh
 This runs the rules for code, documents and workflows, `cargo fmt`, `clippy`, the Rust tests, the tests against the real language models, and a small C program that calls the engine the way Swift does.
 On a Mac it also checks the rules for Swift and its formatting, which needs Xcode. Without Xcode, use `sh scripts/test-rust.sh` instead.
 It does not open windows, launch Pim or touch your settings.
-On Linux a successful run ends with `C ABI smoke passed`.
-On a Mac more checks follow that line, so go by the exit status: `echo $?` prints `0`.
+A successful run ends with `C ABI smoke passed`.
 
 While you work, you can run the Rust part alone:
 
@@ -125,11 +124,13 @@ Use `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `
 Code, comments and identifiers are in English. Most documents are in Thai.
 
 **A `feat:` commit needs a diagnostics plan**, a short JSON file in `docs/diagnostics/` that says how anyone could tell where the feature stopped working without seeing the user's text.
-CI rejects the commit without one, and a subject without a type. Other types, such as `fix:`, do not need a plan.
+CI rejects the commit without one. Other types, such as `fix:`, do not need a plan.
+On a pull request, CI also rejects a subject without a type.
 [The format](docs/diagnostics.md) is described in Thai, and [screenshot-ocr.json](docs/diagnostics/screenshot-ocr.json) is a complete example. If you get stuck, open the pull request anyway and ask.
-Check it yourself after committing:
+Check both yourself after committing:
 
 ```sh
+python3 scripts/check-repo.py --commits HEAD^ HEAD
 python3 scripts/check-diagnostics.py --base HEAD^ --head HEAD
 ```
 
