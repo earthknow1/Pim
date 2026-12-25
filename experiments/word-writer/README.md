@@ -81,7 +81,8 @@ A fault of the setup is not damage by the writer, but it is told.
 ## Reading the log
 
 Each `TRY` line is one try as JSON: the text before, the wanted text, the text if nothing is written, the text after, the caret, the keys with their times in milliseconds and what the writer said.
-The text after ends with one more typed letter, a 5, which stands where the caret was.
+After each command one more letter is typed, a 5.
+It stands in the text after and is counted in all carets, but not in the wanted text.
 Each `ROW` line is one answer.
 "Not answered" means that it could not be measured. It is never a pass.
 `STOP` is damage that was not made on purpose.

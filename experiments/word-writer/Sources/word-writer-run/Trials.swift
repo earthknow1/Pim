@@ -242,7 +242,8 @@ import WordWriter
         "place": setting.name,
         "before": before.text, "caret before": before.caret, "wanted": right.map(\.text),
         "if refused": refused.map(\.text), "after": last.text, "caret": last.caret,
-        "caret wanted": right[0].caret + 1, "said": outcome.description,
+        "caret wanted": right[0].caret + 1, "caret if refused": refused[0].caret + 1,
+        "said": outcome.description,
         "judged": verdict.rawValue, "sent": times(sent, from: start), "calls": field.calls,
         "arrived": times(arrivals.take(), from: start), "command ends": rounded(answered - start),
       ]
@@ -378,7 +379,8 @@ import WordWriter
       [
         "number": number, "before": setting.before.text, "wanted": setting.wanted.text,
         "if refused": setting.before.text, "after": last.text, "caret": last.caret,
-        "caret wanted": setting.wanted.caret + 1, "said": outcome.description,
+        "caret wanted": setting.wanted.caret + 1, "caret if refused": setting.before.caret + 1,
+        "said": outcome.description,
         "judged": verdict.rawValue,
       ])
     if verdict == .damaged { stop("T1 closed", number) }
@@ -795,7 +797,8 @@ import WordWriter
       "number": number, "where": name, "broken": broken, "undo": undoes, "place": setting.name,
       "letter": String(Character(letter)), "before": setting.before.text, "wanted": right.text,
       "if refused": refused.text, "after": last.text, "caret": last.caret,
-      "caret wanted": right.caret + 1, "said": outcome.description, "judged": verdict.rawValue,
+      "caret wanted": right.caret + 1, "caret if refused": refused.caret + 1,
+      "said": outcome.description, "judged": verdict.rawValue,
       "sent": rounded(time - field.lookEnd), "arrived": times(arrivals.take(), from: field.lookEnd),
       "in the gap": landed, "call held": rounded(wait),
       "call": [rounded(field.callStart - field.lookEnd), rounded(field.callEnd - field.lookEnd)],

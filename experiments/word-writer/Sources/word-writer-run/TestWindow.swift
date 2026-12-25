@@ -92,6 +92,13 @@ import AppKit
   /// Only when the event is over. Otherwise the change and the next write are one step for ⌘Z.
   private func answer() {
     guard view.undoManager?.groupingLevel ?? 0 == 0 else {
+      // AppKit ends the step behind a real event only, so an app at rest needs one.
+      if let event = NSEvent.otherEvent(
+        with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)
+      {
+        NSApplication.shared.postEvent(event, atStart: false)
+      }
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) {
         MainActor.assumeIsolated { self.answer() }
       }
@@ -150,11 +157,23 @@ import AppKit
     line["do"] = command
     guard var data = try? JSONSerialization.data(withJSONObject: line) else { return [:] }
     data.append(10)
-    commands.fileHandleForWriting.write(data)
+    guard process.isRunning, (try? commands.fileHandleForWriting.write(contentsOf: data)) != nil
+    else { return [:] }
     var answer = Data()
-    while let byte = try? answers.fileHandleForReading.read(upToCount: 1), let first = byte.first,
-      first != 10
-    { answer.append(first) }
+    let end = Machine.tick + 10_000
+    while true {
+      var file = pollfd(
+        fd: answers.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+      guard poll(&file, 1, Int32(max(0, end - Machine.tick))) > 0 else {
+        // A late answer would be taken for the next one.
+        print("The window does not answer: \(command)")
+        close()
+        break
+      }
+      guard let first = try? answers.fileHandleForReading.read(upToCount: 1)?.first, first != 10
+      else { break }
+      answer.append(first)
+    }
     return (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any] ?? [:]
   }
 
