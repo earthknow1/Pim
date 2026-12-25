@@ -1355,6 +1355,25 @@ func sessionUndoCancelsAIImmediately(action: ShortcutAction) async throws {
   #expect(h.notice != CommandStatus.failed.message)
 }
 
+/// The answer has lost the line break of the Selection. Undo would bring it back as Return.
+@Test(arguments: [
+  ("echo one\n", "echo one", CommandStatus.undone),
+  ("echo one\necho three", "echo two", CommandStatus.failed),
+]) @MainActor
+func undoNeverPressesReturnAtATerminalPrompt(
+  original: String, text: String, status: CommandStatus
+) async {
+  let h = SessionHarness(original, method: .keyboard) { _, _, _ in "echo two" }
+  defer { h.close() }
+  h.field.isTerminal = true
+  h.field.selectText(original)
+  await h.perform(.rewrite)
+  #expect(h.text == "echo two")
+  await h.perform(.undo)
+  #expect(h.text == text)
+  #expect(h.statuses.last == status.message)
+}
+
 @Test @MainActor func retypeDoesNotRunForAutomaticDetectionOrAnUnreadableCopy() async {
   let h = SessionHarness("")
   defer { h.close() }

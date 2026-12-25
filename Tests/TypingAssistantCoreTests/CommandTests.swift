@@ -1660,9 +1660,10 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   var setSelection: ((NSRange) -> Void)?
 
   func replace(
-    _ snapshot: TextSnapshot, with text: String, caret: CaretTarget,
+    _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
     evidence: ReplacementEvidence, mayBegin: @MainActor (NSRange) -> Bool
   ) async -> WriteResult {
+    let text = text.string
     guard evidence.confirm(matches(snapshot)) else { return .notStarted }
     func keyboardWrite() async -> WriteResult {
       guard let keyboardEvents else { return .notStarted }
