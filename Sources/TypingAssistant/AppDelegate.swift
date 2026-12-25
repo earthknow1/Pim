@@ -504,13 +504,13 @@ import notify
     ]
     enable()
     let requestedSettings = CommandLine.arguments.contains("--settings")
-    switch Tutorial.launchRoute(model: settingsWindow.model, requestedSettings: requestedSettings) {
-    case .permissionSetup(let thenTutorial):
-      let setup = settingsWindow.permissionSetup
-      setup.onClose = thenTutorial ? { [weak self] in self?.showTutorial() } : nil
-      setup.show()
-    case .tutorial:
-      showTutorial()
+    switch PermissionSetup.launch(
+      model: settingsWindow.model, requestedSettings: requestedSettings)
+    {
+    case .firstRun:
+      tutorial.show(firstRun: true) { [weak self] in
+        self?.settingsWindow.permissionSetup.show(firstRun: true)
+      }
     case .settings:
       showSettings()
     case .background:
@@ -593,6 +593,7 @@ import notify
     settingsWindow.model.onChange = { [weak self] in
       self?.refreshTarget()
     }
+    settingsWindow.model.onShowTutorial = { [weak self] in self?.showTutorial() }
     settingsWindow.model.onModeChange = { [weak self] in self?.modeChanged() }
     settingsWindow.model.onEnable = { [weak self] in self?.enable() ?? "" }
     settingsWindow.model.inputStatus = { [weak self] in
@@ -1353,6 +1354,11 @@ import notify
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
+    // Opening Pim again must not end a first run that another window covers.
+    if tutorial.bringBackFirstRun() { return true }
+    if settingsWindow.model.setup != .all, settingsWindow.permissionSetup.bringBack() {
+      return true
+    }
     showSettings()
     return true
   }
@@ -1362,7 +1368,6 @@ import notify
     quickActions.releaseMenuKeys()
     session.invalidate(preservingAIResult: true)
     dismissSelectionButton()
-    settingsWindow.permissionSetup.onClose = nil
     settingsWindow.permissionSetup.window?.close()
     tutorial.show()
   }
@@ -1372,9 +1377,8 @@ import notify
     quickActions.releaseMenuKeys()
     session.invalidate(preservingAIResult: true)
     dismissSelectionButton()
-    settingsWindow.permissionSetup.onClose = nil
     settingsWindow.permissionSetup.window?.close()
-    tutorial.close()
+    if tutorial.dismiss() { PermissionSetup.finishFirstRun() }
     settingsWindow.show()
     // Refresh the diagnostic snapshot for --verify without restarting the input monitor.
     logLifecycle()
@@ -1385,7 +1389,7 @@ import notify
     voice.interrupt()
     cancelScreenCapture()
     quickActions.hide()
-    tutorial.close()
+    tutorial.dismiss()
     models.cancelAll()
     selectionRefresh?.cancel()
     CapsLockDelay.stopObserving()

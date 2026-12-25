@@ -82,11 +82,7 @@ enum SettingsStyle {
         guard let self else { return }
         guide = nil
         guard action == .back else { return }
-        if permissionSetup.window != nil {
-          permissionSetup.show()
-        } else {
-          show()
-        }
+        if !permissionSetup.bringBack() { show() }
       }
     }
     let host = NSHostingView(rootView: SettingsView(model: model, window: window))
@@ -126,7 +122,9 @@ enum SettingsStyle {
 
   func pollPermissions() {
     guard window.isVisible || permissionSetup.window != nil || guide != nil else { return }
+    let waited = model.awaitingPermission
     model.recheck()
+    if waited, model.trusted { permissionSetup.bringBack() }
     // Removing Pim, or choosing single apps, changes the steps that are left.
     if let guide, guide.access == .accessibility, !model.trusted,
       guide.someApps != (model.access == .someApps)
