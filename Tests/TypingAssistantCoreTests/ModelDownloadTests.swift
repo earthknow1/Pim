@@ -1193,3 +1193,40 @@ func headersAloneNeverReplaceTheSavedBytes(knownLength: Bool) async throws {
       file, sha256: hexDigest(data), header: Data("GGUF".utf8), failure: POSIXError(.EIO))
   }
 }
+
+#if arch(arm64)
+  @Test @MainActor func replacingTheVoiceFolderDuringVerificationNeverStartsARepair() async throws {
+    let fm = FileManager.default
+    let root = try makeTemporaryDirectory()
+    defer { try? fm.removeItem(at: root) }
+    let folder = root.appending(path: "voice")
+    let next = root.appending(path: "next")
+    try ModelFileStamp.createDirectory(folder)
+    try ModelFileStamp.createDirectory(next)
+    let name = "model.safetensors"
+    let file = folder.appending(path: name)
+    try body.write(to: file)
+    // Keep the file identity unchanged so only the check of the parent can stop a repair.
+    try fm.linkItem(at: file, to: next.appending(path: name))
+    let before = try #require(ModelFileStamp(file))
+    let parent = try #require(ModelFileStamp.DirectoryID(folder))
+    let fetched = OSAllocatedUnfairLock(initialState: false)
+    let assets = VoiceAssets(
+      directory: folder,
+      files: [.init(name: name, bytes: body.count, sha256: hexDigest(Data("other".utf8)))],
+      fetch: { _ in
+        fetched.withLock { $0 = true }
+        throw POSIXError(.EIO)
+      })
+    // The repair's first suspension on MainActor is the check of the existing file.
+    let repair = assets.prepare()
+    let swap = Task { @MainActor in
+      try fm.moveItem(at: folder, to: root.appending(path: "original"))
+      try fm.moveItem(at: next, to: folder)
+    }
+    await repair.value
+    try await swap.value
+    #expect(ModelFileStamp.DirectoryID(folder) != parent && ModelFileStamp(file) == before)
+    #expect(!fetched.withLock { $0 } && assets.status == .failed)
+  }
+#endif
