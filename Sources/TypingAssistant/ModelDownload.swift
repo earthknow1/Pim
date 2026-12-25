@@ -91,10 +91,14 @@ struct ModelDownload: Sendable {
   }
 
   /// Move what has arrived to the Trash. Fails while another transfer owns it, and when something
-  /// that Pim did not begin stands there by now.
+  /// else stands there by now, also the beginning of another file.
   func remove(_ trash: (URL) throws -> Void) throws {
     guard let file = try existing() else { throw CocoaError(.fileNoSuchFile) }
     defer { try? file.close() }
+    // The Trash takes the path, so look once more at what it means now.
+    guard Self.tag(of: file)?.url == url.absoluteString,
+      ModelFileStamp(partial)?.matches(file.fileDescriptor) == true
+    else { throw POSIXError(.EBUSY) }
     try trash(partial)
   }
 

@@ -454,21 +454,25 @@ func aModelWithTheWrongContentLeavesNothingBehind(wrong: Data) async throws {
 }
 
 /// The path can get another file or folder after Settings has shown the unfinished download.
-@Test(arguments: [false, true]) func onlyThePartialFileOfPimGoesToTheTrash(folder: Bool) throws {
+@Test(arguments: ["file", "folder", "another model"])
+func onlyThePartialFileOfThisModelGoesToTheTrash(other: String) throws {
   let root = try makeTemporaryDirectory()
   defer { try? FileManager.default.removeItem(at: root) }
   let url = URL(string: "http://127.0.0.1/model.gguf")!
   let download = ModelDownload(
     url: url, bytes: Int64(body.count), destination: root.appending(path: "fixture.gguf"))
   var trashed: [URL] = []
-  if folder {
+  if other == "folder" {
     try FileManager.default.createDirectory(
       at: partialFile(root), withIntermediateDirectories: false)
   } else {
     try Data("notes".utf8).write(to: partialFile(root))
   }
+  if other == "another model" {
+    try markAsBegun(partialFile(root), url: url.appending(path: "2"))
+  }
   #expect(throws: (any Error).self) { try download.remove { trashed.append($0) } }
-  #expect(trashed == [])
+  #expect(trashed == [] && files(root) == ["Partial-fixture.gguf"])
 
   // A second name of the file does not matter here: only this one goes.
   try FileManager.default.removeItem(at: partialFile(root))
