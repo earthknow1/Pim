@@ -49,12 +49,17 @@ public struct ConversionSpan: Equatable, Sendable {
     func keeps(_ word: Substring.UnicodeScalarView) -> Bool {
       word.contains(where: InsertionPointText.isOptionLetter)
     }
+    // Match the hard markers in Rust's layout scanner on both sides of the conversion.
+    func separates(_ scalar: Unicode.Scalar) -> Bool {
+      scalar.properties.isWhitespace || scalar == "\u{200B}" || scalar == "\u{FFFC}"
+        || scalar == "\u{FEFF}"
+    }
     // A converted word can start with a Thai vowel or tone mark. As a Character it would be one
     // with the space before it.
     let source = text.unicodeScalars
-    let words = source.split(whereSeparator: \.properties.isWhitespace)
+    let words = source.split(whereSeparator: separates)
     guard words.contains(where: keeps) else { return converted }
-    let results = converted.unicodeScalars.split(whereSeparator: \.properties.isWhitespace)
+    let results = converted.unicodeScalars.split(whereSeparator: separates)
     guard words.count == results.count,
       words.contains(where: { word in
         !keeps(word) && word.contains { InsertionPointText.script(of: $0) == .english }

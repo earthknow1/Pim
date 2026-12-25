@@ -301,3 +301,13 @@ private func typedText(
   #expect(status == noErr)
   return String(utf16CodeUnits: output, count: length) + "|\(dead)"
 }
+
+@Test(arguments: ["\u{200B}", "\u{FEFF}", "\u{85}", "\u{2028}", "\u{2029}"]) @MainActor
+func aHardBoundarySeparatesAccentedWordsFromCorrections(separator: String) {
+  for id in [abc, us, extended] {
+    let converted = LayoutDetection.manualConversion(
+      "é\(separator)wmp\(separator)café", activeKeyboardID: id, preservingLiterals: false,
+      isSelection: true)
+    #expect(converted?.text == "é\(separator)ไทย\(separator)café")
+  }
+}
