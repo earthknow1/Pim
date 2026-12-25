@@ -137,6 +137,46 @@ private func installed(_ root: URL) -> Data? {
   #expect(files(root) == ["Partial-fixture.gguf"])
 }
 
+@Test @MainActor func aModelThatChangesAfterItsCheckIsNotInstalled() async throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let download = partialFile(root)
+  try body.write(to: download)
+  await #expect(throws: (any Error).self) {
+    try await ModelFileStamp.installDownload(
+      download, to: root.appending(path: "fixture.gguf"), preserving: nil
+    ) { file, _ in
+      let writer = try FileHandle(forWritingTo: file)
+      try writer.seek(toOffset: 1000)
+      try writer.write(contentsOf: Data([body[1000] ^ 1]))
+      try writer.close()
+    }
+  }
+  #expect(installed(root) == nil)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func whatReplacesAFinishedDownloadIsNeverDeleted(folder: Bool) async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    let kept = folder ? partialFile(root).appending(path: "notes.txt") : partialFile(root)
+    let store = LocalModelStore(directory: root) { download, progress in
+      let file = try await download.run(progress: progress)
+      try FileManager.default.removeItem(at: file)
+      if folder {
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+      }
+      try Data("notes".utf8).write(to: kept)
+      return file
+    }
+    let model = fixture(server.url)
+    await store.install(model).value
+    #expect(store.state(of: model) == .failed && installed(root) == nil)
+    #expect((try? Data(contentsOf: kept)) == Data("notes".utf8))
+  }
+}
+
 @Test(arguments: [false, true]) @MainActor
 func aChangedModelFileNeverMixesWithTheOldOne(serverIgnoresIfRange: Bool) async throws {
   let old = syntheticModel(400_000, seed: 9)

@@ -65,9 +65,10 @@ struct ModelFileStamp: Equatable, Sendable {
   }
 
   /// Verify the download where it lies, so quitting during the check loses nothing. Then stage it
-  /// beside the destination, so a verified replacement can be swapped atomically.
+  /// beside the destination, so a verified replacement can be swapped atomically. Only the file
+  /// that the transfer owns is installed or removed, never one that took its place.
   @MainActor static func installDownload(
-    _ download: URL, to destination: URL, preserving existing: Self?,
+    _ download: URL, owned: Self? = nil, to destination: URL, preserving existing: Self?,
     verify: (URL, Self) async throws -> Void
   ) async throws -> Self {
     let directory = destination.deletingLastPathComponent()
@@ -75,16 +76,18 @@ struct ModelFileStamp: Equatable, Sendable {
       throw CocoaError(.fileWriteInvalidFileName)
     }
     try Task.checkCancellation()
-    guard let stamp = Self(download) else { throw CocoaError(.fileReadNoSuchFile) }
+    guard let stamp = Self(download), stamp.isFile, owned == nil || stamp == owned else {
+      throw CocoaError(.fileReadNoSuchFile)
+    }
     do {
       try await verify(download, stamp)
     } catch {
-      if !Task.isCancelled, Self(download) == stamp {
-        try? FileManager.default.removeItem(at: download)
-      }
+      if !Task.isCancelled, Self(download) == stamp { unlink(download.path) }
       throw error
     }
     try Task.checkCancellation()
+    // Moving the file changes its stamp, so this is the last look at the one that was verified.
+    guard Self(download) == stamp else { throw CocoaError(.fileReadCorruptFile) }
     let staged = stagingURL(for: destination)
     try FileManager.default.moveItem(at: download, to: staged)
     do {

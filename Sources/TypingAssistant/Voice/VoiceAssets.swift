@@ -175,7 +175,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
           try download.checkSpace()
           let temp = try await fetch(download)
           let stamp = try await ModelFileStamp.installDownload(
-            temp, to: destination, preserving: existing
+            temp, owned: download.owned, to: destination, preserving: existing
           ) { staged, expected in
             guard try await file.verify(staged) == expected else {
               throw VoiceSpeechError.modelUnavailable

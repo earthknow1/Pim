@@ -508,7 +508,7 @@ struct LocalModel: Equatable, Sendable {
         try Task.checkCancellation()
         states[model.id] = .verifying
         verified[model.id] = try await ModelFileStamp.installDownload(
-          downloaded, to: destination, preserving: existing
+          downloaded, owned: download.owned, to: destination, preserving: existing
         ) { staged, stamp in
           try await Self.verify(staged, stamp: stamp, fingerprint: fingerprint(for: model))
         }
