@@ -101,7 +101,7 @@ If macOS also asks for Input Monitoring, allow it: Pim needs it to receive key p
 Pim sees the keys you press in every app where it is on. It has to wait for its shortcuts, and because some apps do not let it read their text fields, it has to remember the last word itself.
 
 - **It remembers only what you typed since the last space.** Thai has no spaces between words, so that can be a whole sentence. It stays in memory and is dropped when you start a new word, click, switch app, or type nothing for 60 seconds.
-- **It reads the text field when you ask it to:** only the current line before the insertion point, up to 512 characters, or only what you selected. With automatic correction on, it reads each time you pause, to see whether a word is finished.
+- **It reads the text field when you ask it to:** only the current line before the insertion point, up to 512 characters, or only what you selected. With Auto-fix on, it reads each time you pause, to see whether a word is finished.
 - **It does not save your text to a file**, except words you add yourself to the exception list or the glossary.
 - **It does not send your text or your usage anywhere.** Pim itself goes online only when you click to download an optional model. macOS may fetch Apple's language files, and Apple may record which app asked for which languages, but not the text.
 - **It keeps usage counts and a diagnostic log on your Mac:** which command, in which app, when, and whether it worked. There is no text in them. The log is kept for 30 days and cannot be turned off yet. The counts stay until you clear them.
@@ -118,10 +118,10 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 - Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel. To see whether the field you are in works, look at the dot beside the P in the menu bar: green means Pim can edit it. Grey means it is not supported, so do not press ⇧⌫ on text you care about.
 - Where Pim cannot find the insertion point, as in some terminal apps, a fix may delete the wrong characters and cannot be undone.
 - The British, ABC – Extended and Thai Pattachote keyboards do not work yet.
-- Automatic correction can guess short words wrong, such as `ทำ` and `me`.
+- Auto-fix can guess short words wrong, such as `ทำ` and `me`.
 - Settings and menus follow your Mac's language, Thai or English, and you can switch in Settings. The floating windows are in English only. The detailed [user guide](docs/guide.md) and most design notes are in Thai only.
 
-**Next:** a new version of automatic correction that can show a suggestion first is being designed. It is not in this version.
+**Next:** a new version of Auto-fix that can show a suggestion first is being designed. It is not in this version.
 
 ## Taking part
 

@@ -18,7 +18,7 @@ This page matches version 0.29.1, was checked against the code, and names the ex
 | What | When | How long it is kept |
 | --- | --- | --- |
 | Keys you press | All the time Pim is running, in every app where you have not turned it off. For what happens while it is off or paused, see [below](#turning-it-off-and-removing-it) | Only what you typed since the last space, which in Thai can be a whole sentence. Dropped when you start a new word, click, press an arrow key or Delete, switch app, or type nothing for 60 seconds |
-| Text in the field you are typing in | When you press a shortcut. Only the current line before the insertion point, up to 512 characters, or only what you selected. With automatic correction on, Pim reads each time you pause for a fraction of a second, but corrects only after a space | While the command runs. The text from before a fix is kept for undo, for at most 60 seconds |
+| Text in the field you are typing in | When you press a shortcut. Only the current line before the insertion point, up to 512 characters, or only what you selected. With **Auto-fix wrong keyboard layout** on, Pim reads each time you pause for a fraction of a second, but corrects only after a space | While the command runs. The text from before a fix is kept for undo, for at most 60 seconds |
 | Text you ask to translate or rewrite | Only when you ask. If you just select text, Pim looks at where it is, to place the floating button, and does not read it | Until you close the result window or Quick Actions. With an optional model, the helper program that runs it quits after 5 idle minutes, and may hold the latest text in its memory until then |
 | The screen | After you release the mouse from dragging a frame with ⌃⌥⌘7 or ⌃⌥⌘5, and only inside that frame | While it is read and shown. Never saved as a file |
 | Microphone audio | While you are dictating. This feature is off until you turn it on | While it is transcribed. Never saved as a file |
@@ -100,7 +100,7 @@ When you use Apple's systems, that part is Apple's code and Pim cannot inspect i
 ## Turning it off and removing it
 
 - **Pause everywhere:** P menu in the menu bar → **Pause Pim**.
-- **Turn it off for the app you are in:** P menu → **Turn off Pim assistance in…**.
+- **Turn it off for the app you are in:** P menu → **Turn off Pim in…**.
 - While paused or off, macOS still delivers your keys to Pim, but Pim passes them on at once and remembers none. If you do not want them delivered at all, quit Pim.
 - **Clear the counts** in Settings → General → Usage statistics. This does not delete the diagnostic log.
 - **Delete the diagnostic log** by moving the folder `~/Library/Logs/Pim` to the Trash.

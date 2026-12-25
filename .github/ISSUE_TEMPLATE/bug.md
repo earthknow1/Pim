@@ -16,4 +16,4 @@ about: Pim แก้ผิด ไม่ทำงาน หรือทำสิ�
 
 **รุ่นของ Pim และ macOS / Pim and macOS versions** (คลิกเลขรุ่นที่มุมซ้ายล่างของการตั้งค่าเพื่อคัดลอก / click the version at the bottom left of Settings to copy it)
 
-**เพิ่มเติม / Anything else** (คลุมข้อความก่อนไหม เปิดแก้อัตโนมัติไหม สัญลักษณ์ข้างตัว P เป็นอะไร / was text selected, is auto-correct on, what is the symbol beside the P)
+**เพิ่มเติม / Anything else** (คลุมข้อความก่อนไหม เปิดแก้ผิดแป้นอัตโนมัติไหม สัญลักษณ์ข้างตัว P เป็นอะไร / was text selected, is Auto-fix on, what is the symbol beside the P)
