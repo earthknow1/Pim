@@ -205,6 +205,8 @@ struct SettingsItem: Identifiable {
     case .allApps: .granted
     }
   private(set) var awaitingPermission = false
+  /// The permission whose page Pim opened last.
+  private(set) var openedPermission: PermissionGuide.Access?
   var trusted: Bool { access != .missing && access != .someApps }
   private(set) var screenAccess: ScreenAccess = .missing
   @ObservationIgnored var readLoginStatus: () -> SMAppService.Status = {
@@ -678,6 +680,7 @@ struct SettingsItem: Identifiable {
       recheckScreenAccess()
       if screenAccess == .granted { return }
     }
+    openedPermission = .screen
     if screenAccess == .missing { askForScreenAccess() } else { openScreenSettings() }
     if screenAccess != .granted { onPermissionGuide(.screen) }
   }
@@ -700,6 +703,7 @@ struct SettingsItem: Identifiable {
   func openPermission() {
     let access = readAccess()
     awaitingPermission = access != .allApps
+    openedPermission = .accessibility
     // From macOS 27.3 this shows no question. It lists Pim under Recently Requested.
     if S.accessMoved, access == .missing { requestAccess() }
     openSystemSettings()

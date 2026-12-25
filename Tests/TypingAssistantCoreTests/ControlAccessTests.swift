@@ -289,6 +289,41 @@ func openingAccessSettingsListsPimFirstWhereMacOSHasAList(
   #expect(screen.contains(place(NSRect(x: 0, y: -300, width: 730, height: 400))))
 }
 
+@Test @MainActor func setupHintFollowsThePageOpenedLast() {
+  let restore = preserveDefaults(["requestedScreenAccess"])
+  defer { restore() }
+  for (access, steps) in [(ControlAccess.missing, S.addPim), (.someApps, S.addPimAgain)] {
+    UserDefaults.standard.removeObject(forKey: "requestedScreenAccess")
+    let model = SettingsModel()
+    var screen = false
+    model.readAccess = { access }
+    model.readScreenAccess = { screen }
+    model.requestAccess = {}
+    model.requestScreenAccess = {}
+    model.openSystemSettings = {}
+    model.openScreenSettings = {}
+    model.recheck()
+    let setup = PermissionSetupView(model: model) {}
+    S.$accessMoved.withValue(true) {
+      model.openPermission()
+      #expect(setup.settingsHint == steps.s)
+      // The first request is denied, and the setup for the other permission is still open.
+      for _ in 0..<2 {
+        model.openScreenPermission()
+        #expect(model.awaitingPermission && model.screenAccess == .needsSettings)
+        #expect(!setup.settingsHint.contains("Override"))
+      }
+      model.openPermission()
+      #expect(setup.settingsHint == steps.s)
+      // With Screen Recording allowed, only the other permission is left.
+      model.openScreenPermission()
+      screen = true
+      model.recheck()
+      #expect(setup.settingsHint == steps.s)
+    }
+  }
+}
+
 /// Lays the 27.3 views out without a window. Set TA_SETTINGS_RENDER_DIR to look at them.
 @Test @MainActor func accessViewsFitTheNewTexts() throws {
   for language in [AppLanguage.thai, .english] {

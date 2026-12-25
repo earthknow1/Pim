@@ -144,9 +144,10 @@ struct PermissionSetupView: View {
     ).s
   }
 
-  private var settingsHint: String {
-    // These steps would be wrong on the Screen Recording page.
-    if model.awaitingPermission || model.screenAccess != .needsSettings {
+  var settingsHint: String {
+    // The steps for access to other apps would be wrong on the Screen Recording page.
+    let onScreenPage = model.openedPermission == .screen && model.screenAccess == .needsSettings
+    if !model.trusted, !onScreenPage {
       if model.access == .someApps { return S.addPimAgain.s }
       if S.accessMoved { return S.addPim.s }
     }
