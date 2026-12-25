@@ -1330,7 +1330,7 @@ extension TextAccess {
     }
     return await performLayout(
       settings: settings, preflight: layoutPreflight, expected: nil, sourceReadable: true,
-      typedWord: false, onRefusal: onRefusal)
+      typed: "", onRefusal: onRefusal)
   }
 
   package struct LayoutPreflight {
@@ -1342,10 +1342,10 @@ extension TextAccess {
     LayoutPreflight(token: generation, revision: valueRevision)
   }
 
-  /// `typedWord` is true when Pim saw letters typed up to the Insertion point.
+  /// `typed` is what Pim saw typed up to the Insertion point, if it holds a letter.
   package func performLayout(
     settings: Settings, preflight: LayoutPreflight, expected: TextContext?, sourceReadable: Bool,
-    typedWord: Bool, onRefusal: (@escaping @MainActor (String?) -> Bool) -> Void
+    typed: String, onRefusal: (@escaping @MainActor (String?) -> Bool) -> Void
   ) async -> CommandStatus {
     replacedBeyondLastWordSpan = false
     requiresVerifiedLayout = false
@@ -1403,23 +1403,28 @@ extension TextAccess {
         return unavailable()
       }
       guard check(window.snapshot.context), confirmSource() else { return .stale }
-      // A prompt ends in a space or in one of these signs. With nothing typed behind it, it is all
-      // there is to convert.
-      if field.isTerminal, !typedWord, let last = window.snapshot.text.last,
-        last.isWhitespace || "%$#>❯".contains(last)
-      {
-        return .nothingToConvert
+      var line = window.snapshot.text
+      var prompt = 0
+      if field.isTerminal, line.utf16.suffix(typed.utf16.count).elementsEqual(typed.utf16) {
+        // A prompt ends in a space or in one of these signs. With nothing typed behind it, it is
+        // all there is to convert. A word right behind a sign must not take the prompt along.
+        let before = (line as NSString).substring(to: line.utf16.count - typed.utf16.count)
+        let endsInSign = before.last.map { "%$#>❯".contains($0) } == true
+        if typed.isEmpty, endsInSign || before.last?.isWhitespace == true {
+          return .nothingToConvert
+        }
+        if endsInSign { (line, prompt) = (typed, before.utf16.count) }
       }
       guard
         let span = LayoutDetection.conversionSpan(
-          before: window.snapshot.text, truncated: window.truncated,
+          before: line, truncated: window.truncated && prompt == 0,
           activeLayout: KeyboardLayout(sourceID: activeKeyboardID))
       else { return .nothingToConvert }
       extended = span.extended
       let range = NSRange(
-        location: window.snapshot.range.location + span.range.location,
+        location: window.snapshot.range.location + prompt + span.range.location,
         length: span.range.length)
-      let text = (window.snapshot.text as NSString).substring(with: span.range)
+      let text = (line as NSString).substring(with: span.range)
       snapshot = TextSnapshot(context: context, range: range, text: text)
       guard !field.isTerminal || Command.countableInTerminal(text) else { return .terminalMarks }
     }

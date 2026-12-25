@@ -1487,17 +1487,22 @@ func aTerminalKeepsItsEmptyPrompt(prompt: String) async {
 }
 
 @Test(arguments: [
-  ("pim% I said l;ylfu", "pim% I said สวัสดี", false),
-  ("pim% l;ylfu8iy[ ;yoouhwxwsoc]h;", "pim% สวัสดีครับ วันนี้ไปไหนแล้ว", false),
-  ("pim% I said l;ylfu ", "pim% I said สวัสดี ", true),
-  ("pim% l;ylfu", "pim% สวัสดี", true),
-  ("pim% x]k;k>", "pim% ปลาวาฬ", true),
+  ("pim% I said l;ylfu", "pim% I said สวัสดี", ""),
+  ("pim% l;ylfu8iy[ ;yoouhwxwsoc]h;", "pim% สวัสดีครับ วันนี้ไปไหนแล้ว", ""),
+  ("pim% I said l;ylfu ", "pim% I said สวัสดี ", "I said l;ylfu "),
+  ("pim% l;ylfu", "pim% สวัสดี", "l;ylfu"),
+  ("pim% x]k;k>", "pim% ปลาวาฬ", "x]k;k>"),
+  // Typed right behind the sign of a prompt, which stays as it is.
+  ("pim%l;ylfu", "pim%สวัสดี", "l;ylfu"),
+  ("sh-3.2$I said l;ylfu ", "sh-3.2$I said สวัสดี ", "I said l;ylfu "),
+  // Only the end of the word was typed since the last click. The whole word is still meant.
+  ("pim% l;ylfu", "pim% สวัสดี", "fu"),
 ]) @MainActor
 func aTerminalStillConvertsEnglishText(line: String, result: String, typed: Bool) async {
   let h = SessionHarness(line)
   defer { h.close() }
   h.useWritableTerminal()
-  if typed { h.session.typed("l;ylfu ", layout: .english, mode: "Manual") }
+  if !typed.isEmpty { h.session.typed(typed, layout: .english, mode: "Manual") }
   await h.perform(.layout)
   #expect(h.text == result)
 }

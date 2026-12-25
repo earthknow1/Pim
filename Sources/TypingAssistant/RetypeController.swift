@@ -21,7 +21,8 @@ import TypingAssistantCore
   }
 
   var hasRun: Bool { !run.text.isEmpty }
-  var hasWord: Bool { run.text.contains { !$0.isWhitespace } }
+  /// What was typed up to the Insertion point, or nothing if that is only space.
+  var typedText: String { run.text.allSatisfy(\.isWhitespace) ? "" : run.text }
 
   /// Runs off the tap callback via async dispatch, so it reads nothing from the target app.
   func typed(_ text: String, layout: KeyboardLayout) {
