@@ -11,6 +11,7 @@ pin_errors = checker["pin_errors"]
 notice_errors = checker["notice_errors"]
 path_errors = checker["path_errors"]
 promise_errors = checker["promise_errors"]
+source_errors = checker["source_errors"]
 CORE = checker["CORE"]
 PINS = "aaa111 aaa222 bbb111 bbb222 1.2.3 ccc222\n"
 PROMISES = """
@@ -64,6 +65,7 @@ class BundleTests(unittest.TestCase):
         return [
             *pin_errors(self.root),
             *promise_errors(self.root),
+            *source_errors(self.root),
             *notice_errors(self.app, self.root),
             *path_errors(self.app, self.root),
         ]
@@ -182,8 +184,23 @@ class BundleTests(unittest.TestCase):
     def test_rejects_a_promised_licence_that_nothing_checks(self):
         self.notices(PINS + PROMISES + "| `new-LICENSE.txt` | a new library |\n")
         self.assert_only("promises new-LICENSE.txt", "scripts/check-bundle.py")
+        for row, reason in (
+            ("|  `new-LICENSE.txt`  | two spaces |", "nothing checks it"),
+            ("`new-LICENSE.txt` | no first line", "nothing checks it"),
+            ("| new-LICENSE.txt | no code marks |", "cannot read"),
+            ("| [`new-LICENSE.txt`](new-LICENSE.txt) | a link |", "cannot read"),
+        ):
+            with self.subTest(row=row):
+                self.notices(PINS + PROMISES + row + "\n")
+                self.assert_only("new-LICENSE.txt", reason)
         self.notices(PINS)
         self.assert_only("no table under 'Files beside this one'")
+
+    def test_rejects_sources_that_compile_in_the_build_folder(self):
+        for code in ("let bundle = found ?? Bundle.module", "let root = #filePath"):
+            with self.subTest(code=code):
+                self.write(self.root, "Sources/Core/A.swift", f"import Foundation\n{code}\n")
+                self.assert_only("Sources/Core/A.swift:2", "build folder")
 
     def test_rejects_a_script_without_pins(self):
         self.write(self.root, "scripts/build-voice.sh", "echo\n")

@@ -2,8 +2,9 @@
 """Check that a built Pim carries its licence notices and no path from the Mac that built it.
 
 usage: check-bundle.py [Pim.app]
-Without an app, only check that the notices were reviewed for every pinned version, and that
-every licence file they promise is one that this script looks for in the app.
+Without an app, only check that the notices were reviewed for every pinned version, that every
+licence file they promise is one that this script looks for in the app, and that no source file
+asks for the build folder. This part also runs on Linux and before each package.
 """
 
 import os
@@ -29,6 +30,7 @@ MLX_LICENCE = "MLX-LICENSE.txt"
 PINNED = ("build-langslip.sh", "build-local-model.sh", "build-voice.sh")
 PIN = re.compile(r"^(?:revision|version|sha256|hash)=(\S+)$", re.M)
 CRATE = re.compile(r'^name = "(.+)"\nversion = "(.+)"\nsource = ', re.M)
+BUILD_PATH = re.compile(r"\bBundle\.module\b|#filePath\b")
 HOME = rb"/(?:Users|home)/[^/\x00-\x1f]+/"
 MLX = Path("Contents/Frameworks/libmlx.dylib")
 # Apple's build server left its own path in the pinned MLX wheel.
@@ -61,12 +63,30 @@ def promise_errors(root=ROOT):
         return
     table = notices.read_text(encoding="utf-8").partition("\n## Files beside this one\n")[2].partition("\n## ")[0]
     known = {*COPIES, *CORE_FILES, *LICENCES, MLX_LICENCE, CORE}
-    promised = [name for row in re.findall(r"^\| (`[^|]+) \|", table, re.M) for name in re.findall(r"`([^`]+)`", row)]
-    for name in promised:
-        if name not in known:
-            yield f"Resources/{NOTICES}: promises {name}, but nothing checks it; add it to scripts/check-bundle.py"
-    if not promised:
+    rows = [line.strip().strip("|").split("|")[0].strip() for line in table.splitlines() if "|" in line]
+    # The first two are the heading and the line under it.
+    for row in rows[2:]:
+        if not re.fullmatch(r"`[^`]+`(?:(?:,| and|, inside) `[^`]+`)*", row):
+            yield (
+                f"Resources/{NOTICES}: cannot read {row!r} in the first column of 'Files beside this one';"
+                " write only `name` or `name` and `name`"
+            )
+            continue
+        for name in re.findall(r"`([^`]+)`", row):
+            if name not in known:
+                yield f"Resources/{NOTICES}: promises {name}, but nothing checks it; add it to scripts/check-bundle.py"
+    if not rows[2:]:
         yield f"Resources/{NOTICES}: no table under 'Files beside this one'; list the licence files there"
+
+
+def source_errors(root=ROOT):
+    for file in sorted((root / "Sources").rglob("*.swift")):
+        for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
+            if match := BUILD_PATH.search(line):
+                yield (
+                    f"{file.relative_to(root)}:{number}: {match[0]} can put the build folder into"
+                    " the app; see LayoutDetection.resourceBundle"
+                )
 
 
 def core_folder(app):
@@ -113,7 +133,7 @@ def path_errors(app, root=ROOT):
 def main(arguments):
     if len(arguments) > 1:
         sys.exit(__doc__)
-    errors = [*pin_errors(), *promise_errors()]
+    errors = [*pin_errors(), *promise_errors(), *source_errors()]
     if arguments:
         app = Path(arguments[0])
         if not (app / "Contents").is_dir():
