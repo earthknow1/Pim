@@ -1447,11 +1447,6 @@ extension TextWorld {
         known("a write without an answer", command)
       } else if !command.sawSelection {
         known("the app shows the selection of Pim too late", command)
-      } else if command.arrows > 1, let delay = field.habits.notifiesAfter,
-        delay + field.habits.publishesAfter > 0
-      {
-        // Written down in `aLateNoticeOfOneStepDoesNotStopTheNext`.
-        known("a late notice of one step stops the next", command)
       } else if command.missedAnswer {
         // Written down in `aMissedAnswerLeavesNoSelectionBehind`.
         known("no answer while the selection of Pim is there", command)

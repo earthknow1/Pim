@@ -225,8 +225,11 @@ public struct TextSnapshot: Sendable {
   func observe(_ context: TextContext) -> Change {
     // AX can deliver Selection and value callbacks for the same arrow step.
     if context == current {
-      if case .settled = step { return .requested }
-      return .unchanged
+      return switch step {
+      case .settled: .requested
+      case .extend(let from, _) where context.selection != from: .requested
+      default: .unchanged
+      }
     }
     defer { current = context }
     if context.origin == current.origin, case .select(let target, true) = step,
@@ -249,6 +252,8 @@ public struct TextSnapshot: Sendable {
     if case .write(let result, _) = step, context.selection == result {
       // A field can select the written result before collapsing to its end.
       step = .select(result.endCaret)
+    } else if case .extend(_, let target) = step, context.selection != target {
+      // The notice of one arrow can come after the next one went out.
     } else {
       step = .settled
     }
