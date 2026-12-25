@@ -1612,7 +1612,10 @@ extension TextWorld {
         allow(selected, leading + scenario.answer + trailing)
         // A typed answer never starts with a line break.
         if way == .keys || way == .arrowKeys { allow(selected, scenario.answer + trailing) }
-        if way == .terminal { allow(selected, scenario.answer) }
+        // Only spaces have no text whose edges could stay.
+        if way == .terminal || selected.unicodeScalars.allSatisfy(isSpace) {
+          allow(selected, scenario.answer)
+        }
       }
       return result
     }

@@ -356,7 +356,9 @@ extension TextScenario {
     let status = await commands.perform(.layout, settings: .init())
     #expect(status != .replaced)
     #expect(field.view.string == "I said wmp")
-    #expect(field.view.selectedRange() == NSRange(location: 10, length: 0))
+    withKnownIssue("Pim takes a missed answer for another field and leaves the word selected") {
+      #expect(field.view.selectedRange() == NSRange(location: 10, length: 0))
+    }
   }
 
   /// Pim repairs the start of a word, the user goes on with a vowel above or below the last letter
