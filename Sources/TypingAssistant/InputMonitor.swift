@@ -967,6 +967,14 @@ import os
     let capsFlagsChanged = key == 57 && type == .flagsChanged
     let shortcut = Shortcut(key: key, flags: modifiers)
     let matched = state.shortcuts.first { $0.shortcut == shortcut }
+    // ⌃F6 is the macOS shortcut for the floating window. An app cannot offer it for a panel of Pim,
+    // and a draft of Pim does not lead to its result either.
+    if key == 97, modifiers == .maskControl, type == .keyDown, matched == nil, !state.paused,
+      !state.ownAppFrontmost, !state.resultHasKeyboard, state.scrollTargets.result != nil
+    {
+      state.capturedKeys[key] = .command
+      return isRepeat ? .suppress : .enterResult
+    }
     // The editor owns its keystrokes. Do not feed its contents to Auto, Retype or Undo.
     if state.panelHasKeyboard, matched?.action.isAI != true, matched?.action != .captureText {
       return .pass
@@ -1000,13 +1008,6 @@ import os
       state.capsShortcut = .idle
     }
     guard matched == nil, !state.paused, type == .keyDown else { return .pass }
-    // ⌃F6 is the macOS shortcut for the floating window. An app cannot offer it for a panel of Pim.
-    if key == 97, modifiers == .maskControl, state.scrollTargets.result != nil,
-      !state.ownAppFrontmost
-    {
-      state.capturedKeys[key] = .command
-      return isRepeat ? .suppress : .enterResult
-    }
     if state.capturesTyping,
       modifiers.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty,
       ![36, 48, 51, 53, 76, 117, 123, 124, 125, 126].contains(key)

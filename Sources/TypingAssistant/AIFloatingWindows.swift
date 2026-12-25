@@ -6,7 +6,17 @@ import TypingAssistantCore
 @MainActor final class AIFloatingPanel: NSPanel {
   /// AppKit gives the keyboard of a window that goes away to the next one it can find.
   private static var releasesKeyboard = false
-  override var canBecomeKey: Bool { !Self.releasesKeyboard }
+  /// VoiceOver moves into a panel that appears and makes it key, which takes the typing away from
+  /// the app in front. So a panel refuses until Pim or a click hands the keyboard over, and again
+  /// after the keyboard went elsewhere.
+  private var mayTakeKeyboard = false
+  private var isBeingClicked = false
+  override var canBecomeKey: Bool {
+    (mayTakeKeyboard || isBeingClicked) && !Self.releasesKeyboard
+  }
+  /// A draft may take the keyboard back after Spotlight or the emoji picker borrowed it. Otherwise
+  /// the next key could reach the app behind it.
+  var mayTakeKeyboardBack: () -> Bool = { false }
   override var canBecomeMain: Bool { false }
   var dismiss: () -> Void = {}
   var handleKeyDown: ((NSEvent) -> Bool)?
@@ -55,8 +65,14 @@ import TypingAssistantCore
   }
 
   override func orderFrontRegardless() {
+    refuseKeyboard()
     super.orderFrontRegardless()
     onPlacementChange()
+  }
+
+  /// What the panel shows now has not asked for the keyboard.
+  func refuseKeyboard() {
+    if !isKeyWindow { mayTakeKeyboard = false }
   }
 
   override func cancelOperation(_ sender: Any?) { dismiss() }
@@ -73,7 +89,15 @@ import TypingAssistantCore
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown, handleKeyDown?(event) == true { return }
+    guard [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) else {
+      super.sendEvent(event)
+      return
+    }
+    isBeingClicked = true
     super.sendEvent(event)
+    isBeingClicked = false
+    // A click on a button leaves the keyboard where it is.
+    if isKeyWindow { mayTakeKeyboard = true }
   }
 
   func present(bubbleFrame target: NSRect, below foreground: NSWindow? = nil) {
@@ -119,6 +143,7 @@ import TypingAssistantCore
   func hideImmediately() {
     animationGeneration += 1
     orderOut(nil)
+    mayTakeKeyboard = false
     alphaValue = 1
   }
 
@@ -131,14 +156,20 @@ import TypingAssistantCore
   /// AppKit can also pick this panel itself, when another one closes.
   private(set) var wasGivenKeyboard = false
 
-  override func makeKeyAndOrderFront(_ sender: Any?) {
+  func takeKeyboard() {
+    mayTakeKeyboard = true
     wasGivenKeyboard = true
-    super.makeKeyAndOrderFront(sender)
+    makeKeyAndOrderFront(nil)
   }
 
   override func resignKey() {
     wasGivenKeyboard = false
     super.resignKey()
+    // Look again a moment later, in case AppKit hands the keyboard straight back.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !isKeyWindow, !mayTakeKeyboardBack() else { return }
+      mayTakeKeyboard = false
+    }
   }
 
   /// Give up the keyboard and stay on screen. No other floating panel gets it either.
@@ -958,7 +989,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
     case .hidden, .loading: return
     }
     guard panel.isVisible else { return }
-    panel.makeKeyAndOrderFront(nil)
+    panel.takeKeyboard()
     // Start in the text of a new answer. SwiftUI would start at the first button.
     guard enteredTextID != mountedTextID, let text = scrollView?.documentView, text.window === panel
     else { return }
