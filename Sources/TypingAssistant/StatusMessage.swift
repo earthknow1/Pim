@@ -31,8 +31,13 @@ enum NoticeKind: Equatable {
 
   /// Only a problem may cut off what VoiceOver is reading, such as the words being typed.
   func post(_ text: String, _ kind: NoticeKind) {
-    latest = kind == .problem ? Entry(text: text, time: Date()) : nil
+    keep(text, kind)
     say(Announcement.spoken(text), interrupts: kind == .problem)
+  }
+
+  /// For the menu only.
+  func keep(_ text: String, _ kind: NoticeKind) {
+    latest = kind == .problem ? Entry(text: text, time: Date()) : nil
   }
 
   /// Read aloud only. Nothing is shown and nothing is kept for the menu.

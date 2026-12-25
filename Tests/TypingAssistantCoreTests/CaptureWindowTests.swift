@@ -384,3 +384,31 @@ private func theInstructionIsSaidOnlyWhileItsKeysWork(end: End, copying: Bool) a
   overlay.mouseDown(with: try desk.mouse(.leftMouseDown, 10))
   #expect(overlay.problem == nil)
 }
+
+@Test(arguments: [false, true]) @MainActor
+func everyOutcomeOfCopyingIsSaidWithVoiceOver(voiceOver: Bool) async throws {
+  let desk = try Desk(voiceOver: voiceOver)
+  defer { desk.close() }
+  let outcomes: [CaptureText.Status] = [
+    .copied, .noText, .readFailed, .permissionDenied, .busy, .changed, .copyFailed,
+  ]
+  for outcome in outcomes {
+    desk.copy.show(outcome)
+    await desk.room.pause()
+    desk.room.voice.end()
+  }
+  let texts = outcomes.map { Announcement.spoken($0.help) }
+  #expect(Set(texts).count == outcomes.count)
+  #expect(desk.room.voice.said == (voiceOver ? texts : []))
+  #expect(desk.posted.texts == (voiceOver ? [] : texts))
+}
+
+@Test @MainActor func theAppDoesNotKeepItsScreenCopyAlive() {
+  weak var copy: CaptureText?
+  do {
+    let mine = CaptureText()
+    copy = mine
+    _ = AppDelegate(captureText: mine)
+  }
+  #expect(copy == nil)
+}

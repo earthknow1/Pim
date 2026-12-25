@@ -236,11 +236,14 @@ import notify
       self?.compatibility.clipboardCaptureInFlight ?? true
     }
     captureText.onChange = { [weak self] in
-      if let status = self?.captureText.status, status != .reading {
-        self?.messages.post(status.help, status.kind)
+      guard let self else { return }
+      if let status = self.captureText.status, status != .reading {
+        // The outcome is only drawn beside the P.
+        messages.keep(status.help, status.kind)
+        sayWithoutWindow(Announcement.spoken(status.help), interrupts: status.kind == .problem)
       }
-      self?.refreshIndicator()
-      self?.updateEscapeCapture()
+      refreshIndicator()
+      updateEscapeCapture()
     }
     selectionButton.onMenuVisibilityChange = { [weak self] in self?.updateEscapeCapture() }
   }
@@ -1278,8 +1281,8 @@ import notify
 
   /// VoiceOver reads a notice or panel by itself. Without one, or over the overlay of a screen
   /// capture, it drops what Pim announces.
-  private func sayWithoutWindow(_ text: String) {
-    if !spokenResult.say(text) { messages.say(text) }
+  private func sayWithoutWindow(_ text: String, interrupts: Bool = false) {
+    if !spokenResult.say(text) { messages.say(text, interrupts: interrupts) }
   }
 
   private func announce(_ result: CommandSession.AIResult) {
