@@ -54,7 +54,9 @@ public func probe() -> UInt32 {
     write("Sources/PimVision/Placeholder.swift", "// Build-only fixture.\n")
     write("Sources/PimOCR/main.swift", "// Build-only fixture.\n")
     write("Sources/TypingAssistant/main.swift", "import TypingAssistantCore\nprint(probe())\n")
-    for name in ["layout-english.lm", "layout-thai.lm", "en_words.txt", "RightType-LICENSE.txt"]:
+    for name in [
+        "layout-english.lm", "layout-thai.lm", "en_words.txt", "RightType-LICENSE.txt", "DATA-NOTICE.md",
+    ]:
         path = root / "Sources/TypingAssistantCore/Resources" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(bytes([84, 65, 76, 77, 0, 255]))

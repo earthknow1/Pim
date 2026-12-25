@@ -2,7 +2,7 @@
 
 The Pim app contains or uses the works below.
 Each one stays under its own licence, and nothing here gives a licence to Pim's own code.
-The word list and the letter models are data, and their sources are not covered by this file.
+The English word list and the two letter models are data, and `DATA-NOTICE.md` says what is known about where they come from.
 
 ## Checked versions
 
@@ -26,7 +26,8 @@ Read the licences of the new version before changing this table.
 | `MLX-LICENSE.txt` | MLX, only in the build for Apple silicon |
 | `Rust-COPYRIGHT-library.html` | the Rust standard library and the crates inside it |
 | `Langslip/LICENSE.txt` and `Langslip/NOTICE.md`, inside `TypingAssistant_TypingAssistantCore.bundle` | langslip, Unicode ICU and CLDR data, 12dicts |
-| `RightType-LICENSE.txt`, inside `TypingAssistant_TypingAssistantCore.bundle` | RightType, the project through which the word list reached Pim |
+| `DATA-NOTICE.md`, inside `TypingAssistant_TypingAssistantCore.bundle` | the word list `en_words.txt`, which is under CC BY-SA 4.0, and what is known about `layout-thai.lm` and `layout-english.lm` |
+| `RightType-LICENSE.txt`, inside `TypingAssistant_TypingAssistantCore.bundle` | RightType, the project through which the word list reached Pim. It does not cover the list itself |
 
 ## Translation helper, `Contents/Helpers/TypingAssistantModel`
 
