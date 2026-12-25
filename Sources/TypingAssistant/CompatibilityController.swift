@@ -58,6 +58,7 @@ import TypingAssistantCore
   /// Whether something on the clipboard is marked as secret or as there for a moment only.
   var holdsProtectedCopy: Bool { get }
   var hasPublishedTypes: Bool { get }
+  var isCleared: Bool { get }
   func writeString(_ text: FieldText, replacing revision: Int) -> (claimed: Int, written: Bool)?
   /// The clipboard version Pim last limited to this Mac. The option itself cannot be read back.
   var hostOnlyChangeCount: Int? { get }
@@ -86,6 +87,8 @@ extension NSPasteboard: CompatibilityPasteboard {
     Self.isProtected(types ?? [])
       || pasteboardItems?.contains { Self.isProtected($0.types) } == true
   }
+
+  var isCleared: Bool { types?.isEmpty == true && pasteboardItems?.isEmpty == true }
 
   var hasPublishedTypes: Bool {
     guard let types, !types.isEmpty, let items = pasteboardItems, !items.isEmpty else {
@@ -229,6 +232,7 @@ extension NSPasteboard: CompatibilityPasteboard {
     guard stillCurrent() else { return .stale }
     var ownedCount: Int?
     var wroteReplacement = false
+    var clearedOnly = false
     func ordinaryCopy(_ revision: Int) -> Bool {
       pasteboard.changeCount == revision && pasteboard.hasPublishedTypes
         && !pasteboard.holdsProtectedCopy && pasteboard.changeCount == revision
@@ -236,7 +240,7 @@ extension NSPasteboard: CompatibilityPasteboard {
     defer {
       // Pim marks its own replacement transient. Only the incoming copy must be ordinary.
       if let ownedCount, pasteboard.changeCount == ownedCount,
-        wroteReplacement || ordinaryCopy(ownedCount)
+        wroteReplacement || (clearedOnly ? pasteboard.isCleared : ordinaryCopy(ownedCount))
       {
         pasteboard.restore(saved, replacing: ownedCount, hostOnly: hostOnly)
       }
@@ -258,6 +262,12 @@ extension NSPasteboard: CompatibilityPasteboard {
     // After an app switch the first change can be a copy that the user made there. Keep it, even
     // if that leaves a very late copy of ours on the clipboard.
     guard fromTarget else { return .stale }
+    // The target cleared the board but published nothing before the deadline.
+    if pasteboard.isCleared {
+      clearedOnly = true
+      ownedCount = copiedCount
+      return .unavailable
+    }
     // Another owner may have made the only copy while the target ignored the shortcut.
     guard ordinaryCopy(copiedCount) else { return .clipboardProtected }
     ownedCount = copiedCount
@@ -358,14 +368,19 @@ extension NSPasteboard: CompatibilityPasteboard {
 
   /// Whether the target app was still in front when the clipboard changed.
   private func waitForCopy(after count: Int, pid: pid_t) async -> Bool {
-    guard pasteboard.changeCount == count else { return true }
+    // Clearing and publishing are separate steps of one clipboard revision.
+    func waiting() -> Bool {
+      let current = pasteboard.changeCount
+      return current == count || (current == count &+ 1 && !pasteboard.hasPublishedTypes)
+    }
+    guard waiting() else { return true }
     // Some editors commit a queued Copy after 250 ms, even when focus already reads back.
     let deadline = ContinuousClock.now.advanced(by: .milliseconds(600))
     // One non-cancelling polling task lets us restore the clipboard even after cancellation.
     return await Task { @MainActor [self] in
       var inFront = true
       var milliseconds = 2
-      while pasteboard.changeCount == count, ContinuousClock.now < deadline {
+      while waiting(), ContinuousClock.now < deadline {
         // A panel does not make the Copy of the app behind it someone else's.
         if environment.frontAppPID() != pid { inFront = false }
         try? await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(milliseconds))))

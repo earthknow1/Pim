@@ -528,6 +528,7 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
     items.contains { NSPasteboard.isProtected($0.map(\.0)) }
   }
 
+  var isCleared: Bool { items.isEmpty }
   var hasPublishedTypes: Bool { !items.isEmpty && items.allSatisfy { !$0.isEmpty } }
 
   var rejectsWrites = false
@@ -893,8 +894,44 @@ func aNewProtectedOrUnreadableCopyIsNeverClaimed(mark: String) async {
       board.setData(Data(), forType: .init(mark))
     }
   }
+  let started = ContinuousClock.now
   let status = await h.controller().performSelectionFallback(.layout, settings: .init())
-  #expect(status == .clipboardProtected)
-  #expect(board.changeCount == 1 && board.restores == 0 && board.reads == 0)
+  if mark == "unknown" {
+    #expect(started.duration(to: .now) >= .milliseconds(600))
+    #expect(status == .unavailable && board.restores == 1 && board.reads == 0)
+    #expect(board.string(forType: .string) == "previous")
+  } else {
+    #expect(status == .clipboardProtected)
+    #expect(board.changeCount == 1 && board.restores == 0 && board.reads == 0)
+  }
   #expect(h.pastedText.isEmpty && h.postedFlags.count == 2)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func copyWaitsForTheSameRevisionToPublishItsTypes(protected: Bool) async {
+  let h = CompatibilityHarness()
+  let board = h.pasteboard
+  board.setString("note", forType: .string)
+  h.fallbackSelection = nil
+  var publication: Task<Void, Never>?
+  h.onCopyAttempt = {
+    board.clearContents()
+    publication = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(20))
+      #expect(board.changeCount == 1)
+      board.setString("wmp", forType: .string)
+      if protected { board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")) }
+    }
+  }
+  let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+  #expect(board.hasPublishedTypes)
+  await publication?.value
+  if protected {
+    #expect(status == .clipboardProtected && board.holdsProtectedCopy)
+    #expect(board.restores == 0 && board.reads == 0 && board.changeCount == 1)
+    #expect(h.pastedText.isEmpty && board.string(forType: .string) == "wmp")
+  } else {
+    #expect(status == .replaced && h.pastedText == ["ไทย"])
+    #expect(board.restores == 1 && board.string(forType: .string) == "note")
+  }
 }
