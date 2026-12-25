@@ -23,19 +23,19 @@ cd Pim
 
 To send a change, fork the repository on GitHub and clone your fork instead. The steps are in [Send a change](#send-a-change).
 
-The language models (`*.lm`) are ordinary files in the repository. You do not need Git LFS, although some messages in the scripts still mention it.
+The language models (`*.lm`) are ordinary files in the repository.
 
 ## Test the engine
 
 You need Python 3, a C compiler and current stable Rust from [rustup](https://rustup.rs), which includes `rustfmt` and `clippy`.
-There are no crates to download. Rust 1.101.0 is known to pass on Linux. Ignore the 1.85 minimum in `Cargo.toml`: it is too low.
+There are no crates to download. Rust 1.100 is the oldest version that was tried, and 1.101.0 is known to pass on Linux.
 
 ```sh
 sh scripts/test-local.sh
 ```
 
-This runs the Python checks, `cargo fmt`, `clippy`, the Rust tests, the tests against the real language models, and a small C program that calls the engine the way Swift does.
-On a Mac it also checks the UI rules and Swift formatting, which needs Xcode. Without Xcode, use `sh scripts/test-rust.sh` instead.
+This runs the rules for code, documents and workflows, `cargo fmt`, `clippy`, the Rust tests, the tests against the real language models, and a small C program that calls the engine the way Swift does.
+On a Mac it also checks the rules for Swift and its formatting, which needs Xcode. Without Xcode, use `sh scripts/test-rust.sh` instead.
 It does not open windows, launch Pim or touch your settings.
 On Linux a successful run ends with `C ABI smoke passed`.
 On a Mac more checks follow that line, so go by the exit status: `echo $?` prints `0`.
@@ -47,6 +47,12 @@ sh scripts/test-rust.sh
 ```
 
 Rust tests live in `rust/tests/core.rs`.
+
+The rules that need no test run are in one script. It takes a few seconds, shows everything it finds at once, and each message says what to do instead:
+
+```sh
+sh scripts/lint.sh
+```
 
 ## Build the app
 
@@ -119,7 +125,7 @@ Use `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `
 Code, comments and identifiers are in English. Most documents are in Thai.
 
 **A `feat:` commit needs a diagnostics plan**, a short JSON file in `docs/diagnostics/` that says how anyone could tell where the feature stopped working without seeing the user's text.
-CI rejects the commit without one. Other types, such as `fix:`, do not need it.
+CI rejects the commit without one, and a subject without a type. Other types, such as `fix:`, do not need a plan.
 [The format](docs/diagnostics.md) is described in Thai, and [screenshot-ocr.json](docs/diagnostics/screenshot-ocr.json) is a complete example. If you get stuck, open the pull request anyway and ask.
 Check it yourself after committing:
 

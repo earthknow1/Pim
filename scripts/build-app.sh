@@ -7,16 +7,6 @@ if { [ -z "$sign_identity" ] || [ "$sign_identity" = - ]; } && [ "${ALLOW_ADHOC_
   echo "error: refusing ad-hoc signing; install an Apple Development certificate, set CODE_SIGN_IDENTITY, or set ALLOW_ADHOC_SIGNING=1" >&2
   exit 1
 fi
-# A checkout without `git lfs pull` holds pointer files instead of the models.
-find Sources/TypingAssistantCore/Resources -type f -exec sh -c '
-  for file do
-    case "$(head -c 40 "$file")" in
-      "version https://git-lfs.github.com/spec"*)
-        echo "error: Git LFS pointer instead of content: $file; run git lfs pull" >&2
-        exit 1
-        ;;
-    esac
-  done' sh {} +
 # A new pinned version needs its licences read before anything is built.
 python3 scripts/check-bundle.py
 rust_notices="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"

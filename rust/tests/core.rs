@@ -529,12 +529,12 @@ fn shipped_engine() -> Engine {
     let thai_bytes = std::fs::read(root.join("layout-thai.lm")).unwrap();
     let words = std::fs::read_to_string(root.join("en_words.txt")).unwrap();
     let engine = Engine::new(&english_bytes, &thai_bytes, &words);
-    assert!(engine.available(), "run git lfs pull");
+    assert!(engine.available(), "the shipped models did not load");
     engine
 }
 
 #[test]
-#[ignore = "requires Git LFS model content; test-rust.sh runs it when TALM resources are present"]
+#[ignore = "reads the shipped models; test-rust.sh runs it"]
 fn shipped_model_parity() {
     let fixture = LayoutFixture::new(shipped_engine());
     for (word, expected) in [
@@ -772,7 +772,7 @@ fn mixed_selection_repairs_only_evidenced_tokens_and_keeps_protected_text() {
 }
 
 #[test]
-#[ignore = "requires Git LFS model content"]
+#[ignore = "reads the shipped models; test-rust.sh runs it"]
 fn shipped_model_parity_shift_and_slash_words() {
     let fixture = LayoutFixture::new(shipped_engine());
     for (word, expected) in [

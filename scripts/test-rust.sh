@@ -8,7 +8,7 @@ if [ "$(head -c 4 Sources/TypingAssistantCore/Resources/layout-english.lm)" = TA
    [ "$(head -c 4 Sources/TypingAssistantCore/Resources/layout-thai.lm)" = TALM ]; then
   cargo test --test core shipped_model_parity --locked --offline -- --ignored
 elif [ "${TA_REQUIRE_MODELS:-0}" = 1 ]; then
-  echo 'error: model checks require Git LFS content; run git lfs pull' >&2
+  echo 'error: the layout models are missing or damaged; restore Sources/TypingAssistantCore/Resources/*.lm from Git' >&2
   exit 1
 fi
 sh scripts/build-rust.sh
