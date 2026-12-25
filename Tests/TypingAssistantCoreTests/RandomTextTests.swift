@@ -391,14 +391,15 @@ extension TextScenario {
   }
 
   /// A mark at the start of a line belongs to the break before it. ⇧← takes both, more than Pim
-  /// asked for.
-  @Test(arguments: ["\n", "\r\n"]) func aMarkBehindALineBreakLeavesNoSelectionBehind(
+  /// asked for. The same happens with a space after a picture, which an app gives no text for.
+  @Test(arguments: ["\n", "\r\n", "\u{FFFC} "]) func aMarkBehindALineBreakLeavesNoSelectionBehind(
     lineBreak: String
   ) async {
     let word = "\u{0E49}\u{0E33}\u{0E2A}\u{0E2A}\u{0E19}"
     let (field, commands) = fixture("one" + lineBreak + word, .keys)
     field.keyboardID = KeyboardLayout.thai.rawValue
     field.rejectsSelect = true
+    if lineBreak.hasPrefix("\u{FFFC}") { field.mayRead = { !NSLocationInRange(3, $0) } }
     let status = await commands.perform(.layout, settings: .init())
     #expect(field.view.string == "one" + lineBreak + (status == .replaced ? "hello" : word))
     #expect(field.view.selectedRange().length == 0)

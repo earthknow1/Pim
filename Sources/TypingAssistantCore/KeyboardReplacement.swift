@@ -231,12 +231,12 @@ import AppKit
         NSMaxRange(after.selection) == NSMaxRange(write.range)
       else { return .sourceChanged }
       if after.selection.location < write.range.location {
-        // A mark at the start of a line takes the line break in front of it into the selection.
+        // A mark at the start of a word takes the line break or space in front of it along.
         let extra = NSRange(
           location: after.selection.location,
           length: write.range.location - after.selection.location)
         let text = field.read(extra, in: origin) { evidence.confirm($0 == after) }
-        if let text, text.allSatisfy(\.isNewline) {
+        if let text, text.allSatisfy(\.isWhitespace) {
           temporary = .arrows(after)
           _ = await abort()
         }
