@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Metal
 import Testing
 import TypingAssistantCore
 import os
@@ -23,9 +24,14 @@ import os
   }
 }
 
+// The first AppKit drawing can register METAL_DEVICE_WRAPPER_TYPE halfway through a test.
+// Let Metal register its defaults once before taking any snapshot, regardless of test order.
+private let registerMetalDefaults: Void = { _ = MTLCreateSystemDefaultDevice() }()
+
 /// Restores the Settings keys a test changed, including keys absent before the test.
 /// A key that the test changed without naming it here would change every later test.
 @MainActor func preserveDefaults(_ keys: [String]) -> @MainActor () -> Void {
+  _ = registerMetalDefaults
   let defaults = UserDefaults.standard
   let before = defaults.dictionaryRepresentation()
   let saved = keys.map { defaults.object(forKey: $0) }
