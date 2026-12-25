@@ -1,19 +1,29 @@
 import AppKit
 import SwiftUI
 
-enum TutorialMessage {
-  static let mistyped = "gpHoouhwxdbo-hk;fh;pdyows,"
-  static let corrected = "เย็นนี้ไปกินข้าวด้วยกันไหม"
+/// A word as it comes out on the wrong keyboard, and the word that was meant.
+struct TutorialWord: Equatable, Sendable {
+  let typed: String
+  let meant: String
+
+  static let thai = Self(typed: "l;ylfu", meant: "สวัสดี")
+  static let english = Self(typed: "แนดดำำ", meant: "coffee")
+
+  /// Begins with a word that the reader of this language can judge.
+  static func inOrder(for language: AppLanguage) -> [Self] {
+    language == .thai ? [thai, english] : [english, thai]
+  }
 }
 
 enum TutorialLesson: Int, CaseIterable, Identifiable, Sendable {
-  case layout, translation, dictation
+  case layout, secondWord, translation, dictation
 
   var id: String { "\(self)" }
+  var isWord: Bool { self == .layout || self == .secondWord }
 
   var title: Localized {
     switch self {
-    case .layout:
+    case .layout, .secondWord:
       Localized("แก้ข้อความที่พิมพ์ผิดแป้น", "Fix keyboard layout")
     case .translation:
       Localized("แปลข้อความ", "Translate text")
@@ -47,7 +57,7 @@ struct TutorialShortcuts: Equatable, Sendable {
 
   private func binding(for lesson: TutorialLesson) -> (key: Shortcut, caption: Localized) {
     switch lesson {
-    case .layout: (layout, Localized("ปุ่มลัดแก้ข้อความ", "Fix shortcut"))
+    case .layout, .secondWord: (layout, Localized("ปุ่มลัดแก้ข้อความ", "Fix shortcut"))
     case .translation: (translation, Localized("ปุ่มลัดแปลภาษา", "Translate shortcut"))
     case .dictation where voice.hold != .unassigned:
       (voice.hold, Localized("กดค้างเพื่อพูด", "Hold to talk"))
@@ -76,6 +86,8 @@ struct TutorialShortcuts: Equatable, Sendable {
 @MainActor struct TutorialState: Equatable {
   private(set) var lesson: TutorialLesson
   private var finished: Bool
+  /// Only the two words. Pim asks for the permission after them.
+  let firstRun: Bool
   // Retrying keeps the lesson in the completion history, but its draft has no result yet.
   private var attempts: [TutorialLesson: TutorialStep]
   var completed: Set<TutorialLesson> { Set(attempts.keys) }
@@ -86,9 +98,11 @@ struct TutorialShortcuts: Equatable, Sendable {
     lesson: TutorialLesson = .layout,
     step: TutorialStep = .ready,
     completed: Set<TutorialLesson> = [],
-    shortcuts: TutorialShortcuts = .load()
+    shortcuts: TutorialShortcuts = .load(),
+    firstRun: Bool = false
   ) {
     self.lesson = lesson
+    self.firstRun = firstRun
     self.shortcuts = shortcuts
     finished = step == .finished
     attempts = Dictionary(uniqueKeysWithValues: completed.map { ($0, .practiced) })
@@ -97,9 +111,10 @@ struct TutorialShortcuts: Equatable, Sendable {
     }
   }
 
-  var total: Int { TutorialLesson.allCases.count }
-  var position: Int { lesson.rawValue + 1 }
-  var isLastLesson: Bool { lesson == TutorialLesson.allCases.last }
+  private var lessons: [TutorialLesson] {
+    TutorialLesson.allCases.filter { $0.isWord || !firstRun }
+  }
+  var isLastLesson: Bool { lesson == lessons.last }
   var showsResult: Bool { step == .practiced || step == .finished }
   var canGoBack: Bool { step == .finished || lesson != .layout }
 
@@ -116,7 +131,7 @@ struct TutorialShortcuts: Equatable, Sendable {
   mutating func back() {
     switch step {
     case .finished:
-      lesson = .dictation
+      lesson = lessons.last ?? .layout
       finished = false
     case .ready, .practiced:
       guard let previous = TutorialLesson(rawValue: lesson.rawValue - 1) else { return }
@@ -124,18 +139,21 @@ struct TutorialShortcuts: Equatable, Sendable {
     }
   }
 
-  mutating func skip() {
+  /// The two words are one subject, so Skip leaves both.
+  mutating func skip() { advance { !$0.isWord } }
+
+  mutating func next() {
+    guard step == .practiced else { return }
+    advance { _ in true }
+  }
+
+  private mutating func advance(to accepts: (TutorialLesson) -> Bool) {
     guard !finished else { return }
-    guard let next = TutorialLesson(rawValue: lesson.rawValue + 1) else {
+    guard let next = lessons.first(where: { $0.rawValue > lesson.rawValue && accepts($0) }) else {
       finish()
       return
     }
     lesson = next
-  }
-
-  mutating func next() {
-    guard step == .practiced else { return }
-    skip()
   }
 
   mutating func finish() {
@@ -156,42 +174,12 @@ enum TutorialStyle {
 }
 
 @MainActor final class Tutorial: NSObject, NSWindowDelegate {
-  enum Route: Equatable {
-    case permissionSetup(thenTutorial: Bool)
-    case tutorial
-    case settings
-    case background
-  }
-
   private let ai: AIService
   init(ai: AIService) { self.ai = ai }
 
   static let size = TutorialStyle.size
   static let menuTitle = Localized("แนะนำวิธีใช้ Pim…", "Pim Tutorial…")
   static let windowTitle = Localized("แนะนำวิธีใช้ Pim", "Pim Tutorial")
-
-  static func route(
-    firstLaunch: Bool, launch: PermissionSetup.Launch, requestedSettings: Bool
-  ) -> Route {
-    if requestedSettings { return .settings }
-    switch launch {
-    case .setup:
-      return .permissionSetup(thenTutorial: firstLaunch)
-    case .settings:
-      return firstLaunch ? .tutorial : .settings
-    case .background:
-      return firstLaunch ? .tutorial : .background
-    }
-  }
-
-  static func launchRoute(
-    model: SettingsModel, requestedSettings: Bool, defaults: UserDefaults = .standard
-  ) -> Route {
-    let first = PermissionSetup.firstLaunch(defaults: defaults)
-    let launch = PermissionSetup.launch(
-      model: model, requestedSettings: requestedSettings, defaults: defaults)
-    return route(firstLaunch: first, launch: launch, requestedSettings: requestedSettings)
-  }
 
   static func makeWindow(rootView: TutorialView) -> NSWindow {
     let window = TutorialWindow(
@@ -217,24 +205,43 @@ enum TutorialStyle {
   }
 
   private(set) var window: NSWindow?
+  private var onEnd: (() -> Void)?
+  var activate: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
 
-  func show() {
+  /// `onEnd` runs once, however the person leaves the practice of the first run.
+  func show(firstRun: Bool = false, onEnd: (() -> Void)? = nil) {
     if window == nil {
       let window = Self.makeWindow(
-        rootView: TutorialView(ai: ai) { [weak self] in self?.close() })
+        rootView: TutorialView(state: TutorialState(firstRun: firstRun), ai: ai) { [weak self] in
+          self?.window?.close()
+        })
       window.delegate = self
       self.window = window
+      self.onEnd = onEnd
     }
-    NSApp.activate(ignoringOtherApps: true)
+    activate()
     window?.makeKeyAndOrderFront(nil)
   }
 
-  func close() {
+  /// Closes the window without going on to the next step. True if that ended a first run.
+  @discardableResult func dismiss() -> Bool {
+    let firstRun = onEnd != nil
+    onEnd = nil
     window?.close()
+    return firstRun
+  }
+
+  func bringBackFirstRun() -> Bool {
+    guard window != nil, onEnd != nil else { return false }
+    show()
+    return true
   }
 
   func windowWillClose(_ notification: Notification) {
     window = nil
+    let end = onEnd
+    onEnd = nil
+    end?()
   }
 }
 
@@ -288,6 +295,13 @@ struct TutorialView: View {
 
   private func navigate(_ change: (inout TutorialState) -> Void) {
     resetKeys()
+    var next = state
+    change(&next)
+    if next.firstRun, next.step == .finished {
+      live.cancel()
+      onClose?()
+      return
+    }
     if state.step != .finished { saved[state.lesson] = (live.output ?? draft, original) }
     live.cancel()
     perform(change)
@@ -319,15 +333,14 @@ struct TutorialView: View {
     }
     original = draft
     switch state.lesson {
-    case .layout:
-      if let draft {
-        guard let result = TutorialPhysicalKeys.convert(draft), result != draft else {
-          feedback =
-            Localized("ลองพิมพ์ข้อความที่ผิดแป้นก่อน", "Type a message in the wrong layout first.").s
-          return
-        }
-        self.draft = result
+    case .layout, .secondWord:
+      let text = draft ?? word.typed
+      guard let result = TutorialPhysicalKeys.fix(text), result != text else {
+        feedback =
+          Localized("ลองพิมพ์ข้อความที่ผิดแป้นก่อน", "Type a message in the wrong layout first.").s
+        return
       }
+      if draft != nil { draft = result }
       perform { $0.practice() }
     case .translation: live.translate(draft ?? "")
     case .dictation:
@@ -345,6 +358,10 @@ struct TutorialView: View {
       type == .keyDown && event.keyCode == 36 && flags.intersection(Shortcut.modifierMask).isEmpty
     if type == .keyDown, event.keyCode == 53, live.phase.busy {
       cancelRequest()
+      return true
+    }
+    if type == .keyDown, event.keyCode == 53, state.firstRun {
+      if !repeated { navigate { $0.skip() } }
       return true
     }
     if isReturn {
@@ -381,7 +398,7 @@ struct TutorialView: View {
       if live.phase.recording { cancelRequest() }
       return false
     case .practice:
-      if !state.showsResult || state.lesson == .layout { practice() } else { resetKeys() }
+      if !state.showsResult || state.lesson.isWord { practice() } else { resetKeys() }
       return true
     case .hold(let id):
       guard !state.showsResult else {
@@ -398,9 +415,21 @@ struct TutorialView: View {
     }
   }
 
+  private var word: TutorialWord {
+    TutorialWord.inOrder(for: Preferences.resolvedLanguage)[state.lesson == .layout ? 0 : 1]
+  }
+
   private var sample: String {
-    guard state.lesson == .layout else { return "" }
-    return state.showsResult ? TutorialMessage.corrected : TutorialMessage.mistyped
+    guard state.lesson.isWord else { return "" }
+    return state.showsResult ? word.meant : word.typed
+  }
+
+  /// What VoiceOver reads after each step with a word.
+  var spoken: String {
+    let parts =
+      state.showsResult
+      ? [draft ?? sample, instruction] : [instruction, hint.isConfigured ? hint.key : ""]
+    return Announcement.spoken(parts.joined(separator: " "))
   }
 
   private var instruction: String {
@@ -418,9 +447,10 @@ struct TutorialView: View {
     }
     if state.showsResult {
       switch state.lesson {
-      case .layout:
+      case .layout, .secondWord:
         return Localized(
-          "กดปุ่มลัดซ้ำภายใน 60 วินาทีเพื่อคืนข้อความเดิม", "Press again within 60 seconds to undo."
+          "กดปุ่มลัดซ้ำภายใน 60 วินาทีเพื่อคืนข้อความเดิม หรือกด Return เพื่อไปต่อ",
+          "Press again within 60 seconds to undo, or press Return to continue."
         ).s
       case .translation:
         return Localized("แปลแล้ว กด Return เพื่อไปบทถัดไป", "Translated. Press Return to continue.").s
@@ -446,7 +476,13 @@ struct TutorialView: View {
         "พิมพ์ข้อความ แล้วกดปุ่มลัดหรือ Return เพื่อแปล",
         "Type a message, then use the shortcut or Return to translate."
       ).s
-    case .layout:
+    case .layout, .secondWord:
+      if draft == nil {
+        return Localized(
+          "ตั้งใจพิมพ์ “%@” แต่ลืมสลับแป้น กดปุ่มลัดพร้อมกันแล้ว Pim จะแก้ให้",
+          "You meant “%@” but forgot to switch keyboards. Press the shortcut and Pim fixes it."
+        )(word.meant)
+      }
       return Localized(
         "พิมพ์เองหรือใช้ข้อความนี้ แล้วกดปุ่มลัดพร้อมกัน",
         "Type your own message or use this one, then press the shortcut."
@@ -462,11 +498,23 @@ struct TutorialView: View {
     }
   }
 
+  private var nextTitle: String {
+    if !state.isLastLesson { return Localized("ถัดไป", "Next").s }
+    return state.firstRun
+      ? Localized("ใช้ในแอปอื่น", "Use in other apps").s : Localized("จบบทเรียน", "Finish").s
+  }
+
+  private var title: String {
+    state.firstRun
+      ? Localized("ลืมสลับแป้น ไม่ต้องพิมพ์ใหม่", "Forgot to switch keyboards? Don’t retype.").s
+      : state.lesson.title.s
+  }
+
   private var actionTitle: String {
     if live.phase.processing { return Localized("ยกเลิก", "Cancel").s }
     if live.phase.recording { return Localized("หยุดพูด", "Stop").s }
     switch state.lesson {
-    case .layout: return Localized("แก้ภาษา", "Fix layout").s
+    case .layout, .secondWord: return Localized("แก้ภาษา", "Fix layout").s
     case .translation: return Localized("แปลข้อความ", "Translate").s
     case .dictation: return Localized("เริ่มพูด", "Start speaking").s
     }
@@ -487,6 +535,7 @@ struct TutorialView: View {
             lesson: state.lesson, expanded: state.showsResult,
             editor: TutorialEditor(
               sample: sample, draft: live.output ?? draft, expanded: state.showsResult,
+              help: state.lesson.isWord ? spoken : instruction,
               edit: { text in
                 if live.phase != .idle { cancelRequest() }
                 draft = text
@@ -528,7 +577,7 @@ struct TutorialView: View {
       VStack(spacing: 7) {
         if state.step != .finished {
           HStack(spacing: 8) {
-            Text(state.lesson.title.s).font(.system(size: 18, weight: .semibold))
+            Text(title).font(.system(size: 18, weight: .semibold))
             if hint.isConfigured && (state.lesson == .dictation || targets.isEmpty) {
               Text(state.lesson == .dictation ? hint.key + " · " + hint.caption : hint.key)
                 .font(.system(size: 15, weight: .medium))
@@ -558,10 +607,20 @@ struct TutorialView: View {
             .accessibilityIdentifier("tutorial.back")
           }
           Spacer()
-          if state.step == .ready {
-            Button(Localized("ข้าม", "Skip").s) { navigate { $0.skip() } }
-              .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityIdentifier(
-                "tutorial.skip")
+          if state.step == .ready || state.lesson.isWord && state.step == .practiced {
+            Button {
+              navigate { $0.skip() }
+            } label: {
+              HStack(spacing: 6) {
+                Text(Localized("ข้าม", "Skip").s)
+                if state.firstRun { Text("esc").font(.system(size: 11, weight: .light)) }
+              }
+              .padding(.vertical, 6).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary)
+            .keyboardShortcut(state.firstRun ? .cancelAction : nil)
+            .accessibilityLabel(Localized("ข้าม", "Skip").s)
+            .accessibilityIdentifier("tutorial.skip")
           }
         }
         .frame(height: 34)
@@ -593,6 +652,11 @@ struct TutorialView: View {
       default: break
       }
     }
+    .onChange(of: spoken) { _, text in
+      if state.lesson.isWord, state.step != .finished {
+        Announcement.post(text, interrupts: false)
+      }
+    }
     .onDisappear {
       live.cancel()
       resetKeys()
@@ -604,14 +668,14 @@ struct TutorialView: View {
       switch state.step {
       case .ready:
         Button(actionTitle, action: runAction)
+          .keyboardShortcut(state.firstRun ? .defaultAction : nil)
           .accessibilityIdentifier("tutorial.practice")
       case .practiced:
         Button(Localized("ลองอีกครั้ง", "Try again").s) { practice() }
           .buttonStyle(TutorialButton(primary: false)).accessibilityIdentifier("tutorial.retry")
-        Button(state.isLastLesson ? Localized("จบบทเรียน", "Finish").s : Localized("ถัดไป", "Next").s)
-        {
-          navigate { $0.next() }
-        }.accessibilityIdentifier(state.isLastLesson ? "tutorial.finish" : "tutorial.next")
+        Button(nextTitle) { navigate { $0.next() } }
+          .keyboardShortcut(state.firstRun ? .defaultAction : nil)
+          .accessibilityIdentifier(state.isLastLesson ? "tutorial.finish" : "tutorial.next")
       case .finished:
         Button(Localized("เล่นอีกครั้ง", "Replay").s) {
           saved.removeAll()

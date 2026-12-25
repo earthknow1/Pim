@@ -57,6 +57,23 @@ import Testing
   #expect(entered == 1)
 }
 
+@Test @MainActor func controlF6AlsoLeadsFromADraftToTheResult() async throws {
+  let monitor = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
+  var entered = 0
+  monitor.onEnterResult = { entered += 1 }
+  monitor.quickMode = .editor
+  #expect(try press(97, .maskControl, in: monitor))
+  monitor.scrollTargets = visibleResult()
+  #expect(try press(97, in: monitor))
+  #expect(try !press(97, .maskControl, in: monitor))
+  // Inside the result the key keeps its meaning in macOS.
+  monitor.quickMode = nil
+  monitor.resultHasKeyboard = true
+  #expect(try press(97, .maskControl, in: monitor))
+  await drainInputQueue()
+  #expect(entered == 1)
+}
+
 @Test @MainActor func keysInTheResultPanelAreNotTypingInTheOtherApp() async throws {
   let monitor = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
   monitor.scrollTargets = visibleResult()

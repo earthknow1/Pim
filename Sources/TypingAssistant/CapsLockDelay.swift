@@ -62,17 +62,46 @@ import Observation
     _ = IOHIDSetModifierLockState(connection, Int32(kIOHIDCapsLockState), enabled)
   }
 
-  /// Startup, wake and Settings must not run competing hidutil processes.
+  nonisolated private static let override = CapsLockOverride(read: currentDelay, write: setDelay)
+
+  /// Startup, wake, Settings and quitting must not run competing hidutil processes.
   static func applyAsync(enabled: Bool) async -> Bool {
     await withCheckedContinuation { continuation in
-      writes.async { continuation.resume(returning: apply(enabled: enabled)) }
+      writes.async { continuation.resume(returning: override.apply(enabled)) }
     }
   }
 
-  nonisolated private static func apply(enabled: Bool) -> Bool {
+  static func start(enabled: Bool, ranBefore: Bool) {
+    writes.async {
+      override.start(enabled: enabled, ranBefore: ranBefore)
+      _ = override.apply(enabled)
+    }
+  }
+
+  /// The process ends right after this, so it waits. If hidutil hangs, the next start does it.
+  static func giveBackBeforeQuitting() {
+    let done = DispatchSemaphore(value: 0)
+    writes.async {
+      _ = override.giveBack()
+      done.signal()
+    }
+    _ = done.wait(timeout: .now() + 2)
+  }
+
+  nonisolated private static func currentDelay() -> Int? {
+    let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+    let key = "CapsLockDelayOverride" as CFString
+    if let value = IOHIDEventSystemClientCopyProperty(client, key) as? Int { return value }
+    let services = IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] ?? []
+    return services.lazy
+      .filter { IOHIDServiceClientConformsTo($0, 1, 6) != 0 }
+      .compactMap { IOHIDServiceClientCopyProperty($0, key) as? Int }.first
+  }
+
+  nonisolated private static func setDelay(_ value: Int) -> Bool {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
-    process.arguments = ["property", "--set", "{\"CapsLockDelayOverride\":\(enabled ? 0 : -1)}"]
+    process.arguments = ["property", "--set", "{\"CapsLockDelayOverride\":\(value)}"]
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     do { try process.run() } catch { return false }

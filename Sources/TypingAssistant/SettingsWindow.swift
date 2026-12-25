@@ -43,7 +43,7 @@ enum SettingsStyle {
   enum Sheet {
     static let apps = CGSize(width: 648, height: 424)
     static let exceptions = CGSize(width: 544, height: 422)
-    static let usage = CGSize(width: 570, height: 424)
+    static let usage = CGSize(width: 570, height: 456)
     static let searchWidth: CGFloat = 205
     static let assistantWidth: CGFloat = 70
     static let modeWidth: CGFloat = 105
@@ -60,7 +60,7 @@ enum SettingsStyle {
   let window: NSWindow
   let model: SettingsModel
   let permissionSetup: PermissionSetup
-  private var guide: PermissionGuide? {
+  private(set) var guide: PermissionGuide? {
     willSet { guide?.close() }
   }
   var onClose: (() -> Void)?
@@ -76,16 +76,13 @@ enum SettingsStyle {
     super.init()
     model.onShowPermissionSetup = { [weak permissionSetup] in permissionSetup?.show() }
     model.onPermissionGuide = { [weak self] access in
-      self?.guide = PermissionGuide(access: access, appURL: Bundle.main.bundleURL) {
-        [weak self] action in
+      self?.guide = PermissionGuide(
+        access: access, someApps: self?.model.access == .someApps, appURL: Bundle.main.bundleURL
+      ) { [weak self] action in
         guard let self else { return }
         guide = nil
         guard action == .back else { return }
-        if permissionSetup.window != nil {
-          permissionSetup.show()
-        } else {
-          show()
-        }
+        if !permissionSetup.bringBack() { show() }
       }
     }
     let host = NSHostingView(rootView: SettingsView(model: model, window: window))
@@ -125,10 +122,21 @@ enum SettingsStyle {
 
   func pollPermissions() {
     guard window.isVisible || permissionSetup.window != nil || guide != nil else { return }
+    let waited = model.awaitingPermission
     model.recheck()
+    if waited, model.trusted { permissionSetup.bringBack() }
+    // Removing Pim, or choosing single apps, changes the steps that are left.
+    if let guide, guide.access == .accessibility, !model.trusted,
+      guide.someApps != (model.access == .someApps)
+    {
+      model.onPermissionGuide(.accessibility)
+    }
     if let guide {
       let granted = guide.access == .accessibility ? model.trusted : model.screenAccess == .granted
-      if !guide.update(granted: granted, settingsFrame: PermissionGuide.settingsFrame()) {
+      if !guide.update(
+        granted: granted, settingsFrame: PermissionGuide.settingsFrame(),
+        settingsIsOpen: PermissionGuide.settingsIsOpen)
+      {
         self.guide = nil
       }
     }

@@ -14,6 +14,8 @@ struct VoiceStatus: Equatable, Sendable {
   private let session: VoiceSession
   private let statusChanged: (VoiceStatus?) -> Void
   private let failure: (VoiceSpeechError) -> Void
+  private let sounds: DictationSounds
+  private var isListening = false
   private var request: (id: UUID, engine: VoiceEngine)?
   private var deadline: Task<Void, Never>?
   var isActive: Bool { request != nil }
@@ -52,8 +54,9 @@ struct VoiceStatus: Equatable, Sendable {
     field: any TextAccess, speech: VoiceSpeechSession,
     latestEdit: @escaping @MainActor () -> CMTime? = { nil }, mayWrite: @escaping () -> Bool,
     record: @escaping CommandTrace.Recorder, statusChanged: @escaping (VoiceStatus?) -> Void,
-    failure: @escaping (VoiceSpeechError) -> Void
+    failure: @escaping (VoiceSpeechError) -> Void, sounds: DictationSounds = .init()
   ) {
+    self.sounds = sounds
     self.latestEdit = latestEdit
     session = VoiceSession(field: field, record: record, mayWrite: mayWrite, latestEdit: latestEdit)
     self.speech = speech
@@ -66,16 +69,16 @@ struct VoiceStatus: Equatable, Sendable {
     guard preferences.enabled,
       let id = session.begin(engine: preferences.engine)
     else {
-      statusChanged(nil)
+      report(nil)
       return
     }
     request = (id, preferences.engine)
-    statusChanged(VoiceStatus(engine: preferences.engine, phase: .preparing))
+    report(VoiceStatus(engine: preferences.engine, phase: .preparing))
     speech.start(
       preferences, stopOnSilence: stopOnSilence, latestEdit: latestEdit,
       onFirstSamples: { [weak self] in
         guard let self, request?.id == id, deadline == nil else { return }
-        statusChanged(VoiceStatus(engine: preferences.engine, phase: .listening))
+        report(VoiceStatus(engine: preferences.engine, phase: .listening))
       },
       onEvent: { [weak self] event in
         if event == .silence {
@@ -94,7 +97,7 @@ struct VoiceStatus: Equatable, Sendable {
 
   func finish() {
     guard let request, deadline == nil, speech.finish() else { return }
-    statusChanged(VoiceStatus(engine: request.engine, phase: .finishing))
+    report(VoiceStatus(engine: request.engine, phase: .finishing))
     deadline = Task { [weak self] in
       try? await Task.sleep(for: .seconds(15))
       guard let self, !Task.isCancelled, self.request?.id == request.id else { return }
@@ -119,6 +122,17 @@ struct VoiceStatus: Equatable, Sendable {
     if isActive && !session.isActive { close() }
   }
 
+  private func report(_ status: VoiceStatus?) {
+    let listens = status?.phase == .listening
+    if listens != isListening {
+      isListening = listens
+      if sounds.isOn(), let sound = sounds.play(listens ? .start : .stop), listens {
+        speech.leaveOut(sound)
+      }
+    }
+    statusChanged(status)
+  }
+
   private func closeIfFinished() {
     guard !session.isActive, isActive else { return }
     close()
@@ -130,7 +144,7 @@ struct VoiceStatus: Equatable, Sendable {
     deadline = nil
     request = nil
     speech.cancel()
-    statusChanged(nil)
+    report(nil)
   }
 }
 

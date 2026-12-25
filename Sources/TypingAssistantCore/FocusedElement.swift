@@ -28,6 +28,15 @@ import Foundation
   private static var isIndicatorQuery = false
   public private(set) static var timedOutInCurrentBudget = false
   public static var isInputQuery: Bool { inputDeadline != nil }
+  /// Codex's first AX focus read was measured at 1.47 s; background/input probes use 80 ms.
+  public static let messagingTimeout: Float = 2
+
+  /// What an input or background probe may still use. A command has no such budget.
+  static var inputSecondsLeft: Double? {
+    guard let left = inputDeadline.map({ ContinuousClock.now.duration(to: $0).components })
+    else { return nil }
+    return Double(left.seconds) + Double(left.attoseconds) / 1e18
+  }
 
   public static func clearCache(for pid: pid_t) {
     processes[pid] = nil
@@ -93,15 +102,13 @@ import Foundation
       if inputDeadline != nil { timedOutInCurrentBudget = true }
       return .cannotComplete
     }
-    if let inputDeadline {
+    if let seconds = inputSecondsLeft {
       let coolingDown =
         isIndicatorQuery ? isIndicatorCoolingDown(pid: pid) : isCoolingDown(pid: pid)
       guard !coolingDown else {
         timedOutInCurrentBudget = true
         return .cannotComplete
       }
-      let remaining = ContinuousClock.now.duration(to: inputDeadline).components
-      let seconds = Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
       guard seconds > 0.001 else {
         timedOutInCurrentBudget = true
         return .cannotComplete

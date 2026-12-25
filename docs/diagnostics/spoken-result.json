@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/SpokenResult.swift",
+  "boundary": "From a correction without a window that has already ended, through the wait for a pause in typing and for VoiceOver, to the end of Pim's spoken sentence or the moment it is dropped.",
+  "noLogReason": "The correction has already recorded its own status. Whether the sentence was said, cut off by a key or dropped changes nothing in the text, and an event for it would write down that the person uses VoiceOver.",
+  "metadata": [],
+  "privacy": "Only Pim's fixed copy is ever spoken. Never pass a corrected word, a selection, an app name or a system error to the voice, and never record whether VoiceOver is on or when it reads.",
+  "test": "Tests/TypingAssistantCoreTests/SpokenResultTests.swift#aSilentCorrectionIsSaidByPimWithVoiceOverAndPostedWithoutIt",
+  "verification": "Send the same correction through the app delegate with a made-up VoiceOver on and off, in both languages. Check that the voice gets the fixed text once or not at all, and read SpokenResult.swift to confirm that it meets no recorder and no logger."
+}

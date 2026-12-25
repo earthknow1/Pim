@@ -610,6 +610,86 @@ import Testing
     #expect(refreshed.origin != original.origin)
   }
 
+  /// A field of this process, told apart by its element alone.
+  private func focus(
+    _ element: pid_t, at selection: NSRange = NSRange(location: 6, length: 0)
+  ) -> AccessibilityText.Probe {
+    let field = AccessibilityText.Field(
+      element: AXUIElementCreateApplication(element), app: .current, role: kAXTextAreaRole,
+      secure: false, enabled: true, selection: selection)
+    return .editable(field, selection)
+  }
+
+  /// Focus a field the way a command does, then end one write there.
+  private func write(
+    _ result: WriteResult, to element: pid_t, in field: AccessibilityText,
+    during: () -> Void = {}
+  ) async throws {
+    let context = try #require(
+      FocusedElement.withInputBudget { field.context(after: focus(element)) })
+    _ = await field.noting(AXUIElementCreateApplication(element), in: context.origin) {
+      during()
+      return result
+    }
+  }
+
+  @Test func fieldIndicatorPromisesNoFixAndFindsNoTextAtTheStart() {
+    let field = AccessibilityText()
+    #expect(field.support(after: .none) == .none)
+    #expect(field.support(after: .behindPanel) == .none)
+    #expect(field.support(after: .secure) == .secure)
+    #expect(field.support(after: .unsupported) == .unsupported)
+    // An empty field, the start of a text and an editor that hides its text all look like this.
+    #expect(field.support(after: focus(811_005, at: NSRange())) == .nothingBefore)
+    #expect(field.support(after: focus(811_005)) == .editable)
+    let selected = NSRange(location: 0, length: 6)
+    #expect(field.support(after: focus(811_005, at: selected)) == .editable)
+  }
+
+  @Test func onlyTheFieldThatGotAnUnconfirmedWriteIsMarkedUntilOneIsConfirmed() async throws {
+    let field = AccessibilityText()
+    let written = TextSnapshot(
+      context: TextContext(origin: UUID(), selection: NSRange()), range: NSRange(), text: "")
+    // The person moves on while Pim still looks for the result.
+    try await write(.unverified, to: 811_005, in: field) {
+      _ = FocusedElement.withInputBudget { field.context(after: self.focus(811_006)) }
+    }
+    #expect(field.support(after: focus(811_005)) == .unconfirmed)
+    #expect(field.support(after: focus(811_006)) == .editable)
+    // Nothing is left to check in an empty field, and a password field stays closed.
+    #expect(field.support(after: focus(811_005, at: NSRange())) == .nothingBefore)
+    #expect(field.support(after: .secure) == .secure)
+
+    // A terminal never confirms a write. That must not wipe the mark of another app.
+    try await write(.unverified, to: 811_007, in: field)
+    #expect(field.support(after: focus(811_005)) == .unconfirmed)
+    #expect(field.support(after: focus(811_007)) == .unconfirmed)
+
+    // Where nothing was sent, the last write is still the unconfirmed one.
+    for refused in [WriteResult.notStarted, .sourceChanged] {
+      try await write(refused, to: 811_005, in: field)
+      try await write(refused, to: 811_006, in: field)
+      #expect(field.support(after: focus(811_005)) == .unconfirmed)
+      #expect(field.support(after: focus(811_006)) == .editable)
+    }
+    try await write(.written(written), to: 811_005, in: field)
+    #expect(field.support(after: focus(811_005)) == .editable)
+    #expect(field.support(after: focus(811_007)) == .unconfirmed)
+  }
+
+  @Test func aPasteIsUnconfirmedOnlyInTheFieldOfItsCommand() throws {
+    let field = AccessibilityText()
+    let first = try #require(
+      FocusedElement.withInputBudget { field.context(after: focus(811_005)) })
+    field.noteUnconfirmedWrite(in: UUID())
+    #expect(field.support(after: focus(811_005)) == .editable)
+    field.noteUnconfirmedWrite(in: first.origin)
+    #expect(field.support(after: focus(811_005)) == .unconfirmed)
+    _ = FocusedElement.withInputBudget { field.context(after: focus(811_006)) }
+    field.noteUnconfirmedWrite(in: first.origin)
+    #expect(field.support(after: focus(811_006)) == .editable)
+  }
+
   @Test func rangeReadbackRejectsFocusMovingToAnotherFieldDuringRead() async {
     let field = TestField("result")
     let range = NSRange(location: 0, length: 6)
@@ -1064,6 +1144,102 @@ private func axRechecksLengthAfterTheSourceRead(_ edit: SourceEdit, rangeWriter:
     #expect(field.view.selectedRange() == initial.selection)
     field.insert("x")
     #expect(field.view.string == (edit == .unchanged ? "ไทยx" : "wmpx wmp"))
+  }
+}
+
+/// Spotlight can open while the last count is read. The saved field would still take the write.
+/// It can also be gone again before Pim puts the caret back.
+@Test(arguments: [true, false], [true, false]) @MainActor
+func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool, closes: Bool) async throws {
+  let field = TestField("I said l;ylfu")
+  let initial = try #require(field.context)
+  let source = TextSnapshot(
+    context: initial, range: NSRange(location: 7, length: 6), text: "l;ylfu")
+  var away = false
+  var counted = false
+  var writes = 0
+  if rangeWriter {
+    _ = await AccessibilityText.replaceRange(
+      source, with: "สวัสดี", caret: .endOfResult, window: { nil }, matches: { field.matches($0) },
+      matchesCount: {
+        away = true
+        counted = true
+        return true
+      }, maySubmit: { !away },
+      write: { _, _ in
+        writes += 1
+        return (.success, true)
+      }, readback: { _, _, _ in nil })
+  } else {
+    _ = await AccessibilityText.replaceSelectedText(
+      source, with: "สวัสดี", caret: .endOfResult,
+      context: { field.context }, read: { field.read($0, in: $1) },
+      select: {
+        field.view.setSelectedRange($0)
+        return true
+      }, characterCount: { 13 },
+      confirmedCount: { _ in
+        away = true
+        counted = true
+        return 13
+      },
+      keyboardStays: {
+        defer { if closes { away = false } }
+        return !away
+      },
+      write: { _ in
+        writes += 1
+        return .success
+      })
+  }
+  #expect(counted && writes == 0)
+  #expect(field.view.string == "I said l;ylfu")
+  #expect(field.view.selectedRange() == initial.selection)
+}
+
+/// The panel can close right after it hid the field. The next answer is healthy again.
+@Test @MainActor func aFieldBehindAPanelIsNotForgotten() {
+  #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, behindPanel: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: false))
+}
+
+/// macOS can be slow to name the focused app. A letter typed meanwhile would replace the source.
+@Test @MainActor func aLetterDuringTheLastFocusQuestionStopsTheWrite() async throws {
+  let field = TestField("I said l;ylfu")
+  let initial = try #require(field.context)
+  var source = TextSnapshot(
+    context: initial, range: NSRange(location: 7, length: 6), text: "l;ylfu")
+  var waiting = 0
+  source.layoutWrite = LayoutWrite(
+    origin: initial.origin, resultEnd: 13, pendingUnits: { waiting })
+  var counted = false
+  var writes = 0
+  let result = await AccessibilityText.replaceSelectedText(
+    source, with: "สวัสดี", caret: .endOfResult, context: { field.context },
+    read: { field.read($0, in: $1) },
+    select: {
+      field.view.setSelectedRange($0)
+      return true
+    }, characterCount: { 13 },
+    confirmedCount: { _ in
+      counted = true
+      return 13
+    },
+    keyboardStays: {
+      // Only the last question. An earlier letter is caught by the checks in between.
+      if counted { waiting = 1 }
+      return true
+    },
+    write: { _ in
+      writes += 1
+      return .success
+    })
+  #expect(counted && writes == 0)
+  #expect(field.view.selectedRange() == initial.selection)
+  guard case .notStarted = result else {
+    Issue.record("A stopped write must not look like a sent one")
+    return
   }
 }
 

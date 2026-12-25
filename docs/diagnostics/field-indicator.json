@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistantCore/AccessibilityText.swift",
+  "boundary": "From the end of a write or a Paste to the mark beside the P: a filled dot, a ring or an exclamation mark for the field in front.",
+  "noLogReason": "The command behind the mark already records how it ended, as replaced, unverified or cancelled. The mark adds only that nobody could confirm the text, and logging it would say every second in which kind of field the person is.",
+  "metadata": [],
+  "privacy": "Pim keeps only references to the last fields it could not confirm, in memory until it quits. The fields, their number and the mark never reach daily files or exports, and the sentences name no app and quote no text.",
+  "test": "Tests/TypingAssistantCoreTests/AccessibilityReplacementTests.swift#onlyTheFieldThatGotAnUnconfirmedWriteIsMarkedUntilOneIsConfirmed",
+  "verification": "End made-up writes as confirmed, unconfirmed and refused in several fields, also with the focus elsewhere by then, and read which field is marked. Compare the shapes without color and the sentences in both languages. Look in the diff for a new Accessibility question: there must be none."
+}

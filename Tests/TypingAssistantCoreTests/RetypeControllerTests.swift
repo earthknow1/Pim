@@ -7,6 +7,7 @@ import Testing
 @MainActor final class RetypeHarness {
   var enabled = true
   var secureInput = false
+  var panelHasKeyboard = false
   var pid: pid_t? = 42_424
   var flags: CGEventFlags = []
   var modifierReads = 0
@@ -35,6 +36,10 @@ import Testing
       environment: .init(
         secureInputEnabled: { [unowned self] in secureInput },
         frontmostPID: { [unowned self] in
+          onPIDRead()
+          return panelHasKeyboard ? nil : pid
+        },
+        frontAppPID: { [unowned self] in
           onPIDRead()
           return pid
         },
@@ -299,4 +304,13 @@ func retypeStopsAtTheMatchingKeyUpWhenCancelled(event: Int) async {
   harness.flags = .maskShift
   #expect(await controller.perform(.layout) == .replaced)
   #expect(harness.line == "สวัสดี")
+}
+
+@Test @MainActor func retypeFinishesInTheSameAppWhenAPanelOpensAfterTheFirstKey() async {
+  let h = RetypeHarness()
+  let controller = h.controller()
+  h.type("wmp", layout: .english, into: controller)
+  h.onKeyDown = { [unowned h] in h.panelHasKeyboard = true }
+  #expect(await controller.perform(.layout) == .replaced)
+  #expect(h.line == "ไทย" && h.keyUps.count == 6)
 }
