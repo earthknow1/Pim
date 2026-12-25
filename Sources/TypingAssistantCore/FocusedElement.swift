@@ -300,6 +300,15 @@ import Foundation
     }
   }
 
+  /// One value of a list, without the others.
+  func value(_ name: String, at index: Int) -> CFTypeRef? {
+    var values: CFArray?
+    let status = FocusedElement.query(self) {
+      AXUIElementCopyAttributeValues(self, name as CFString, index, 1, &values)
+    }
+    return status == .success ? (values as? [CFTypeRef])?.first : nil
+  }
+
   private func copyValue(_ copy: (inout CFTypeRef?) -> AXError)
     -> (status: AXError, value: CFTypeRef?)
   {

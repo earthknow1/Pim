@@ -666,7 +666,7 @@ import Testing
     #expect(field.support(after: focus(811_007)) == .unconfirmed)
 
     // Where nothing was sent, the last write is still the unconfirmed one.
-    for refused in [WriteResult.notStarted, .sourceChanged] {
+    for refused in [WriteResult.notStarted, .sourceChanged, .refused(.lineBelow)] {
       try await write(refused, to: 811_005, in: field)
       try await write(refused, to: 811_006, in: field)
       #expect(field.support(after: focus(811_005)) == .unconfirmed)
@@ -1202,6 +1202,8 @@ func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool, closes: Bool) async
   #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: true))
   #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, behindPanel: true))
   #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: false))
+  #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, isSilent: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, isSilent: true))
 }
 
 /// macOS can be slow to name the focused app. A letter typed meanwhile would replace the source.

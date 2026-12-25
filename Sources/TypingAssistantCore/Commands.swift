@@ -84,11 +84,26 @@ public enum CommandStatus: String, Error, Sendable {
   case keyboardElsewhere
   /// A terminal does not remove a Thai letter with marks the way Pim counts it.
   case terminalMarks
+  /// A web editor hides where its lines end. A write there could join two of them, or put the
+  /// Insertion point in the next one.
+  case lineBelow
+  /// The same field, and nothing was found below. A picture in the line can look like this.
+  case lineUnclear
+  /// The same field, but the text or the result has several lines.
+  case singleLineOnly
+  /// The same field, and the Insertion point is not behind the text.
+  case caretElsewhere
+  /// The same field, and it did not answer in time.
+  case noFieldAnswer
   /// The write was sent but the field never showed the result within the readback deadline.
   case unverified
   case noSmartFix
   /// Copy and Paste would expose a password or a passing entry that is on the clipboard.
   case clipboardProtected
+
+  var isLineRefusal: Bool {
+    [.lineBelow, .lineUnclear, .singleLineOnly, .caretElsewhere, .noFieldAnswer].contains(self)
+  }
 }
 
 public struct TextContext: Equatable, Sendable {
@@ -285,6 +300,8 @@ public enum WriteResult {
   case notStarted
   /// No text went out, but contradictory source evidence rules out any fallback.
   case sourceChanged
+  /// Nothing was sent, because a write here could join two lines. No other method may try.
+  case refused(CommandStatus)
 
   init(readback: TextSnapshot?) { self = readback.map(Self.written) ?? .unverified }
 }
@@ -308,10 +325,20 @@ public struct TextReadObserver {
   var isTerminal: Bool { get }
   /// Whether a panel of another app hides the field for now.
   var keyboardIsElsewhere: Bool { get }
+  /// Whether Pim asks nothing for a moment, because the app of the field did not answer. A read
+  /// that fails now says nothing about the text.
+  var isSilent: Bool { get }
   var keyboardID: String { get }
   /// Let an active write validate the context already queried by the adapter.
   func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String?
   func holds(_ snapshot: TextSnapshot) -> Bool
+  /// Why no write can keep the lines around this text apart, or nil. Reads no text.
+  func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus?
+  /// The same for a Paste over what is selected now.
+  func refusal(toPasteOver context: TextContext) -> CommandStatus?
+  /// Whether this selection or Insertion point is in its own line, where an index cannot tell.
+  /// Moves the ends of a selection there first.
+  func keepsLine(_ context: TextContext) async -> Bool
   func matches(_ snapshot: TextSnapshot) -> Bool
   func characterCount(in origin: UUID) -> Int?
   func characterCount(ifMatching expected: TextContext) -> Int?
@@ -489,6 +516,10 @@ enum ReplacementReadback {
 
 extension TextAccess {
   public var keyboardIsElsewhere: Bool { false }
+  public var isSilent: Bool { false }
+  public func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? { nil }
+  public func refusal(toPasteOver context: TextContext) -> CommandStatus? { nil }
+  public func keepsLine(_ context: TextContext) async -> Bool { true }
 
   public func replace(
     _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
@@ -799,6 +830,8 @@ extension TextAccess {
   private var undoLifetime = UUID()
   private var restoreSelection: RestoreSelection?
   package private(set) var undoSelectionRevision = UUID()
+  /// The field in which the last accepted detection met a line that Pim may not write in.
+  package private(set) var autoRefusedIn: UUID?
   /// A submitted edit supersedes the previous result and its reason for losing Undo.
   private var undoLostToEdit: (origin: UUID, lifetime: UUID)?
   /// UTF-16 units from typing keystrokes already released by the background event tap and queued
@@ -1272,18 +1305,21 @@ extension TextAccess {
     switchKeyboard: Bool = true, eligible: () -> Bool
   ) async -> CommandStatus {
     replacedBeyondLastWordSpan = false
+    autoRefusedIn = nil
     guard let candidate else { return .nothingToConvert }
     contextChanged()
     let token = generation
     guard canAutoCorrect, field.matches(candidate.window) else { return .stale }
     interruptedTyping = nil
-    return await replace(
+    let status = await replace(
       candidate.snapshot, with: candidate.result.converted, isLayout: true,
       switchingTo: switchKeyboard ? candidate.result.layout.opposite : nil, token: token
     ) { selection in
       self.holdsAutoWindow(candidate.window, selection: selection)
         && self.canAutoCorrect && eligible() && self.isCurrent(token)
     }
+    if status.isLineRefusal { autoRefusedIn = candidate.snapshot.context.origin }
+    return status
   }
 
   private func holdsAutoWindow(_ window: TextSnapshot, selection: NSRange) -> Bool {
@@ -1359,6 +1395,8 @@ extension TextAccess {
     }
     func unavailable() -> CommandStatus {
       guard current() else { return .stale }
+      // Copy and Paste would meet the same lines.
+      if let refusal = field.refusal(toPasteOver: context) { return refusal }
       onRefusal { _ in check(self.field.context) }
       return .unavailable
     }
@@ -1656,11 +1694,12 @@ extension TextAccess {
       return .stale
     }
     switch restored {
-    case .notStarted, .sourceChanged:
+    case .notStarted, .sourceChanged, .refused:
       if lifetime == undoLifetime {
         self.undo?.restoring = false
         if action == .redo && self.undo?.repeatAction == nil { self.undo = nil }
       }
+      if case .refused(let reason) = restored, isCurrent(token) { return reason }
       return isCurrent(token) && !evidence.isHeldBack ? .failed : .stale
     case .written, .unverified: break
     }
@@ -1740,6 +1779,7 @@ extension TextAccess {
       mayBegin: authorized)
     let current = isCurrent(token)
     if case .sourceChanged = replacement { return .stale }
+    if case .refused(let reason) = replacement { return current ? reason : .stale }
     if case .notStarted = replacement {
       func stillCurrent(_ copied: String?) -> Bool {
         if let copied, snapshot.context.selection.length > 0,
@@ -1758,6 +1798,7 @@ extension TextAccess {
       guard authorized(snapshot.context.selection), stillCurrent(nil),
         recheck(snapshot, token: token, revision: revision)
       else { return .stale }
+      if let refusal = field.refusal(toPasteOver: snapshot.context) { return refusal }
       onRefusal(stillCurrent)
       return .failed
     }

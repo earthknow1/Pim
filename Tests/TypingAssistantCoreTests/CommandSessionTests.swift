@@ -1273,6 +1273,87 @@ func sessionUndoCancelsAIImmediately(action: ShortcutAction) async throws {
   #expect(h.statuses.last == CommandStatus.noUndo.message)
 }
 
+/// Copy and Paste would replace the same text, and join the same lines.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aRefusalToJoinLinesIsFinal(isSelected: Bool, canRead: Bool) async {
+  let h = SessionHarness("first l;ylfu")
+  defer { h.close() }
+  h.field.hidesLineEnds = true
+  h.field.canReadRange = canRead
+  h.allowsClipboardFallback = true
+  h.clipboard.fallbackSelection = "l;ylfu"
+  if isSelected { h.field.selectText("l;ylfu") }
+  if !canRead { h.blocked = .unavailable }
+  await h.perform(.layout)
+  #expect(h.text == "first l;ylfu")
+  #expect(h.notice == CommandStatus.lineBelow.message)
+  #expect(h.clipboard.copies == 0 && h.clipboard.pastedText.isEmpty)
+  #expect(h.clipboard.fallbackSelection == "l;ylfu")
+  await h.perform(.undo)
+  #expect(h.text == "first l;ylfu" && h.statuses.last == CommandStatus.noUndo.message)
+}
+
+/// Auto meets the same line end with every word, and every notice covers the text.
+@Test @MainActor func autoExplainsARefusedLineOnceInEachField() async throws {
+  let h = SessionHarness("")
+  defer { h.close() }
+  let reason = CommandStatus.lineBelow.message
+  h.field.hidesLineEnds = true
+  for _ in 1...3 { await (try h.startAuto("wmp ")).value }
+  #expect(h.text == "wmp wmp wmp " && h.seenNotices == [reason])
+  // A key that the person presses is answered every time, and does not start Auto again.
+  await h.perform(.layout)
+  await h.perform(.layout)
+  #expect(h.seenNotices == [reason, reason, reason])
+  await (try h.startAuto("wmp ")).value
+  #expect(h.seenNotices.count == 3)
+  // The next field gets its own notice.
+  h.field.origin = UUID()
+  for _ in 1...2 { await (try h.startAuto("wmp ")).value }
+  #expect(h.seenNotices.count == 4)
+}
+
+/// The one notice has its two seconds, also when the next word comes at once.
+@Test @MainActor func autoLeavesANoticeWhereItHasNothingNewToSay() async throws {
+  let h = SessionHarness("")
+  defer { h.close() }
+  h.field.hidesLineEnds = true
+  for _ in 1...2 { await (try h.startAuto("wmp ")).value }
+  #expect(h.notice == CommandStatus.lineBelow.message)
+  // The answer to a shortcut stays too.
+  h.session.showNotice("newer")
+  await (try h.startAuto("wmp ")).value
+  #expect(h.notice == "newer")
+  // Each reason is given once: a slow answer does not use up the notice about the line.
+  h.field.origin = UUID()
+  for reason in [CommandStatus.noFieldAnswer, .lineBelow, .noFieldAnswer] {
+    h.field.lineRefusal = reason
+    await (try h.startAuto("wmp ")).value
+  }
+  #expect(
+    h.seenNotices.suffix(2) == [
+      CommandStatus.noFieldAnswer.message, CommandStatus.lineBelow.message,
+    ])
+  // A word that Auto fixes has its own notice.
+  h.field.hidesLineEnds = false
+  await (try h.startAuto("wmp ")).value
+  #expect(h.notice?.contains(CommandStatus.replaced.message) == true)
+}
+
+@Test @MainActor func aRewriteThatCouldJoinLinesIsOfferedAsACopy() async throws {
+  let h = SessionHarness("first we need it") { _, _, _ in "We need it." }
+  defer { h.close() }
+  h.field.selectText("we need it")
+  h.field.hidesLineEnds = true
+  await h.perform(.rewrite)
+  #expect(h.text == "first we need it")
+  #expect(h.notice == CommandStatus.lineBelow.message)
+  let result = try #require(h.aiResult)
+  #expect(result.text == "We need it." && !result.canReplace)
+  h.session.copyAIResult()
+  #expect(h.copiedResult == "We need it.")
+}
+
 @Test @MainActor func unifiedCascadeFallsBackToSelectionClipboardAndTerminalRetype() async {
   // 1. Field hides insertion point, but user selected text -> Tier 3 Selection Clipboard Fallback.
   let h = SessionHarness("ignored")
@@ -2246,6 +2327,7 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
     .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
     .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified, .clipboardProtected,
+    .lineBelow, .lineUnclear, .singleLineOnly, .caretElsewhere, .noFieldAnswer,
   ]
   for language in [AppLanguage.thai, .english] {
     Preferences.setLanguage(language)

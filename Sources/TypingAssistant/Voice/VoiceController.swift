@@ -40,11 +40,12 @@ struct VoiceStatus: Equatable, Sendable {
         }
         return
       }
-      session.followCaret()
+      let areWordsLost = session.followCaret()
       guard session.isActive else {
-        close()
+        closeIfFinished()
         return
       }
+      if areWordsLost { failure(.wordsLeftOut) }
       speech.restartDecoder(at: latestEdit() ?? CMClockGetTime(CMClockGetHostTimeClock()))
     case .interrupt: interrupt()
     }
@@ -70,6 +71,7 @@ struct VoiceStatus: Equatable, Sendable {
       let id = session.begin(engine: preferences.engine)
     else {
       report(nil)
+      if preferences.enabled, let error = session.failure { failure(error) }
       return
     }
     request = (id, preferences.engine)
@@ -114,12 +116,12 @@ struct VoiceStatus: Equatable, Sendable {
 
   func interrupt() {
     session.interrupt()
-    if isActive { close() }
+    closeIfFinished()
   }
 
   func validateContext() {
     session.validateContext()
-    if isActive && !session.isActive { close() }
+    closeIfFinished()
   }
 
   private func report(_ status: VoiceStatus?) {
@@ -174,6 +176,19 @@ extension VoiceSpeechError {
       )
     case .recognitionFailed:
       Localized("ถอดเสียงไม่สำเร็จ ลองอีกครั้ง", "Couldn’t transcribe the audio. Try again.")
+    case .lineBelow: S.lineBelow
+    case .lineUnclear: S.lineUnclear
+    case .singleLineOnly: S.singleLineOnly
+    case .noFieldAnswer: S.noFieldAnswer
+    case .fieldStoppedAnswering:
+      Localized(
+        "ช่องนี้ตอบช้าเกินไป Pim จึงหยุดพิมพ์ด้วยเสียง คำที่พิมพ์แล้วยังอยู่ในช่อง",
+        "This field stopped answering, so dictation ended. The words so far are still there.")
+    case .wordsLeftOut:
+      Localized(
+        "ช่องนี้ตอบช้าเกินไป คำที่พูดก่อนเลื่อนเคอร์เซอร์จึงไม่ได้ลงในช่อง พูดต่อได้เลย",
+        "This field answered too slowly, so the words before your edit are missing. Dictation goes on."
+      )
     }
   }
 }

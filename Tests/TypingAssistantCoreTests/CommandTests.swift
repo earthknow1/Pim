@@ -1553,6 +1553,12 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   var onKeyboardQuestion: () -> Void = {}
   var afterKeyboardQuestion: () -> Void = {}
   var isTerminal = false
+  /// A web editor in which a write could join two lines.
+  var hidesLineEnds = false
+  var lineRefusal = CommandStatus.lineBelow
+  func refusal(toPasteOver context: TextContext) -> CommandStatus? {
+    hidesLineEnds ? lineRefusal : nil
+  }
   var exposesContext = true
   var canReadRange = true
   var rejectReadAcross: Int?
@@ -1683,6 +1689,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   ) async -> WriteResult {
     let text = text.string
     guard evidence.confirm(matches(snapshot)) else { return .notStarted }
+    guard !hidesLineEnds else { return .refused(lineRefusal) }
     isWriting = true
     defer { isWriting = false }
     func keyboardWrite() async -> WriteResult {

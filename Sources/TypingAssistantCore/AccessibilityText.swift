@@ -349,10 +349,13 @@ struct TextReplacement {
     let writable: Bool
     let supportsRangeReplacement: Bool
     let supportsStringForRange: Bool
+    let isChromium: Bool
   }
   private var capabilities: FieldCapabilities?
   private var warmedFocus: (pid: pid_t, element: AXUIElement, at: ContinuousClock.Instant)?
   private var isWriting = false
+  /// The change that a running write has to keep in one line of a web field.
+  private var lineChange: WebLine.Change<AXTextMarker>?
   public var onFocusChange: () -> Void = {}
   public var onTextChange: () -> Void = {}
   public var readObserver: TextReadObserver?
@@ -416,6 +419,7 @@ struct TextReplacement {
 
   public var isTerminal: Bool { Self.isTerminal(pid: pid) }
   public var keyboardIsElsewhere: Bool { KeyboardFocus.isElsewhere }
+  public var isSilent: Bool { FocusedElement.isCommandCoolingDown(pid: pid) }
 
   /// Inspects focus and capability once. Only commands may test the source with a text read.
   public func inspectForCommand(selectionOnly: Bool = false, captureContext: Bool = false) -> (
@@ -529,8 +533,13 @@ struct TextReplacement {
   }
 
   private let forDictation: Bool
+  /// See `WebLineChange.swift`.
+  private let fixesEveryWebLine: Bool
 
-  public init(forDictation: Bool = false) { self.forDictation = forDictation }
+  public init(forDictation: Bool = false, fixesEveryWebLine: Bool = false) {
+    self.forDictation = forDictation
+    self.fixesEveryWebLine = fixesEveryWebLine
+  }
 
   public var keyboardID: String { Keyboard.currentID ?? "" }
   public func selectKeyboard(_ id: String) -> Bool { Keyboard.select(id) }
@@ -549,7 +558,9 @@ struct TextReplacement {
       // open or close between the two questions, so either answer counts.
       let wasBehindPanel: Bool = if case .behindPanel = probed { true } else { false }
       let behindPanel = sameUnprotectedApp && (wasBehindPanel || KeyboardFocus.isElsewhere)
-      if Self.shouldForgetFocus(sameUnprotectedApp: sameUnprotectedApp, behindPanel: behindPanel) {
+      if Self.shouldForgetFocus(
+        sameUnprotectedApp: sameUnprotectedApp, behindPanel: behindPanel, isSilent: isSilent)
+      {
         // A synchronous focus notification would cancel the command before it can fall back.
         forget()
       }
@@ -584,8 +595,10 @@ struct TextReplacement {
     return TextContext(origin: origin, selection: selection)
   }
 
-  static func shouldForgetFocus(sameUnprotectedApp: Bool, behindPanel: Bool = false) -> Bool {
-    !sameUnprotectedApp || !(behindPanel || FocusedElement.timedOutInCurrentBudget)
+  static func shouldForgetFocus(
+    sameUnprotectedApp: Bool, behindPanel: Bool = false, isSilent: Bool = false
+  ) -> Bool {
+    !sameUnprotectedApp || !(behindPanel || isSilent || FocusedElement.timedOutInCurrentBudget)
   }
 
   private func cacheDOMIdentity(_ element: AXUIElement) {
@@ -680,7 +693,7 @@ struct TextReplacement {
     // A web editor can swap the node of a field while its origin stays.
     let current = origin == self.origin ? self.element ?? element : element
     switch result {
-    case .notStarted, .sourceChanged: break
+    case .notStarted, .sourceChanged, .refused: break
     case .written: unconfirmedFields.removeAll { $0 == element || $0 == current }
     case .unverified: noteUnconfirmedWrite(to: current)
     }
@@ -1267,11 +1280,13 @@ struct TextReplacement {
       : settable(element, kAXSelectedTextAttribute).flatMap {
         $0 ? settable(element, kAXSelectedTextRangeAttribute) : false
       }
+    let attributes = attributes(element)
     let result = FieldCapabilities(
       element: element, writable: writable == true, supportsRangeReplacement: supportsRange,
-      supportsStringForRange: names?.contains(kAXStringForRangeParameterizedAttribute) == true)
+      supportsStringForRange: names?.contains(kAXStringForRangeParameterizedAttribute) == true,
+      isChromium: WebLine.isChromium(attributes: attributes, parameterized: names))
     // A transient AX failure does not establish that a capability is absent.
-    if names != nil, writable != nil { capabilities = result }
+    if names != nil, writable != nil, attributes != nil { capabilities = result }
     return result
   }
 
@@ -1401,11 +1416,20 @@ struct TextReplacement {
     guard !Task.isCancelled, evidence.confirm(matches(snapshot)), let element else {
       return .notStarted
     }
+    return await replace(
+      snapshot, with: text.string, caret: caret, in: element, evidence: evidence,
+      mayBegin: mayBegin)
+  }
+
+  func replace(
+    _ snapshot: TextSnapshot, with text: String, caret: CaretTarget, in element: AXUIElement,
+    evidence: ReplacementEvidence, mayBegin: @MainActor (NSRange) -> Bool
+  ) async -> WriteResult {
     isWriting = true
     defer { isWriting = false }
     return await noting(element, in: snapshot.context.origin) {
       await write(
-        snapshot, with: text.string, to: element, caret: caret, evidence: evidence,
+        snapshot, with: text, to: element, caret: caret, evidence: evidence,
         mayBegin: mayBegin)
     }
   }
@@ -1434,13 +1458,18 @@ struct TextReplacement {
       event.postToPid(destination)
       return true
     }
+    // Decided once, before anything moves the selection. A refusal is final for every writer.
+    let (writer, change) = plan(for: snapshot, with: text, in: element)
+    lineChange = change
+    defer { lineChange = nil }
     func keyboardWrite() async -> WriteResult {
+      if let refusal = writer.keyRefusal { return .refused(refusal) }
       return await KeyboardReplacement.replace(
         snapshot, with: text, caret: caret, field: self, evidence: evidence,
         forDictation: forDictation, checkKeyboard: { KeyboardFocus.pid == destination },
         mayBegin: mayBegin, post: postKeyboard)
     }
-    if commandUsesKeyboardEvents && !forDictation {
+    if !writer.allowsDirect || (commandUsesKeyboardEvents && !forDictation) {
       return await keyboardWrite()
     }
     let minimumCount = max(NSMaxRange(snapshot.range), NSMaxRange(snapshot.context.selection))
@@ -1524,6 +1553,54 @@ struct TextReplacement {
     return await Self.replaceWithKeyboardFallback(
       direct, canFallback: { evidence.mayPrepare && self.matches(snapshot) },
       keyboardWrite: keyboardWrite)
+  }
+
+  /// Which writers keep the lines of a web field apart. Other fields have no hidden breaks.
+  func writer(
+    for snapshot: TextSnapshot, with text: String, in element: AXUIElement,
+    within limit: Duration = WebLine.timeLimit
+  ) -> WebLine.Writer {
+    guard fieldCapabilities(element).isChromium else { return .any }
+    return WebLine.writer(
+      for: snapshot.range, with: text, replacing: snapshot.text,
+      selection: snapshot.context.selection, count: characterCount(of: element).count, in: element,
+      within: limit)
+  }
+
+  /// The writer above, or the one for every line where it would not do.
+  private func plan(
+    for snapshot: TextSnapshot, with text: String, in element: AXUIElement,
+    within limit: Duration = WebLine.timeLimit
+  ) -> (writer: WebLine.Writer, change: WebLine.Change<AXTextMarker>?) {
+    let writer = writer(for: snapshot, with: text, in: element, within: limit)
+    guard fixesEveryWebLine,
+      let change = WebLine.change(
+        to: snapshot.range, with: text, replacing: snapshot.text,
+        selection: snapshot.context.selection, instead: writer, in: element)
+    else { return (writer, nil) }
+    return (.keysOnly, change)
+  }
+
+  public func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? {
+    element(in: snapshot.context.origin).flatMap {
+      plan(for: snapshot, with: "", in: $0, within: WebLine.startLimit).writer.refusal
+    }
+  }
+
+  public func refusal(toPasteOver context: TextContext) -> CommandStatus? {
+    let selected = TextSnapshot(context: context, range: context.selection, text: "")
+    // A Paste goes to the selection as it is.
+    return element(in: context.origin).flatMap {
+      writer(for: selected, with: "", in: $0).keyRefusal
+    }
+  }
+
+  public func keepsLine(_ context: TextContext) async -> Bool {
+    guard let lineChange else { return true }
+    guard let element = element(in: context.origin) else { return false }
+    return await WebLine.keep(context.selection, of: lineChange, in: element) {
+      self.context == context
+    }
   }
 
   static func replaceWithKeyboardFallback(
@@ -1763,7 +1840,12 @@ struct TextReplacement {
     guard matchesContext(expected, onMismatch: onMismatch), let element, maySelect(),
       app?.processIdentifier == pid
     else { return false }
-    return setRange(range, element: element)
+    let isSet = setRange(range, element: element)
+    // The index of a caret at the end of a line puts it in the next one, so the markers follow.
+    if let lineChange, range == lineChange.selection {
+      return element.select(from: lineChange.selected.start, to: lineChange.selected.end) || isSet
+    }
+    return isSet
   }
 
   private func forget() {
@@ -1840,6 +1922,12 @@ struct TextReplacement {
     }
   }
 
+  private func attributes(_ element: AXUIElement) -> [String]? {
+    var names: CFArray?
+    let status = FocusedElement.query(element) { AXUIElementCopyAttributeNames(element, &names) }
+    return status == .success ? names as? [String] : nil
+  }
+
   private func parameterizedAttributes(_ element: AXUIElement) -> [String]? {
     var names: CFArray?
     let status = FocusedElement.query(element) {
@@ -1907,7 +1995,7 @@ struct TextReplacement {
     return (status, status == .success ? value : nil)
   }
 
-  fileprivate func setAttribute(_ name: String, to value: CFTypeRef) -> AXError {
+  func setAttribute(_ name: String, to value: CFTypeRef) -> AXError {
     FocusedElement.query(self) { AXUIElementSetAttributeValue(self, name as CFString, value) }
   }
 }

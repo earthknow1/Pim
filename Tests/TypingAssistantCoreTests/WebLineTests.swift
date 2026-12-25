@@ -1,0 +1,1319 @@
+import AppKit
+import Carbon
+import Testing
+
+@testable import TypingAssistant
+@testable import TypingAssistantCore
+
+/// A web field as Chrome 159 showed it to macOS Accessibility on 25 December 2026, with the same
+/// harm where a write reached into the next paragraph.
+@MainActor final class ChromePage: TextAccess, SelectableMarkers {
+  /// The texts of the elements in one paragraph. A `<br>` is an element "\n", an empty paragraph
+  /// holds nothing else, a line with only a picture has no text, and a text box is one paragraph with
+  /// its breaks as characters. The mark of a list item is a paragraph where the item holds one too.
+  typealias Paragraph = [String]
+  struct Spot: Equatable {
+    var paragraph = 0, element = 0, offset = 0
+    /// The page set the caret between two lines of the field, not in a text.
+    var isBetweenLines = false
+  }
+
+  private(set) var paragraphs: [Paragraph]
+  private let isTextBox: Bool
+  /// A plain text box has none to show. A `<pre>` with an editor in it has.
+  var hasElements: Bool?
+  /// Text of the page behind the field, which the markers walk into.
+  private let textBehind: Int
+  /// A label in the same line, so that the first paragraph starts in front of the field.
+  var textInFront = 0
+  private var start = Spot()
+  private var end = Spot()
+  /// Whether Pim may trust the markers. Off, the page behaves like the version before this check.
+  var checksLines = true
+  var fixesEveryLine = false
+  var hidesMarkers = false
+  var knowsElements = true
+  var usesKeyboardEvents = false
+  var isForDictation = false
+  var hidesText = false
+  var refusesRangeWriter = false
+  var refusal: CommandStatus?
+  /// How long the page takes for each question about its lines.
+  var questionTime = Duration.zero
+  /// How many times Pim still asks before the page has time again. Nil for as long as it is set.
+  var slowChecks: Int? = 0
+  private(set) var questions = 0
+  enum Moment { case beforeWrite, inCheck, afterSelection, afterWrite }
+  /// When the page falls silent in the next write, and for how long.
+  var silence: (moment: Moment, length: Duration)?
+  private(set) var silentUntil = ContinuousClock.now
+  var isSilent: Bool { .now < silentUntil }
+  enum MarkerSetter { case works, refuses, doesNothing }
+  var markerSetter = MarkerSetter.works
+  var refusesKeys = false
+  /// The page moves the caret to the start of the next line after the first typed piece.
+  var movesCaretToNextLine = false
+  private var change: WebLine.Change<Spot>?
+
+  var readObserver: TextReadObserver?
+  let origin = UUID()
+  var keyboardID = KeyboardLayout.english.rawValue
+
+  init(_ paragraphs: [Paragraph], textBehind: Int = 0) {
+    self.paragraphs = paragraphs
+    self.textBehind = textBehind
+    isTextBox = false
+    hasElements = true
+  }
+
+  /// Typed lines can be elements of their own, with the break in front.
+  init(textBox elements: String..., textBehind: Int = 0, hasElements: Bool? = false) {
+    paragraphs = [elements]
+    self.textBehind = textBehind
+    self.hasElements = hasElements
+    isTextBox = true
+  }
+
+  static func behindLabel(_ paragraphs: [Paragraph]) -> ChromePage {
+    let page = ChromePage(paragraphs)
+    page.textInFront = 6
+    return page
+  }
+
+  var lines: [String] {
+    paragraphs.flatMap { paragraph in
+      paragraph == ["\n"] ? [""] : paragraph.joined().components(separatedBy: "\n")
+    }
+  }
+
+  // MARK: The page
+
+  private func isEmpty(_ paragraph: Int) -> Bool { paragraphs[paragraph] == ["\n"] }
+  private func isListMark(_ paragraph: Int) -> Bool { paragraphs[paragraph] == ["• "] }
+  private func length(_ paragraph: Int) -> Int { paragraphs[paragraph].joined().utf16.count }
+
+  private var starts: [Int] {
+    var next = 0
+    return paragraphs.indices.map { paragraph in
+      defer { next += length(paragraph) }
+      return next
+    }
+  }
+  private var text: String { paragraphs.joined().joined() }
+  private var count: Int {
+    text.utf16.count
+      + paragraphs.indices.dropFirst().filter {
+        !isEmpty($0) && !isEmpty($0 - 1) && !isListMark($0 - 1)
+      }.count
+  }
+
+  private func index(_ spot: Spot) -> Int {
+    starts[spot.paragraph]
+      + paragraphs[spot.paragraph][..<spot.element].joined().utf16.count + spot.offset
+  }
+
+  private func spot(_ paragraph: Int, _ offset: Int, upstream: Bool = true) -> Spot {
+    var left = offset
+    for (element, text) in paragraphs[paragraph].enumerated() {
+      let length = text.utf16.count
+      let isLast = element == paragraphs[paragraph].count - 1
+      if left < length || (left == length && (upstream || isLast)) {
+        return Spot(paragraph: paragraph, element: element, offset: left)
+      }
+      left -= length
+    }
+    return Spot(paragraph: paragraph)
+  }
+
+  /// Where two paragraphs share an index, Chrome takes the later one.
+  private func spot(at index: Int, upstream: Bool = false) -> Spot {
+    let paragraph =
+      starts.lastIndex { upstream && $0 > 0 ? $0 < index : $0 <= index } ?? 0
+    return spot(paragraph, min(index - starts[paragraph], length(paragraph)), upstream: upstream)
+  }
+
+  /// The text of the caret's paragraph up to the caret.
+  var textBeforeCaret: String {
+    let text = paragraphs[end.paragraph].joined() as NSString
+    return text.substring(to: index(end) - starts[end.paragraph])
+  }
+
+  func placeCaret(_ paragraph: Int, _ offset: Int? = nil) {
+    start = spot(paragraph, offset ?? length(paragraph))
+    end = start
+  }
+
+  func placeCaretBetweenLines(before paragraph: Int) {
+    start = Spot(paragraph: paragraph, isBetweenLines: true)
+    end = start
+  }
+
+  func select(_ paragraph: Int, _ from: Int = 0, to last: Int? = nil, _ offset: Int? = nil) {
+    start = spot(paragraph, from, upstream: false)
+    end = spot(last ?? paragraph, offset ?? length(last ?? paragraph))
+  }
+
+  func tripleClick(_ paragraph: Int) {
+    start = Spot(paragraph: paragraph)
+    end = Spot(paragraph: paragraph + 1)
+  }
+
+  func type(_ typed: String) {
+    let first = paragraphs[start.paragraph]
+    let last = paragraphs[end.paragraph]
+    let before = first[..<start.element]
+    let head = (first[start.element] as NSString).substring(to: start.offset) + typed
+    let tail = (last[end.element] as NSString).substring(from: end.offset)
+    let after = last[(end.element + 1)...]
+    var joined = isEmpty(end.paragraph) && after.isEmpty ? [head] : before + [head + tail] + after
+    if joined.count > 1 { joined.removeAll(where: \.isEmpty) }
+    if joined.joined().isEmpty, !isTextBox { joined = ["\n"] }
+    // Whatever the selection reaches joins the paragraph where it starts.
+    paragraphs.replaceSubrange(start.paragraph...end.paragraph, with: [joined])
+    let element = min(before.count, joined.count - 1)
+    let offset = isEmpty(start.paragraph) ? 0 : head.utf16.count
+    start = Spot(paragraph: start.paragraph, element: element, offset: offset)
+    end = start
+  }
+
+  var mayWriteOverSelection: Bool {
+    guard let context, context.selection.length > 0 else { return false }
+    let source = (text as NSString).substring(with: context.selection)
+    let snapshot = TextSnapshot(context: context, range: context.selection, text: source)
+    return writer(for: snapshot, with: "x").refusal == nil
+  }
+
+  /// Whether an index that is set brings the caret back to where it stands.
+  var indexIsItsOwn: Bool { spot(at: index(end)).paragraph == end.paragraph }
+
+  // MARK: Text markers, as measured
+
+  var selectedMarkers: (start: Spot, end: Spot)? { hidesMarkers ? nil : (start, end) }
+
+  /// The start of each paragraph inside one paragraph of the page: a break is one of its own.
+  private func breaks(in paragraph: Int) -> [Int] {
+    var found = [0]
+    for (offset, unit) in paragraphs[paragraph].joined().utf16.enumerated() where unit == 10 {
+      found += [offset, offset + 1]
+    }
+    return Set(found.filter { $0 < max(1, length(paragraph)) }).sorted()
+  }
+
+  func paragraphStart(at marker: Spot) -> Spot? {
+    // Bold text counts as a paragraph here, a list mark as another.
+    guard isTextBox else { return Spot(paragraph: marker.paragraph, element: marker.element) }
+    return spot(0, breaks(in: 0).last { $0 <= index(marker) } ?? 0, upstream: false)
+  }
+
+  func previousParagraphStart(before marker: Spot) -> Spot? {
+    guard marker.paragraph < paragraphs.count else {
+      return textBehind > 0 ? Spot(paragraph: paragraphs.count) : nil
+    }
+    let offset = index(marker) - starts[marker.paragraph]
+    if let start = breaks(in: marker.paragraph).last(where: { $0 < offset }) {
+      if marker.paragraph + start == 0, textInFront > 0 { return Spot(paragraph: -1) }
+      return spot(marker.paragraph, start, upstream: false)
+    }
+    guard marker.paragraph > 0 else { return nil }
+    let above = marker.paragraph - 1
+    return spot(above, breaks(in: above).last ?? 0, upstream: false)
+  }
+
+  func marker(before marker: Spot) -> Spot? {
+    let offset = index(marker) - starts[marker.paragraph]
+    if offset > 0 { return spot(marker.paragraph, offset - 1, upstream: false) }
+    // No marker stops at a picture.
+    guard let above = paragraphs.indices.last(where: { $0 < marker.paragraph && length($0) > 0 })
+    else { return nil }
+    var found = spot(above, length(above) - (isEmpty(marker.paragraph) ? 1 : 0))
+    found.isBetweenLines = marker.isBetweenLines
+    return found
+  }
+
+  func marker(after marker: Spot) -> Spot? {
+    let offset = index(marker) - starts[marker.paragraph]
+    if offset < length(marker.paragraph) {
+      var found = spot(marker.paragraph, offset + 1)
+      found.isBetweenLines = marker.isBetweenLines
+      return found
+    }
+    guard let below = paragraphs.indices.first(where: { $0 > marker.paragraph && length($0) > 0 })
+    else { return Spot(paragraph: paragraphs.count) }
+    return spot(below, isEmpty(below) ? 1 : 0)
+  }
+
+  /// The field, a line in it, and a piece of text or a picture in that line. A plain text box shows
+  /// none of these.
+  typealias Element = [Int]
+
+  var ownElement: Element { [] }
+
+  func element(at marker: Spot) -> Element? {
+    guard knowsElements, paragraphs.indices.contains(marker.paragraph) else { return nil }
+    return marker.isBetweenLines ? ownElement : [marker.paragraph, marker.element]
+  }
+
+  func parent(of element: Element) -> Element? { element.isEmpty ? nil : element.dropLast() }
+
+  func children(of element: Element) -> (count: Int, last: Element?)? {
+    guard hasElements != false, element.count < 2 else { return (0, nil) }
+    let count = element.first.map { paragraphs[$0].count } ?? paragraphs.count
+    return (count, element + [count - 1])
+  }
+
+  func isListMark(_ element: Element) -> Bool? { element.first.map(isListMark) }
+
+  func bounds(of element: Element) -> (start: Spot, end: Spot)? {
+    guard element.count == 2 else { return nil }
+    let start = Spot(paragraph: element[0], element: element[1])
+    var end = start
+    end.offset = paragraphs[start.paragraph][start.element].utf16.count
+    return (start, end)
+  }
+
+  func length(from start: Spot, to end: Spot) -> Int? {
+    func position(_ spot: Spot) -> Int {
+      if spot.paragraph < 0 { return -textInFront }
+      return spot.paragraph < paragraphs.count ? index(spot) : text.utf16.count + spot.offset
+    }
+    return abs(position(end) - position(start))
+  }
+
+  func select(from start: Spot, to end: Spot) -> Bool {
+    guard markerSetter != .refuses else { return false }
+    if markerSetter == .works { (self.start, self.end) = (start, end) }
+    return true
+  }
+
+  // MARK: Text access, with the writers that the app has
+
+  var context: TextContext? {
+    guard !isSilent else { return nil }
+    let (from, to) = (index(start), index(end))
+    return TextContext(origin: origin, selection: NSRange(location: from, length: to - from))
+  }
+
+  func characterCount(in origin: UUID) -> Int? { count }
+
+  func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String? {
+    let text = text as NSString
+    guard checking(context), !hidesText, range.location >= 0, NSMaxRange(range) <= text.length
+    else {
+      return nil
+    }
+    let found = text.substring(with: range)
+    readObserver?.observe(origin, .text(range, found))
+    return found
+  }
+
+  func paragraphStart(in origin: UUID) -> Int? {
+    guard start == end, index(end) > 0,
+      let length = previousParagraphStart(before: end).flatMap({ length(from: $0, to: end) })
+    else { return nil }
+    return AXParagraph.offset(caret: index(end), paragraphLength: length)
+  }
+
+  func select(
+    _ range: NSRange, from expected: TextContext, maySelect: @MainActor () -> Bool,
+    onMismatch: @MainActor (TextContext?) -> Void
+  ) -> Bool {
+    guard matchesContext(expected, onMismatch: onMismatch), maySelect() else { return false }
+    start = spot(at: range.location)
+    end = spot(at: NSMaxRange(range))
+    if let change, range == change.selection {
+      _ = select(from: change.selected.start, to: change.selected.end)
+    }
+    _ = fallSilent(at: .afterSelection)
+    return true
+  }
+
+  func selectKeyboard(_ id: String) -> Bool {
+    keyboardID = id
+    return true
+  }
+
+  func fallSilent(for length: Duration) { silentUntil = .now + length }
+
+  private func fallSilent(at moment: Moment) -> Bool {
+    guard let silence, silence.moment == moment else { return false }
+    self.silence = nil
+    fallSilent(for: silence.length)
+    return true
+  }
+
+  private func writer(
+    for snapshot: TextSnapshot, with text: String, within limit: Duration = WebLine.timeLimit
+  ) -> WebLine.Writer {
+    if let refusal { return .refused(refusal) }
+    if fallSilent(at: .inCheck) { return .refused(.noFieldAnswer) }
+    guard checksLines else { return .any }
+    let start = ContinuousClock.now
+    questions = 0
+    let isSlow = slowChecks != 0
+    slowChecks = slowChecks.map { max(0, $0 - 1) }
+    let questionTime = isSlow ? WebLine.timeLimit : questionTime
+    return WebLine.writer(
+      for: snapshot.range, with: text, replacing: snapshot.text,
+      selection: snapshot.context.selection, count: count, in: self,
+      within: limit,
+      now: {
+        self.questions += 1
+        return start + questionTime * self.questions
+      })
+  }
+
+  /// The same choice as in `AccessibilityText.plan`.
+  private func plan(
+    for snapshot: TextSnapshot, with text: String, within limit: Duration = WebLine.timeLimit
+  ) -> (writer: WebLine.Writer, change: WebLine.Change<Spot>?) {
+    let writer = writer(for: snapshot, with: text, within: limit)
+    guard fixesEveryLine,
+      let change = WebLine.change(
+        to: snapshot.range, with: text, replacing: snapshot.text,
+        selection: snapshot.context.selection, instead: writer, in: self)
+    else { return (writer, nil) }
+    return (.keysOnly, change)
+  }
+
+  func mayWrite(over length: Int) -> Bool {
+    guard let context else { return false }
+    let range = NSRange(location: context.selection.location - length, length: length)
+    return refusal(toReplace: TextSnapshot(context: context, range: range, text: "x")) == nil
+  }
+
+  func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? {
+    plan(for: snapshot, with: "", within: WebLine.startLimit).writer.refusal
+  }
+
+  func refusal(toPasteOver context: TextContext) -> CommandStatus? {
+    let selected = TextSnapshot(context: context, range: context.selection, text: "")
+    return writer(for: selected, with: "").keyRefusal
+  }
+
+  func keepsLine(_ context: TextContext) async -> Bool {
+    guard let change else { return true }
+    return await WebLine.keep(context.selection, of: change, in: self) { self.context == context }
+  }
+
+  func replace(
+    _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
+    evidence: ReplacementEvidence, mayBegin: @MainActor (NSRange) -> Bool
+  ) async -> WriteResult {
+    let text = text.string
+    _ = fallSilent(at: .beforeWrite)
+    guard evidence.confirm(matches(snapshot)) else { return .notStarted }
+    // The same order as in `AccessibilityText.replace`.
+    let (writer, change) = plan(for: snapshot, with: text)
+    self.change = change
+    defer { self.change = nil }
+    func keyboardWrite() async -> WriteResult {
+      if let refusal = writer.keyRefusal { return .refused(refusal) }
+      return await KeyboardReplacement.replace(
+        snapshot, with: text, caret: caret, field: self, evidence: evidence,
+        forDictation: isForDictation, modifiers: { [] },
+        eventSource: {
+          CGEventSource(stateID: .privateState) ?? CGEventSource(stateID: .combinedSessionState)
+        }, mayBegin: mayBegin,
+        post: { event in
+          guard !self.refusesKeys else { return false }
+          if event.type == .keyDown, let typed = NSEvent(cgEvent: event)?.characters {
+            self.type(event.getIntegerValueField(.keyboardEventKeycode) == 51 ? "" : typed)
+            if self.movesCaretToNextLine {
+              (self.start, self.end) = (
+                self.spot(at: self.index(self.end)), self.spot(at: self.index(self.end))
+              )
+            }
+          }
+          return true
+        })
+    }
+    if !writer.allowsDirect || usesKeyboardEvents { return await keyboardWrite() }
+    if let paragraph = paragraphStart(in: origin), paragraph > 0,
+      snapshot.range.location >= paragraph
+    {
+      return await keyboardWrite()
+    }
+    guard var length = evidence.measure(count, replacing: snapshot, with: text) else {
+      return .sourceChanged
+    }
+    let placeholder =
+      isForDictation
+      ? DictationPlaceholder(field: self, source: snapshot, text: text, count: length.original)
+      : nil
+    let direct = await AccessibilityText.replaceRange(
+      snapshot, with: text, caret: caret, window: textBeforeInsertionPoint,
+      matches: { mayBegin(snapshot.context.selection) && evidence.confirm(self.matches($0)) },
+      matchesCount: { length.stillMatches(self.count) },
+      write: { range, text in
+        guard !self.refusesRangeWriter else { return (.success, false) }
+        // This writer stops at the end of a paragraph, but it counts the hidden breaks above.
+        let hidden = self.count - self.text.utf16.count
+        let shift = NSMaxRange(range) <= self.length(0) ? 0 : min(hidden, range.location)
+        self.end = self.spot(at: NSMaxRange(range) - shift, upstream: true)
+        let start = range.length == 0 ? self.end : self.spot(at: range.location - shift)
+        self.start = start
+        self.type(text)
+        // Chrome leaves the result selected.
+        self.start = start
+        _ = self.fallSilent(at: .afterWrite)
+        return (.success, true)
+      },
+      readback: { range, text, caret in
+        await self.verifiedReplacement(
+          origin: self.origin, range: range, text: text, caret: caret,
+          expectedCharacterCount: length.expected, source: snapshot, placeholder: placeholder)?
+          .snapshot
+      })
+    if isForDictation || evidence.isHeldBack { return direct }
+    return await AccessibilityText.replaceWithKeyboardFallback(
+      direct, canFallback: { evidence.mayPrepare && self.matches(snapshot) },
+      keyboardWrite: keyboardWrite)
+  }
+}
+
+private let raw = "l;ylfu"
+private let fixed = "สวัสดี"
+
+struct LineCase: CustomTestStringConvertible, Sendable {
+  enum Place: Sendable {
+    case caret(Int, Int? = nil)
+    case selected(Int, Int = 0, to: Int? = nil, Int? = nil)
+    case triple(Int)
+  }
+  let name: String
+  let page: @MainActor @Sendable () -> ChromePage
+  let place: Place
+  /// What Pim says where it refuses.
+  let reason: CommandStatus
+  var testDescription: String { name }
+
+  init(
+    _ name: String, _ page: @escaping @MainActor @Sendable () -> ChromePage, _ place: Place,
+    reason: CommandStatus = .lineBelow
+  ) {
+    (self.name, self.page, self.place, self.reason) = (name, page, place, reason)
+  }
+
+  init(
+    _ name: String, _ paragraphs: [ChromePage.Paragraph], _ place: Place, textBehind: Int = 0,
+    reason: CommandStatus = .lineBelow
+  ) {
+    self.init(name, { ChromePage(paragraphs, textBehind: textBehind) }, place, reason: reason)
+  }
+
+  @MainActor func open() -> ChromePage {
+    let page = page()
+    switch place {
+    case .caret(let paragraph, let offset): page.placeCaret(paragraph, offset)
+    case .selected(let first, let from, let last, let to): page.select(first, from, to: last, to)
+    case .triple(let paragraph): page.tripleClick(paragraph)
+    }
+    return page
+  }
+
+  /// The word is in the only, the first or the last line, or in a plain text box, or more text of
+  /// its line follows.
+  static let written = [
+    LineCase("only line", [[raw]], .caret(0)),
+    LineCase("only line, page goes on", [[raw]], .caret(0), textBehind: 9),
+    LineCase("only line, text behind the caret", [[raw + " and more"]], .caret(0, 6)),
+    LineCase("only line, bold", [["see ", raw]], .caret(0)),
+    LineCase("only line, selected", [[raw]], .selected(0)),
+    LineCase("only line behind a label", { .behindLabel([[raw]]) }, .caret(0)),
+    LineCase("last line behind a label", { .behindLabel([["first"], [raw]]) }, .caret(1)),
+    LineCase("last line", [["first"], ["second"], [raw]], .caret(2)),
+    LineCase("last line, page goes on", [["first"], ["second"], [raw]], .caret(2), textBehind: 5),
+    LineCase("last line, bold above", [["fi", "rst"], ["see ", raw]], .caret(1)),
+    LineCase("last line below an empty one", [["first"], ["\n"], [raw]], .caret(2)),
+    LineCase("last line, list", [["• ", "first"], ["• ", raw]], .caret(1)),
+    LineCase("last line, selected", [["first"], [raw]], .selected(1)),
+    LineCase("last line, text behind", [["first"], [raw + " more"]], .caret(1, 6), textBehind: 7),
+    LineCase("first line, text behind the caret", [[raw + " more"], ["two"]], .caret(0, 6)),
+    LineCase(
+      "middle line, text behind the caret", [["first"], [raw + " more"], ["last"]], .caret(1, 6)),
+    LineCase("middle line, one letter behind", [["first"], [raw + "."], ["last"]], .caret(1, 6)),
+    LineCase(
+      "middle line, part of it selected", [["first"], ["see \(raw) now"], ["\n"]],
+      .selected(1, 4, to: 1, 10)),
+    LineCase("last line after a soft break", [["first", "\n", raw]], .caret(0)),
+    LineCase("only item of a list", item(raw), .caret(1)),
+    LineCase("last item of a list", item("first") + item("two") + item(raw), .caret(5)),
+    LineCase("line below a list", item("first") + item("two") + [[raw]], .caret(4)),
+    LineCase("text box, middle", { ChromePage(textBox: "first\n\(raw)\nlast") }, .caret(0, 12)),
+    LineCase("text box, first", { ChromePage(textBox: "\(raw)\nlast") }, .caret(0, 6)),
+    LineCase(
+      "text box, typed lines", { ChromePage(textBox: "first", "\n" + raw, "\n", "\nlast") },
+      .caret(0, 12)),
+    LineCase(
+      "one element with breaks",
+      { ChromePage(textBox: "first\n\(raw)\nlast", hasElements: true) }, .caret(0, 12)),
+    LineCase(
+      "text box, last", { ChromePage(textBox: "first\n\(raw)", textBehind: 5) }, .caret(0)),
+    LineCase(
+      "text box, selected", { ChromePage(textBox: "first\n\(raw)\nlast") },
+      .selected(0, 6, to: 0, 12)),
+  ]
+
+  /// The markers show the start of the bold text like the start of a line with one letter.
+  static let refusedWithoutNeed = "middle line, bold behind"
+
+  /// The mark of a list item and its text, where the item holds a paragraph. Chrome shows a break
+  /// between the two and leaves it out of the character count.
+  private static func item(_ text: String) -> [ChromePage.Paragraph] { [["• "], [text]] }
+
+  /// Pim cannot prove that the lines around the word stay apart.
+  static let refused = [
+    // The breaks behind the marks are as many as the characters below.
+    LineCase("list item above an empty line", item(raw) + [["\n"]], .caret(1)),
+    LineCase(
+      "last list item above a line",
+      ["one", "two", "three", "four", raw].flatMap(item) + [["ครับ"]], .caret(9)),
+    LineCase(
+      "list item above another one",
+      ["one", "two", "three", "four", "five", "six", "seven", raw, "hello"].flatMap(item),
+      .caret(15)),
+    LineCase("first line behind a label", { .behindLabel([[raw], ["two"]]) }, .caret(0)),
+    LineCase("first line", [[raw], ["two"], ["last"]], .caret(0)),
+    LineCase("first line of three breaks", [["see " + raw], ["\n"], ["last"]], .caret(0)),
+    LineCase("first line, selected", [[raw], ["two"]], .selected(0)),
+    LineCase("first line, triple click", [[raw], ["two"]], .triple(0)),
+    LineCase(
+      "middle line, bold behind", [["first"], [raw, " more"], ["last"]], .caret(1, 6),
+      reason: .lineUnclear),
+    LineCase("middle line", [["first"], [raw], ["last"]], .caret(1)),
+    LineCase("middle line, page goes on", [["first"], [raw], ["last"]], .caret(1), textBehind: 9),
+    LineCase(
+      "last line of text above a picture", [["first"], [raw], [""]], .caret(1),
+      reason: .lineUnclear),
+    LineCase("only line of text above a picture", [[raw], [""]], .caret(0), reason: .lineUnclear),
+    LineCase(
+      "an empty line above, a picture below", [["\n"], [raw], [""]], .caret(1),
+      reason: .lineUnclear),
+    LineCase("middle line above one letter", [["first"], [raw], ["Q"]], .caret(1)),
+    LineCase(
+      "one letter below, empty and short lines above",
+      [["first"], ["\n"], ["a"], ["second"], [raw], ["Q"]], .caret(4)),
+    LineCase("middle line above an empty one", [["first"], [raw], ["\n"]], .caret(1)),
+    LineCase(
+      "middle line between empty ones", [["first"], ["\n"], [raw], ["\n"], ["last"]], .caret(2)),
+    LineCase("middle line, bold", [["first"], ["see ", raw], ["last"]], .caret(1)),
+    LineCase("middle line, list", [["• ", "first"], ["• ", raw], ["• ", "last"]], .caret(1)),
+    LineCase("middle line, selected", [["first"], [raw], ["last"]], .selected(1)),
+    LineCase("middle line, triple click", [["first"], [raw], ["last"]], .triple(1)),
+    LineCase(
+      "middle line behind a label", { .behindLabel([["first"], [raw], ["last"]]) }, .caret(1)),
+    LineCase(
+      "two lines", [["first"], [raw], [raw], ["last"]], .selected(1, to: 2),
+      reason: .singleLineOnly),
+    LineCase(
+      "first two lines", [[raw], [raw], ["last"]], .selected(0, to: 1),
+      reason: .singleLineOnly),
+    LineCase(
+      "last line, selected from the line above", [["first"], [raw]], .selected(0, 5, to: 1),
+      reason: .singleLineOnly),
+    LineCase(
+      "caret at the start of the next line", [["first"], [raw], ["last"]], .caret(2, 0),
+      reason: .caretElsewhere),
+  ]
+}
+
+/// What the lines around the word look like after a fix, a refusal and an Undo.
+@MainActor private func fix(_ page: ChromePage) async
+  -> (
+    status: CommandStatus, lines: [String], beforeCaret: String, undo: CommandStatus,
+    undone: [String]
+  )
+{
+  let commands = CommandController(field: page)
+  let status = await commands.perform(.layout, settings: .init())
+  let (lines, beforeCaret) = (page.lines, page.textBeforeCaret)
+  let undo = await commands.undo()
+  return (status, lines, beforeCaret, undo, page.lines)
+}
+
+@Test(arguments: LineCase.written, [false, true]) @MainActor
+func aWordIsFixedWhereTheLinesStayApart(test: LineCase, usesKeys: Bool) async {
+  let page = test.open()
+  page.usesKeyboardEvents = usesKeys
+  let before = page.lines
+  let expected = before.map { $0.replacingOccurrences(of: raw, with: fixed) }
+  let found = await fix(page)
+  #expect(found.status == .replaced)
+  #expect(found.lines == expected)
+  #expect(found.beforeCaret.hasSuffix(fixed))
+  #expect(found.undo == .undone)
+  #expect(found.undone == before)
+  #expect(page.textBeforeCaret.hasSuffix(raw))
+}
+
+@Test(arguments: LineCase.refused) @MainActor
+func aWordStaysAsItIsWhereTwoLinesCouldJoin(test: LineCase) async {
+  for usesKeys in [false, true] {
+    let page = test.open()
+    page.usesKeyboardEvents = usesKeys
+    let before = page.lines
+    let found = await fix(page)
+    #expect(found.status == test.reason)
+    #expect(found.lines == before)
+    #expect(found.undo == .noUndo)
+  }
+}
+
+/// The stand-in does the harm that Chrome does, so the tests above can fail.
+@Test(arguments: LineCase.refused.filter { $0.name != LineCase.refusedWithoutNeed }) @MainActor
+func theOldWriterHarmsTheLines(test: LineCase) async {
+  let page = test.open()
+  page.checksLines = false
+  let before = page.lines
+  let expected = before.map { $0.replacingOccurrences(of: raw, with: fixed) }
+  let found = await fix(page)
+  // With the caret in the next line, the next key lands there.
+  #expect(
+    found.lines != expected || !found.beforeCaret.hasSuffix(fixed) || found.undone != before)
+}
+
+/// Auto replaces the space behind the word too, so it meets the hidden break at the end of a line.
+@Test(arguments: [
+  ("one ", "", false), ("two ", "", false), ("two ", " more", true), ("three ", "", true),
+])
+@MainActor func autoKeepsTheLinesApart(line: String, behind: String, isFixed: Bool) async throws {
+  let page = ChromePage(["one ", "two ", "three "].map { [$0 + ($0 == line ? behind : "")] })
+  let commands = CommandController(field: page)
+  let index = try #require(["one ", "two ", "three "].firstIndex(of: line))
+  page.placeCaret(index, line.utf16.count)
+  for key in raw + " " {
+    commands.typed(String(key), layout: .english)
+    page.type(String(key))
+  }
+  let before = page.lines
+  #expect(before[index] == line + raw + " " + behind)
+  #expect(commands.detect(.auto) != nil)
+  #expect(await commands.acceptDetection() == (isFixed ? .replaced : .lineBelow))
+  #expect(
+    page.lines == (isFixed ? before.map { $0.replacingOccurrences(of: raw, with: fixed) } : before))
+  #expect(await commands.undo() == (isFixed ? .undone : .noUndo))
+  #expect(page.lines == before)
+}
+
+// MARK: Every line, off until a browser has shown it
+
+extension LineCase {
+  /// More than one line, or the word of another one.
+  static let stillRefused = ["two lines", "first two lines", "caret at the start of the next line"]
+}
+
+@Test @MainActor func everyLineIsOff() throws {
+  let defaults = try #require(UserDefaults(suiteName: "everyLineIsOff-\(UUID())"))
+  #expect(!Preferences.fixesEveryWebLine(defaults: defaults))
+}
+
+/// What the person types next has to land behind the word, also where the line used to be refused.
+@Test(arguments: LineCase.written + LineCase.refused) @MainActor
+func aWordIsFixedInEveryLine(test: LineCase) async {
+  let page = test.open()
+  page.fixesEveryLine = true
+  let before = page.lines
+  let isFixed = !LineCase.stillRefused.contains(test.name)
+  let commands = CommandController(field: page)
+  #expect(
+    await commands.perform(.layout, settings: .init()) == (isFixed ? .replaced : test.reason))
+  #expect(
+    page.lines == (isFixed ? before.map { $0.replacingOccurrences(of: raw, with: fixed) } : before))
+  #expect(!isFixed || page.textBeforeCaret.hasSuffix(fixed))
+  #expect(await commands.undo() == (isFixed ? .undone : .noUndo))
+  #expect(page.lines == before)
+  #expect(!isFixed || page.textBeforeCaret.hasSuffix(raw))
+}
+
+/// Pim types only when the field shows the selection in its own line. Then the caret goes back.
+@Test(arguments: [ChromePage.MarkerSetter.refuses, .doesNothing]) @MainActor
+func aSelectionThatStaysInTheNextLineIsNotTypedOver(setter: ChromePage.MarkerSetter) async {
+  for name in ["middle line", "middle line, triple click", "middle line above an empty one"] {
+    let page = LineCase.refused.first { $0.name == name }!.open()
+    page.fixesEveryLine = true
+    page.markerSetter = setter
+    let (before, selection) = (page.lines, page.context?.selection)
+    #expect(await fix(page).status == .lineBelow)
+    #expect(page.lines == before)
+    #expect(page.context?.selection == selection)
+  }
+}
+
+@Test @MainActor func anUnsentKeyDoesNotBecomeAPaste() async {
+  for test in LineCase.refused {
+    let page = test.open()
+    page.fixesEveryLine = true
+    page.refusesKeys = true
+    let before = page.lines
+    // Pim has moved this selection into the last line, where a Paste is safe as well.
+    let isNowSafe = test.name == "last line, selected from the line above"
+    #expect(
+      await fix(page).status == (isNowSafe ? .failed : test.reason), "\(test.name)")
+    #expect(page.lines == before)
+    if isNowSafe {
+      page.type(fixed)
+      #expect(page.lines == ["first", fixed])
+    }
+  }
+}
+
+/// A result takes several keys. The rest must not land in the next line.
+@Test(arguments: [false, true]) @MainActor
+func aCaretThatLeavesTheLineEndsTheWrite(movesCaret: Bool) async throws {
+  let source = "we need it soon"
+  let answer = "We will need the whole report soon."
+  let page = ChromePage([["first"], [source], ["last"]])
+  page.fixesEveryLine = true
+  page.movesCaretToNextLine = movesCaret
+  page.select(1)
+  let commands = CommandController(field: page)
+  let selection = try commands.selectedTextForAI().get()
+  let status = await commands.replaceAI(selection, with: answer)
+  #expect(status == (movesCaret ? .unverified : .replaced))
+  #expect(page.lines.first == "first" && page.lines.last == "last" && page.lines.count == 3)
+  guard !movesCaret else { return }
+  #expect(page.lines[1] == answer)
+  #expect(await commands.undo() == .undone)
+  #expect(page.lines == ["first", source, "last"])
+}
+
+@Test @MainActor func aMiddleLineTakesPlainTextOnly() async throws {
+  for (source, answer) in [
+    ("see \u{FFFC} now", "See it now"), ("see it", "See it.\nNow."), ("see it", "See\tit"),
+    ("see\tit", "See it"),
+  ] {
+    let page = ChromePage([["first"], [source], ["last"]])
+    page.fixesEveryLine = true
+    page.select(1)
+    let commands = CommandController(field: page)
+    let selection = try commands.selectedTextForAI().get()
+    let reason = answer.contains("\n") ? CommandStatus.singleLineOnly : .lineBelow
+    #expect(await commands.replaceAI(selection, with: answer) == reason)
+    #expect(page.lines == ["first", source, "last"])
+  }
+}
+
+@Test(arguments: [("note ", true), ("", false)]) @MainActor
+func dictationCorrectsItselfInAMiddleLine(line: String, starts: Bool) async throws {
+  let page = ChromePage([["first"], [line.isEmpty ? "\n" : line], ["last"]])
+  page.fixesEveryLine = true
+  page.isForDictation = true
+  page.placeCaret(1, line.isEmpty ? 0 : nil)
+  let voice = VoiceSession(field: page)
+  let id = voice.begin(engine: .apple)
+  #expect((id != nil) == starts)
+  guard let id else { return }
+  for heard in ["ล", "ลอง", "ลองดู", "ลองทำ"] { await voice.receive(.partial(heard), for: id) }
+  await voice.receive(.final("ลองทำ"), for: id)
+  #expect(page.lines == ["first", line + "ลองทำ", "last"])
+  #expect(await voice.undo())
+  #expect(page.lines == ["first", line, "last"])
+}
+
+/// Pim counts the breaks above the last line, and stops in a very long text.
+@Test(arguments: [(100, true), (200, false)]) @MainActor
+func theLastLineOfALongTextIsFixed(linesAbove: Int, isFixed: Bool) async {
+  let page = ChromePage((0..<linesAbove).map { ["line \($0)"] } + [[raw]])
+  page.placeCaret(linesAbove)
+  let found = await fix(page)
+  #expect(found.status == (isFixed ? .replaced : .lineUnclear))
+  #expect(found.lines.last == (isFixed ? fixed : raw) && found.lines.count == linesAbove + 1)
+}
+
+/// The questions of one check share one time limit, and out of time counts as a no.
+@Test @MainActor func aSlowNoteDoesNotHoldTheMainThread() async {
+  for (time, status) in [
+    (Duration.microseconds(50), CommandStatus.replaced), (.milliseconds(5), .noFieldAnswer),
+  ] {
+    let page = ChromePage((0..<100).map { ["line \($0)"] } + [[raw]])
+    page.placeCaret(100)
+    page.questionTime = time
+    #expect(await fix(page).status == status)
+    #expect(page.questionTime * page.questions <= WebLine.timeLimit + time * 2)
+  }
+  // Dictation in a slow note does not start, or it goes on.
+  for time in [50, 100, 150, 200, 250, 300, 500] {
+    let page = ChromePage((0..<100).map { ["line \($0)"] } + [["\n"]])
+    page.placeCaret(100, 0)
+    page.questionTime = .microseconds(time)
+    let starts = page.mayWrite(over: 0)
+    page.type(raw)
+    #expect(await fix(page).status == .replaced || !starts, "\(time)")
+    if time == 50 { #expect(starts) }
+  }
+}
+
+/// Every answer that is missing counts as a no, in a field that is known to be one of Chromium.
+@Test @MainActor func aSilentWebFieldIsLeftAlone() async {
+  for name in ["only line", "middle line"] {
+    let page = (LineCase.written + LineCase.refused).first { $0.name == name }!.open()
+    page.hidesMarkers = true
+    let before = page.lines
+    #expect(await fix(page).status == .noFieldAnswer)
+    #expect(page.lines == before)
+  }
+  // Two answers tell a plain text box. Without both, its breaks could be hidden ones.
+  let box = LineCase.written.first { $0.name == "text box, middle" }!.open()
+  (box.hasElements, box.knowsElements) = (nil, false)
+  let before = box.lines
+  #expect(await fix(box).status != .replaced)
+  #expect(box.lines == before)
+  // A rich editor that shows no elements still has no step behind the end of a line.
+  let editor = LineCase.refused.first { $0.name == "middle line" }!.open()
+  editor.hasElements = false
+  #expect(await fix(editor).status == .lineBelow)
+}
+
+/// The stand-in has its own copy of the calls. These three ask the app itself, about a process that
+/// is not there: it could be a page of Chromium that does not answer.
+@Test @MainActor func theAppAsksBeforeItWrites() {
+  let (snapshot, element) = silentField(in: .init())
+  for field in [AccessibilityText(), AccessibilityText(forDictation: true)] {
+    let writer = field.writer(for: snapshot, with: fixed, in: element)
+    #expect(writer == .refused(.noFieldAnswer))
+  }
+}
+
+/// The answer is no use unless the writers obey it. Nothing may begin, by any of them.
+@Test(arguments: [false, true]) @MainActor func theAppObeysTheAnswer(forDictation: Bool) async {
+  let (snapshot, element) = silentField(in: .init())
+  var hasBegun = false
+  let result = await AccessibilityText(forDictation: forDictation).replace(
+    snapshot, with: fixed, caret: .endOfResult, in: element, evidence: .init(),
+    mayBegin: { _ in
+      hasBegun = true
+      return false
+    })
+  #expect(!hasBegun)
+  guard case .refused(.noFieldAnswer) = result else {
+    Issue.record("\(result)")
+    return
+  }
+}
+
+/// Pim asks only about the app in front, so this one needs an app there and no password field.
+@Test(
+  .enabled(if: NSWorkspace.shared.frontmostApplication != nil && !IsSecureEventInputEnabled()))
+@MainActor func theAppAsksBeforeDictationAndPaste() throws {
+  let field = AccessibilityText()
+  let target = AccessibilityText.Field(
+    element: silentField(in: .init()).element,
+    app: try #require(NSWorkspace.shared.frontmostApplication), role: kAXTextAreaRole,
+    secure: false, enabled: true, selection: silentSelection)
+  let context = try #require(
+    FocusedElement.withInputBudget { field.context(after: .editable(target, silentSelection)) })
+  let snapshot = silentField(in: context.origin).snapshot
+  #expect(field.refusal(toReplace: snapshot) == .noFieldAnswer)
+  #expect(field.refusal(toPasteOver: context) == .noFieldAnswer)
+}
+
+private let silentSelection = NSRange(location: 6, length: 0)
+
+private func silentField(in origin: UUID) -> (snapshot: TextSnapshot, element: AXUIElement) {
+  (
+    TextSnapshot(
+      context: TextContext(origin: origin, selection: silentSelection),
+      range: NSRange(location: 0, length: 6), text: raw), AXUIElementCreateApplication(999_979)
+  )
+}
+
+/// Pim offers Copy and Paste where it cannot read, and a Paste types over the selection too.
+@Test @MainActor func aPasteMeetsTheSameLines() async {
+  for test in LineCase.refused + LineCase.written.filter({ $0.name.hasPrefix("text box") }) {
+    let page = test.open()
+    page.hidesText = true
+    let isSafe = test.name.hasPrefix("text box")
+    // Without the text there is no word to name.
+    let reason = test.reason == .caretElsewhere ? .lineUnclear : test.reason
+    #expect(await fix(page).status == (isSafe ? .unavailable : reason), "\(test.name)")
+  }
+}
+
+/// The lines, the line of the caret, and what Pim says there.
+private let undoPlaces: [([String], Int, CommandStatus)] = [
+  (["first", raw], 0, .caretElsewhere), (["first", raw + " x", "last"], 1, .lineBelow),
+  (["first", raw + " x", ""], 2, .caretElsewhere),
+]
+
+/// Undo selects up to the caret, so it says no while the caret is in another line or at the end of
+/// one with a line below. It stays ready for a caret that comes back.
+@Test(arguments: undoPlaces) @MainActor
+func undoWaitsForTheCaret(lines: [String], caretLine: Int, reason: CommandStatus) async {
+  let page = ChromePage(lines.map { [$0.isEmpty ? "\n" : $0] })
+  page.placeCaret(1, raw.utf16.count)
+  let commands = CommandController(field: page)
+  #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+  let corrected = page.lines
+  page.placeCaret(caretLine, lines[caretLine].isEmpty ? 0 : nil)
+  #expect(await commands.undo() == reason)
+  #expect(page.lines == corrected)
+  page.placeCaret(1, fixed.utf16.count)
+  #expect(await commands.undo() == .undone)
+  #expect(page.lines == lines)
+}
+
+/// Every index of a plain text box has one place, so there the caret may be anywhere.
+@Test(arguments: [0, 3, 8]) @MainActor
+func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
+  for lines in [[raw], [raw, "last"]] {
+    let page = ChromePage(textBox: lines.joined(separator: "\n"))
+    page.placeCaret(0, raw.utf16.count)
+    let commands = CommandController(field: page)
+    #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+    page.placeCaret(0, min(caret, page.lines.joined(separator: "\n").utf16.count))
+    #expect(await commands.undo() == .undone)
+    #expect(page.lines == lines)
+  }
+}
+
+@Test @MainActor func undoKeepsWhatWasTypedAfterTheWord() async {
+  let page = ChromePage([["first"], [raw]])
+  page.placeCaret(1)
+  let commands = CommandController(field: page)
+  #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+  commands.typed(" ต่อ", layout: .thai)
+  page.type(" ต่อ")
+  #expect(await commands.undo() == .undone)
+  #expect(page.lines == ["first", raw + " ต่อ"])
+}
+
+/// An answer with a new line gets a hidden break of its own. Only the field may place it, and only
+/// where no other hidden break is counted.
+@Test @MainActor func anAnswerOfTwoLinesIsNotTypedIntoAParagraph() async throws {
+  let keys = ChromePage([["we need it"]])
+  keys.usesKeyboardEvents = true
+  for (page, place, isWritten) in [
+    (ChromePage([["first"], ["we need it"]]), (1, 0), false),
+    (ChromePage([["we need it"], ["last"]]), (0, 0), false),
+    (ChromePage([["we need it"]]), (0, 0), true),
+    (keys, (0, 0), false),
+    (ChromePage(textBox: "first\nwe need it"), (0, 6), true),
+  ] {
+    page.select(place.0, place.1)
+    let before = page.lines
+    let commands = CommandController(field: page)
+    let selection = try commands.selectedTextForAI().get()
+    let status = await commands.replaceAI(selection, with: "We need it.\nToday.")
+    #expect(status == (isWritten ? .replaced : .singleLineOnly))
+    #expect(
+      page.lines
+        == (isWritten
+          ? before.flatMap { $0 == "we need it" ? ["We need it.", "Today."] : [$0] } : before))
+  }
+}
+
+/// Every place of the caret in every text of up to three of these lines.
+@Test(arguments: [false, true]) @MainActor func noCaretOfAShortTextIsMissed(everyLine: Bool) {
+  typealias Page = [ChromePage.Paragraph]
+  let kinds: [Page] = [
+    [["\n"]], [["a"]], [["abc"]], [["ab", "cd"]], [["• ", "x"]], [["a", "\n", "b"]], [[""]],
+    [["• "], ["x"]], [["• "], ["\n"]],
+  ]
+  var texts: [Page] = []
+  var longest: [Page] = [[]]
+  for _ in 1...3 {
+    longest = longest.flatMap { text in kinds.map { text + $0 } }
+    texts += longest
+  }
+  for text in texts {
+    for (line, elements) in text.enumerated() where elements != [""] {
+      for offset in 0...(elements == ["\n"] ? 0 : elements.joined().utf16.count) {
+        let page = ChromePage(text)
+        page.fixesEveryLine = everyLine
+        page.placeCaret(line, offset)
+        let place = "\(text), line \(line), \(offset)"
+        if offset > 0, page.mayWrite(over: 1) {
+          #expect(page.indexIsItsOwn || everyLine, "\(place)")
+        }
+        if offset == 0, line > 0 {
+          page.placeCaretBetweenLines(before: line)
+          if page.mayWrite(over: 1) {
+            #expect(page.indexIsItsOwn || everyLine, "between lines, \(place)")
+          }
+          page.placeCaret(line, offset)
+        }
+        // Dictation that starts can replace its first word, whatever its length.
+        guard page.mayWrite(over: 0) else { continue }
+        for word in ["l", "word"] {
+          let page = ChromePage(text)
+          page.fixesEveryLine = everyLine
+          page.placeCaret(line, offset)
+          page.type(word)
+          #expect(page.mayWrite(over: word.utf16.count), "\(place), \(word)")
+          #expect(page.indexIsItsOwn || everyLine, "\(place), \(word)")
+        }
+      }
+    }
+  }
+}
+
+/// The lines, the line of the caret, and whether dictation starts there.
+private let dictationPlaces: [([String], Int, Bool)] = [
+  (["first"], 0, true), (["first", "note "], 1, true), (["first", "note ", "last"], 0, false),
+  (["first", "note ", "last"], 1, false), (["first", "note ", "last"], 2, true),
+  (["first", "", "last"], 1, false), (["first", "second", ""], 2, true),
+  (["first", "", ""], 2, true), (["first", "", ""], 1, false),
+  // Above a signature. The empty line shows a break that is not the end of the text.
+  (["", "last"], 0, false), (["", "", "last"], 0, false), (["", ""], 0, false), ([""], 0, true),
+  // In a list. The first word in a new item takes the only break away.
+  (["• ", "note "], 1, true), (["• ", "first", "• ", "note "], 3, true),
+  (["• ", "note ", ""], 1, false), (["• ", ""], 1, false), (["• ", "first", "• ", ""], 3, false),
+  (["• ", "first", ""], 2, true),
+  // A line of one letter looks like an empty one.
+  (["a", ""], 1, true), (["first", "", "a", ""], 3, true), (["first", "a", ""], 2, false),
+]
+
+/// A preview is replaced with every word that is heard, so dictation says no before the first one.
+@Test(arguments: dictationPlaces) @MainActor
+func dictationStartsOnlyWhereItCanCorrectItself(before: [String], line: Int, starts: Bool)
+  async throws
+{
+  let page = ChromePage(before.map { [$0.isEmpty ? "\n" : $0] })
+  page.isForDictation = true
+  page.placeCaret(line, before[line].isEmpty ? 0 : nil)
+  guard starts else {
+    var failures: [VoiceSpeechError] = []
+    let controller = VoiceController(
+      field: page, speech: VoiceSpeechSession(), mayWrite: { true }, record: { _ in },
+      statusChanged: { _ in }, failure: { failures.append($0) })
+    controller.start(VoicePreferences(enabled: true, engine: .apple))
+    #expect(
+      !controller.isActive && failures == [line < before.count - 1 ? .lineBelow : .lineUnclear])
+    #expect(page.lines == before)
+    return
+  }
+  let voice = VoiceSession(field: page)
+  let id = try #require(voice.begin(engine: .apple))
+  // The first word can begin with one letter, which looks like an empty line.
+  for heard in ["ล", "ลอง", "ลองดู", "ลองทำ"] { await voice.receive(.partial(heard), for: id) }
+  await voice.receive(.final("ลองทำ"), for: id)
+  var expected = before
+  expected[line] += "ลองทำ"
+  #expect(page.lines == expected)
+  #expect(await voice.undo())
+  #expect(page.lines == before)
+}
+
+/// A page that is busy for a moment, while a preview or the last text is on its way.
+@Test(arguments: [1, 3], [false, true]) @MainActor
+func aSlowPageDoesNotEndDictation(slowChecks: Int, isLast: Bool) async throws {
+  for page in [ChromePage(textBox: "note "), ChromePage([["first"], ["note "]])] {
+    page.isForDictation = true
+    page.placeCaret(page.lines.count - 1)
+    let before = page.lines
+    let voice = VoiceSession(field: page)
+    let id = try #require(voice.begin(engine: .apple))
+    await voice.receive(.partial("ลอง"), for: id)
+    if !isLast { page.slowChecks = slowChecks }
+    await voice.receive(.partial("ลองดู"), for: id)
+    #expect(voice.isActive && voice.failure == nil)
+    if isLast { page.slowChecks = slowChecks }
+    await voice.receive(.final("ลองดูนะ"), for: id)
+    #expect(page.lines == before.dropLast() + ["note ลองดูนะ"])
+    #expect(!voice.isActive && voice.failure == nil)
+    #expect(await voice.undo())
+    #expect(page.lines == before)
+  }
+}
+
+/// Whatever stops the dictation after the first word, the words stay and can be undone.
+@Test(arguments: [false, true]) @MainActor
+func aDictationThatHasToStopKeepsItsUndo(isSlow: Bool) async throws {
+  let page = ChromePage(textBox: "note ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let voice = VoiceSession(field: page, patience: .milliseconds(150))
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("ลอง"), for: id)
+  if isSlow { page.slowChecks = nil } else { page.refusal = .lineBelow }
+  await voice.receive(.final("ลองดู"), for: id)
+  #expect(page.lines == ["note ลอง"] && !voice.isActive)
+  let failure = try #require(voice.failure)
+  // The other notice says that nothing has changed.
+  #expect(failure == (isSlow ? .fieldStoppedAnswering : .lineBelow))
+  (page.slowChecks, page.refusal) = (0, nil)
+  #expect(await voice.undo())
+  #expect(page.lines == ["note "])
+}
+
+/// After a question that hangs, Pim asks the whole app nothing for two seconds, so it cannot read
+/// the field either.
+@Test(arguments: [ChromePage.Moment.beforeWrite, .inCheck], [false, true]) @MainActor
+func aPageThatFallsSilentDoesNotEndDictation(moment: ChromePage.Moment, isLast: Bool) async throws {
+  for page in [ChromePage(textBox: "note "), ChromePage([["first"], ["note "]])] {
+    page.isForDictation = true
+    page.placeCaret(page.lines.count - 1)
+    let before = page.lines
+    let voice = VoiceSession(field: page)
+    let id = try #require(voice.begin(engine: .apple))
+    await voice.receive(.partial("ลอง"), for: id)
+    if !isLast { page.silence = (moment, .milliseconds(250)) }
+    await voice.receive(.partial("ลองดู"), for: id)
+    #expect(voice.isActive && voice.failure == nil)
+    if isLast { page.silence = (moment, .milliseconds(250)) }
+    await voice.receive(.final("ลองดูนะ"), for: id)
+    #expect(page.lines == before.dropLast() + ["note ลองดูนะ"])
+    #expect(!voice.isActive && voice.failure == nil)
+    #expect(await voice.undo())
+    #expect(page.lines == before)
+  }
+}
+
+@Test(arguments: [ChromePage.Moment.beforeWrite, .inCheck]) @MainActor
+func aPageThatStaysSilentKeepsTheUndo(moment: ChromePage.Moment) async throws {
+  let page = ChromePage(textBox: "note ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let voice = VoiceSession(field: page, patience: .milliseconds(150))
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("ลอง"), for: id)
+  page.silence = (moment, .milliseconds(600))
+  await voice.receive(.final("ลองดู"), for: id)
+  #expect(!voice.isActive && voice.failure == .fieldStoppedAnswering)
+  // Nothing says that the text has changed, so an Undo that comes too early is not the last one.
+  #expect(voice.canUndo)
+  #expect(await !voice.undo())
+  try await Task.sleep(until: page.silentUntil, clock: .continuous)
+  #expect(page.lines == ["note ลอง"])
+  #expect(await voice.undo())
+  #expect(page.lines == ["note "])
+}
+
+/// Pim has selected a word that the speech corrects, and the page falls silent before Pim sees it.
+/// The caret is not where Pim left it then, so the words cannot follow.
+@Test(arguments: ["partial", "final", "partial, then final"]) @MainActor
+func aCorrectionThatHangsIsNotDroppedInSilence(last: String) async throws {
+  for page in [ChromePage(textBox: "note "), ChromePage([["first"], ["note "]])] {
+    page.isForDictation = true
+    page.usesKeyboardEvents = true
+    page.placeCaret(page.lines.count - 1)
+    let before = page.lines
+    let voice = VoiceSession(field: page)
+    let id = try #require(voice.begin(engine: .apple))
+    await voice.receive(.partial("meet at too"), for: id)
+    page.silence = (.afterSelection, .milliseconds(250))
+    let corrected = "meet at two tomorrow"
+    if last == "partial, then final" {
+      let write = Task { await voice.receive(.partial("meet at two"), for: id) }
+      while !page.isSilent { await Task.yield() }
+      await voice.receive(.final(corrected), for: id)
+      await write.value
+    } else {
+      await voice.receive(last == "final" ? .final(corrected) : .partial(corrected), for: id)
+    }
+    #expect(page.lines == before.dropLast() + ["note meet at too"])
+    #expect(!voice.isActive && voice.failure == .fieldStoppedAnswering)
+    page.placeCaret(page.lines.count - 1)
+    #expect(await voice.undo())
+    #expect(page.lines == before)
+  }
+}
+
+/// No answer says nothing about the focus. A field with a new identity would end the dictation.
+@Test(
+  .enabled(if: NSWorkspace.shared.frontmostApplication != nil && !IsSecureEventInputEnabled()))
+@MainActor func theAppKeepsAFieldThatFallsSilent() throws {
+  let app = try #require(NSWorkspace.shared.frontmostApplication)
+  let pid = app.processIdentifier
+  defer { FocusedElement.clearCache(for: pid) }
+  let target = AccessibilityText.Field(
+    element: silentField(in: .init()).element, app: app, role: kAXTextAreaRole, secure: false,
+    enabled: true, selection: silentSelection)
+  let access = ControlAccessCheck(
+    trusted: { true }, trustedForAllApps: { true }, mayPostEvents: { true })
+  try ControlAccess.$check.withValue(access) {
+    let field = AccessibilityText()
+    @MainActor func context() -> TextContext? {
+      FocusedElement.withInputBudget { field.context(after: .editable(target, silentSelection)) }
+    }
+    let before = try #require(context())
+    #expect(!field.isSilent)
+    _ = FocusedElement.withTimeoutThresholds(command: .zero, input: .zero) {
+      FocusedElement.query(AXUIElementCreateApplication(pid)) { .cannotComplete }
+    }
+    #expect(field.isSilent)
+    #expect(field.context(after: .none) == nil)
+    #expect(field.isSilent)
+    FocusedElement.clearCache(for: pid)
+    #expect(!field.isSilent)
+    #expect(context() == before)
+  }
+}
+
+/// The words went out, and the page falls silent before Pim sees them.
+@Test @MainActor func aPageThatFallsSilentAfterAWriteIsNamed() async throws {
+  let page = ChromePage(textBox: "note ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let voice = VoiceSession(field: page)
+  let id = try #require(voice.begin(engine: .apple))
+  page.silence = (.afterWrite, .seconds(1))
+  await voice.receive(.partial("ลอง"), for: id)
+  #expect(!voice.isActive && voice.failure == .fieldStoppedAnswering)
+  #expect(page.lines == ["note ลอง"])
+}
+
+@Test @MainActor func speechAfterAnEditWaitsForASilentPage() async throws {
+  let page = ChromePage(textBox: "note ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let voice = VoiceSession(field: page)
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("ลอง"), for: id)
+  page.type("!")
+  page.fallSilent(for: .milliseconds(250))
+  voice.followCaret()
+  #expect(voice.isActive)
+  await voice.receive(.final("ดู"), for: id)
+  #expect(page.lines == ["note ลอง!ดู"] && voice.failure == nil)
+}
+
+/// Keys that cannot go out end the dictation, not its Undo.
+@Test @MainActor func aWriteThatDoesNotStartKeepsTheUndo() async throws {
+  let page = ChromePage([["first"], ["note "]])
+  page.isForDictation = true
+  page.placeCaret(1)
+  let voice = VoiceSession(field: page)
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("ลอง"), for: id)
+  page.refusesKeys = true
+  await voice.receive(.final("ลองดู"), for: id)
+  #expect(!voice.isActive && voice.failure == nil)
+  #expect(page.lines == ["first", "note ลอง"])
+  page.refusesKeys = false
+  #expect(await voice.undo())
+  #expect(page.lines == ["first", "note "])
+}
+
+@Test @MainActor func onlyChromiumIsAsked() {
+  let web = ["AXStringForRange", AXUIElement.markerRange]
+  let chrome = ["AXRole", "ChromeAXNodeId"]
+  #expect(WebLine.isChromium(attributes: chrome, parameterized: web))
+  #expect(!WebLine.isChromium(attributes: ["AXRole"], parameterized: web))
+  #expect(!WebLine.isChromium(attributes: nil, parameterized: ["AXStringForRange"]))
+  // A field that does not answer can be one of Chromium.
+  #expect(WebLine.isChromium(attributes: nil, parameterized: web))
+  #expect(WebLine.isChromium(attributes: chrome, parameterized: nil))
+}
+
+/// Every selection in every text of two or three of these lines. Typing over one that reaches into
+/// another line joins the two. A picture inside the selection is a part of it.
+@Test @MainActor func noSelectionOfTwoLinesIsTypedOver() {
+  let kinds: [ChromePage.Paragraph] = [["\n"], ["a"], ["ab", "cd"], [""]]
+  let pairs = kinds.flatMap { a in kinds.map { [a, $0] } }
+  for text in pairs + pairs.flatMap({ pair in kinds.map { pair + [$0] } }) {
+    func offsets(_ line: Int) -> ClosedRange<Int> {
+      0...(text[line] == ["\n"] ? 0 : text[line].joined().utf16.count)
+    }
+    for first in text.indices {
+      for last in first..<text.count where !text[first...last].contains([""]) {
+        for (from, to) in offsets(first).flatMap({ from in offsets(last).map { (from, $0) } }) {
+          let page = ChromePage(text)
+          page.select(first, from, to: last, to)
+          guard page.mayWriteOverSelection else { continue }
+          #expect(first == last && page.indexIsItsOwn, "\(text), \(first):\(from) to \(last):\(to)")
+        }
+      }
+    }
+  }
+}

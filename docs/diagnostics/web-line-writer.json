@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistantCore/WebLineChange.swift",
+  "boundary": "From the decision that an index cannot name a word in its line, through the selection by text markers, to the last key and the check behind it.",
+  "noLogReason": "The command and the dictation already record how they ended, as replaced, unverified or one of the refusals for a line. Which of the two ways selected the text changes nothing that a person sees, and this one is off unless somebody turns it on by hand.",
+  "metadata": [],
+  "privacy": "Pim keeps the markers of one selection in memory until that write ends. Neither they nor a position, a length, the text or the page reach daily files or exports.",
+  "test": "Tests/TypingAssistantCoreTests/WebLineTests.swift#aWordIsFixedInEveryLine",
+  "verification": "Fix, undo and dictate at the end of made-up lines that have others below, with the setting on and off. Let the field refuse the selection, ignore it or move the caret in between. Compare every line afterwards. Look in the diff for a new event: there must be none."
+}

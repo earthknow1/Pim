@@ -18,6 +18,22 @@ enum VoiceSpeechEvent: Sendable, Equatable {
 enum VoiceSpeechError: String, Error, Sendable {
   case microphonePermission, speechPermission, microphoneUnavailable, languageUnavailable
   case modelUnavailable, recognitionFailed
+  /// See the same cases of `CommandStatus`.
+  case lineBelow, lineUnclear, singleLineOnly, noFieldAnswer
+  /// The field did not answer in time while some words were in it already.
+  case fieldStoppedAnswering
+  /// An edit has moved the caret while words were waiting for the field. The dictation goes on.
+  case wordsLeftOut
+
+  init(refusal: CommandStatus) {
+    self =
+      switch refusal {
+      case .lineBelow: .lineBelow
+      case .lineUnclear: .lineUnclear
+      case .singleLineOnly, .caretElsewhere: .singleLineOnly
+      default: .noFieldAnswer
+      }
+  }
 }
 
 @MainActor final class VoiceSession {
@@ -33,6 +49,11 @@ enum VoiceSpeechError: String, Error, Sendable {
   private var recordedReady = false
   private var undoDeadline: ContinuousClock.Instant?
   private let undoDuration: Duration
+  /// A text that a slow field has not let in yet, and how long Pim tries again.
+  private var waiting: (event: VoiceSpeechEvent, until: ContinuousClock.Instant)?
+  private let patience: Duration
+  /// Some words that were heard are not in the field, because it has not answered since.
+  private var isBehind = false
   private var expiry: Task<Void, Never>?
 
   private let mayWrite: () -> Bool
@@ -44,8 +65,9 @@ enum VoiceSpeechError: String, Error, Sendable {
   init(
     field: any TextAccess, record: @escaping CommandTrace.Recorder = { _ in },
     mayWrite: @escaping () -> Bool = { true }, latestEdit: @escaping () -> CMTime? = { nil },
-    undoDuration: Duration = .seconds(60)
+    undoDuration: Duration = .seconds(60), patience: Duration = .seconds(2)
   ) {
+    self.patience = patience
     self.undoDuration = undoDuration
     self.mayWrite = mayWrite
     self.latestEdit = latestEdit
@@ -71,7 +93,11 @@ enum VoiceSpeechError: String, Error, Sendable {
       return
     }
     // A read that ran out of time says nothing about the field. Every write checks it again.
-    if valid || (FocusedElement.isInputQuery && FocusedElement.timedOutInCurrentBudget) { return }
+    if valid || field.isSilent
+      || (FocusedElement.isInputQuery && FocusedElement.timedOutInCurrentBudget)
+    {
+      return
+    }
     interrupt()
   }
 
@@ -82,8 +108,10 @@ enum VoiceSpeechError: String, Error, Sendable {
     return TextSnapshot(context: context, range: context.selection, text: "")
   }
 
-  func followCaret() {
-    guard isActive else { return }
+  /// Whether words were still waiting for the field. They have lost their place now.
+  @discardableResult func followCaret() -> Bool {
+    guard isActive else { return false }
+    isBehind = hasWaitingWords
     // The event tap sees the key before the editor has applied it. Resolve the new
     // insertion point when speech arrives, always within the original field.
     deliveredEdit = latestEdit()
@@ -91,6 +119,15 @@ enum VoiceSpeechError: String, Error, Sendable {
     owned = nil
     if queued?.isCaptureFailure != true { queued = nil }
     validateContext()
+    defer { isBehind = false }
+    return isActive && isBehind
+  }
+
+  private var hasWaitingWords: Bool {
+    switch queued {
+    case .partial, .final: isBehind || field.isSilent
+    default: isBehind
+    }
   }
 
   func validateFinalEdit() async {
@@ -105,6 +142,8 @@ enum VoiceSpeechError: String, Error, Sendable {
   }
 
   func interrupt(_ status: CommandStatus = .stale) {
+    // A key, a click or another field takes the place of words that a slow field has not let in.
+    if isActive, status == .stale, hasWaitingWords { failure = problem(for: .noFieldAnswer) }
     queued = nil
     following = nil
     trace?.finish(status)
@@ -123,10 +162,18 @@ enum VoiceSpeechError: String, Error, Sendable {
       trace.end(.blocked)
       return nil
     }
+    // A preview is replaced many times. Say no before the first word, not after it.
+    if let refusal = field.refusal(toReplace: insertion) {
+      failure = VoiceSpeechError(refusal: refusal)
+      trace.finish(refusal)
+      return nil
+    }
     self.trace = trace
     deliveredEdit = latestEdit()
     recordedPreview = false
     recordedReady = false
+    waiting = nil
+    isBehind = false
     following = nil
     owned = insertion
     return trace.event.traceID
@@ -166,12 +213,21 @@ enum VoiceSpeechError: String, Error, Sendable {
       if !recordedReady { trace.milestone(.capture, .ready) }
       recordedReady = true
     case .partial(let raw), .final(let raw):
-      if let following {
-        owned = insertion(in: following)
+      if let following, let insertion = insertion(in: following) {
+        owned = insertion
         self.following = nil
       }
-      guard let owned, mayWrite(), field.matches(owned) else {
-        interrupt()
+      guard mayWrite(), let owned, field.matches(owned) else {
+        let isSilent = field.isSilent
+        if isSilent { isBehind = true }
+        // Once words have waited, a field that has changed meanwhile is no reason to say nothing. Pim
+        // itself can have changed it: a selection that it asked for comes when the field goes on.
+        guard mayWrite(), isBehind else {
+          interrupt()
+          return
+        }
+        if isSilent, await waitForField(with: event) { return }
+        stop(.noFieldAnswer)
         return
       }
       if let text = cleaned(raw), !owned.text.utf16.elementsEqual(text.utf16) {
@@ -199,6 +255,7 @@ enum VoiceSpeechError: String, Error, Sendable {
         if case .unverified = write {
           if (self.owned?.context.origin ?? following) == owned.context.origin {
             interrupt(.unverified)
+            if field.isSilent { failure = .fieldStoppedAnswering }
           }
           return
         }
@@ -211,14 +268,24 @@ enum VoiceSpeechError: String, Error, Sendable {
           return
         }
         guard following == nil else { return }
+        if case .refused(let reason) = write {
+          if reason == .noFieldAnswer, await waitForField(with: event) { return }
+          stop(reason)
+          return
+        }
         guard case .written(let result) = write else {
           if editPending {
             if queued == nil { queued = event }
             return
           }
+          if field.isSilent {
+            if await waitForField(with: event) { return }
+            stop(.noFieldAnswer)
+            return
+          }
           self.trace = nil
-          self.owned = nil
           trace.end(.blocked)
+          keepUndo(of: owned)
           return
         }
         let full = NSRange(location: owned.range.location, length: common + result.range.length)
@@ -228,6 +295,7 @@ enum VoiceSpeechError: String, Error, Sendable {
         if !recordedPreview { trace.milestone(.preview, .inserted) }
         recordedPreview = true
       }
+      isBehind = false
       if case .final = event {
         if editPending {
           queued = event
@@ -235,18 +303,58 @@ enum VoiceSpeechError: String, Error, Sendable {
         }
         self.trace = nil
         if self.owned?.text.isEmpty == false {
-          let deadline = ContinuousClock.now.advanced(by: undoDuration)
-          undoDeadline = deadline
-          expiry = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-            self?.invalidateUndo()
-          }
+          offerUndo()
           trace.finish(.replaced)
         } else {
           trace.end(.noText)
         }
       }
     case .silence: break
+    }
+  }
+
+  /// Ends the dictation and says why. The words so far stay, and so does their Undo.
+  private func stop(_ reason: CommandStatus) {
+    // A wait can end after another event has ended the dictation.
+    guard trace != nil else { return }
+    let written = owned
+    failure = problem(for: reason)
+    interrupt(reason)
+    keepUndo(of: written)
+  }
+
+  private func problem(for reason: CommandStatus) -> VoiceSpeechError {
+    recordedPreview && reason == .noFieldAnswer
+      ? .fieldStoppedAnswering : VoiceSpeechError(refusal: reason)
+  }
+
+  private func keepUndo(of written: TextSnapshot?) {
+    owned = written?.text.isEmpty == false ? written : nil
+    if owned != nil { offerUndo() }
+  }
+
+  /// Nothing was sent, so the text can wait for a field that is only slow. False once it has waited
+  /// long enough and no later text can bring its words.
+  private func waitForField(with event: VoiceSpeechEvent) async -> Bool {
+    isBehind = true
+    let now = ContinuousClock.now
+    if waiting?.event != event { waiting = (event, now + patience) }
+    if let waiting, now < waiting.until {
+      if queued == nil { queued = event }
+      try? await Task.sleep(for: .milliseconds(100))
+      return true
+    }
+    waiting = nil
+    if case .partial = event { return true }
+    return false
+  }
+
+  private func offerUndo() {
+    let deadline = ContinuousClock.now.advanced(by: undoDuration)
+    undoDeadline = deadline
+    expiry = Task { [weak self] in
+      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+      self?.invalidateUndo()
     }
   }
 
@@ -272,7 +380,11 @@ enum VoiceSpeechError: String, Error, Sendable {
     guard let undoDeadline, ContinuousClock.now < undoDeadline else { return false }
     // A claimed utterance still owns duplicate shortcuts until the deletion finishes.
     guard let owned else { return true }
-    return field.matches(owned)
+    return mayStillShow(owned)
+  }
+
+  private func mayStillShow(_ written: TextSnapshot) -> Bool {
+    field.matches(written) || field.isSilent
   }
 
   func undo() async -> Bool {
@@ -286,7 +398,12 @@ enum VoiceSpeechError: String, Error, Sendable {
       owned, with: .empty, caret: .endOfResult,
       mayBegin: { self.undoDeadline == deadline && ContinuousClock.now < deadline })
     if undoDeadline == deadline {
-      if case .notStarted = result, ContinuousClock.now < deadline, field.matches(owned) {
+      let nothingSent =
+        switch result {
+        case .notStarted, .refused: true
+        case .written, .unverified, .sourceChanged: false
+        }
+      if nothingSent, ContinuousClock.now < deadline, mayStillShow(owned) {
         self.owned = owned
       } else {
         invalidateUndo()

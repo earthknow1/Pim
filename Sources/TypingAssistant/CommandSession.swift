@@ -158,6 +158,8 @@ import TypingAssistantCore
   /// Sixty seconds from the Replacement; typing, clicks and idle commands never restart it.
   private var undoExpiry: Timer?
   private var noticeRevision = 0
+  /// The field where Auto cannot fix the end of a line, and the reasons it has given there.
+  private var autoExplained: (field: UUID?, reasons: Set<CommandStatus>) = (nil, [])
   private var noticeKind = NoticeKind.problem
   private var noticeTask: Task<Void, Never>?
   private var noticeShown = ContinuousClock.now
@@ -1018,7 +1020,8 @@ import TypingAssistantCore
         showNotice(blocked.message, anchor: anchor)
         return
       }
-      dismissNotice()
+      // Auto runs with every word, so it leaves a notice alone until it has something to show.
+      if action != nil { dismissNotice() }
       let noticeAtStart = noticeRevision
       let retypePID = retypes ? retype?.runPID : nil
       let (result, usedMethod): (CommandStatus, ReplacementMethod)
@@ -1080,6 +1083,12 @@ import TypingAssistantCore
           cancelLayoutWaiters()
         }
       }
+      // Auto meets the same line end with every word. A shortcut still gets its answer each time.
+      if action == nil, let field = commands.autoRefusedIn {
+        if field != autoExplained.field { autoExplained = (field, []) }
+        guard autoExplained.reasons.insert(result).inserted else { return }
+      }
+      if action == nil, noticeRevision == noticeAtStart { dismissNotice() }
       // Another command may have shown a warning while the editor published this write.
       if isLayout, noticeRevision != noticeAtStart, noticeTask != nil { return }
       if result == .replaced || result == .undone {
