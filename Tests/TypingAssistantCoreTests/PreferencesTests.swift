@@ -1441,13 +1441,17 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
   Preferences.setLanguage(.thai)
   let otherKey = Shortcut(key: 96, flags: [.maskCommand])
   #expect(otherKey.title == "⌘ปุ่ม 96" && otherKey.label(thai: false) == "⌘Key 96")
-  #expect(S.autoFix.s == "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ")
+  #expect(S.autoFix.s == "แก้ผิดแป้นอัตโนมัติ")
   #expect(ShortcutAction.undo.title == "คืนข้อความเดิม")
+  #expect(S.disableIn("Safari") == "ปิด Pim ใน Safari")
+  #expect(ModelMode.allCases.map(\.title) == ["Apple", "ให้ Pim เลือก", "กำหนดเอง"])
   #expect(S.undoHint("แทนแล้ว", "⌃⌥⌘6") == "✓ แทนแล้ว · กด ⌃⌥⌘6 เพื่อคืนข้อความ")
   Preferences.setLanguage(.english)
   #expect(otherKey.title == "⌘Key 96")
   #expect(S.autoFix.s == "Auto-fix wrong keyboard layout")
   #expect(ShortcutAction.undo.title.hasPrefix("Undo"))
+  #expect(S.disableIn("Safari") == "Turn off Pim in Safari")
+  #expect(ModelMode.allCases.map(\.title) == ["Apple", "Let Pim choose", "Custom"])
 }
 
 @Test @MainActor func perAppKeyboardLanguageIsStoredPerBundleAndStopsWhilePaused() {

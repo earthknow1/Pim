@@ -35,11 +35,10 @@ enum S {
     "Pim ยังรับปุ่มลัดไม่ได้ กด “ลองเริ่ม Pim อีกครั้ง” ในเมนู Pim",
     "Pim isn’t receiving shortcuts. Choose “Retry starting Pim” in the Pim menu.")
   static let disabledInApp = Localized(
-    "ปิดผู้ช่วย Pim สำหรับแอปนี้อยู่", "Pim assistance is off for this app")
-  static let disableIn = Localized("ปิดผู้ช่วย Pim ใน %@", "Turn off Pim assistance in %@")
-  static let enableIn = Localized("เปิดผู้ช่วย Pim ใน %@", "Turn on Pim assistance in %@")
+    "ปิด Pim ในแอปนี้อยู่", "Pim is off in this app")
+  static let disableIn = Localized("ปิด Pim ใน %@", "Turn off Pim in %@")
+  static let enableIn = Localized("เปิด Pim ใน %@", "Turn on Pim in %@")
   static let paused = Localized("พัก Pim อยู่ · ไม่อ่านข้อความ", "Pim is paused and isn’t reading text")
-  static let autoFixMenu = Localized("แก้ผิดแป้นอัตโนมัติ", "Auto-fix wrong keyboard layout")
   static let settingsMenu = Localized("การตั้งค่า…", "Settings…")
   static let copiedTextBusy = Localized(
     "คลิปบอร์ดกำลังใช้งานอยู่ ลองอีกครั้ง", "The clipboard is busy. Try again.")
@@ -153,8 +152,7 @@ enum S {
   static let capsLockFailed = Localized(
     "ตั้งค่า Caps Lock ไม่สำเร็จ ลองอีกครั้ง", "Couldn’t change the Caps Lock setting. Try again.")
 
-  static let autoFix = Localized(
-    "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ", "Auto-fix wrong keyboard layout")
+  static let autoFix = Localized("แก้ผิดแป้นอัตโนมัติ", "Auto-fix wrong keyboard layout")
   static let autoFixSummary = Localized(
     "แก้คำเมื่อกด Space แล้วหยุดพิมพ์ครู่หนึ่ง ถ้าปิดไว้ ยังกดปุ่มลัดเพื่อแก้ได้",
     "Fixes a word after you press Space and pause briefly. When this is off, the shortcut still works."
@@ -176,8 +174,8 @@ enum S {
 
   static let perAppKeyboardGroup = Localized("การตั้งค่าแยกตามแอป", "App-specific settings")
   static let perAppKeyboardDetail = Localized(
-    "ปิดผู้ช่วยแล้ว Pim จะไม่แก้คำ ไม่รับปุ่มลัด และไม่ใช้ AI ในแอปนั้น แต่ยังสลับภาษาคีย์บอร์ดตามที่ตั้งไว้",
-    "With assistance off, Pim won’t fix typing, take shortcuts or use AI in that app. It still switches to the keyboard language you set."
+    "ถ้าปิด Pim ในแอปไหน Pim จะไม่แก้คำ ไม่รับปุ่มลัด และไม่ใช้ AI ในแอปนั้น แต่ยังสลับภาษาคีย์บอร์ดตามที่ตั้งไว้",
+    "When Pim is off in an app, it won’t fix typing, take shortcuts or use AI there. It still switches to the keyboard language you set."
   )
   static let perAppKeyboardRow = Localized(
     "ภาษาคีย์บอร์ดเมื่อเปิดใช้แอป", "Keyboard language when switching to this app")

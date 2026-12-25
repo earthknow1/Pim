@@ -372,12 +372,21 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
   #expect(try fixture.tree().find("captureText")?.enabled == true)
 }
 
-@Test @MainActor func settingsSearchFindsAutoFixByItsOldName() {
+@Test(arguments: [
+  (SettingsPane.general, SettingsItem.ID.auto, "auto-correct"),
+  (.general, .auto, "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ"),
+  (.general, .apps, "ผู้ช่วย"), (.general, .apps, "assistance"),
+  (.ai, .modelMode, "Default (Apple)"), (.ai, .modelMode, "ค่าเริ่มต้น (Apple)"),
+  (.ai, .modelMode, "Recommended"), (.ai, .modelMode, "แนะนำ"),
+])
+@MainActor func settingsSearchFindsItemsByTheirOldNames(
+  pane: SettingsPane, item: SettingsItem.ID, name: String
+) {
   for language in [AppLanguage.thai, .english] {
     let restoreAppearance = overrideSettingsAppearance(language, mode: .apple)
     defer { restoreAppearance() }
-    let items = SettingsModel().groups(for: .general, forSearch: true).flatMap(\.items)
-    #expect(items.filter { $0.matches("auto-correct") }.map(\.id).contains(.auto))
+    let items = SettingsModel().groups(for: pane, forSearch: true).flatMap(\.items)
+    #expect(items.filter { $0.matches(name) }.map(\.id).contains(item))
   }
 }
 

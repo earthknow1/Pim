@@ -72,8 +72,8 @@ extension SettingsView {
     }
     if entry == .chinda4 && model.modelMode == .recommended {
       return Localized(
-        "ใช้พื้นที่ \(size) เมื่อติดตั้งแล้ว โหมดแนะนำจะใช้รุ่นนี้โดยอัตโนมัติ",
-        "Requires \(size). Recommended will use this model once installed."
+        "ใช้พื้นที่ \(size) เมื่อติดตั้งแล้ว Pim จะเลือกใช้โมเดลนี้เอง",
+        "Requires \(size). Pim will use this model once it is installed."
       ).s
     }
     return Localized(

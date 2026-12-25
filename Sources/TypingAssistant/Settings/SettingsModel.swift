@@ -892,7 +892,10 @@ struct SettingsItem: Identifiable {
         .init(
           id: .auto, title: S.autoFix.s, detail: S.autoFixSummary.s,
           help: S.autoFixDetail.s,
-          keywords: ["Manual", "Auto", "Auto-correct", S.autoFix.en, S.autoFix.th]),
+          keywords: [
+            "Manual", "Auto", "Auto-correct", S.autoFix.en, S.autoFix.th,
+            "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ",
+          ]),
         .init(
           id: .shortcuts, title: S.shortcuts.s, keywords: [S.openShortcuts.s]),
         .init(
@@ -911,7 +914,7 @@ struct SettingsItem: Identifiable {
           ).s,
         help: S.perAppKeyboardDetail.s,
         keywords: [
-          S.perAppAssistant.s, S.perAppKeyboardAdd.s, S.perAppKeyboardRow.s,
+          S.perAppAssistant.s, S.perAppKeyboardAdd.s, S.perAppKeyboardRow.s, "ผู้ช่วย", "assistance",
           "terminal", "keyboard", "input source", "mode", "Last Used", "ABC", "U.S.",
           "Thai", AppKeyboard.lastUsed.title,
         ] + apps + apps.map(Self.displayName))
@@ -1070,7 +1073,10 @@ struct SettingsItem: Identifiable {
       var modelItems: [SettingsItem] = [
         .init(
           id: .modelMode, title: Localized("เลือกโมเดล", "Model selection").s,
-          keywords: ["automatic", "อัตโนมัติ", "โหมดโมเดล", "On-device models", "โมเดลบนเครื่อง"]
+          keywords: [
+            "automatic", "อัตโนมัติ", "โหมดโมเดล", "On-device models", "โมเดลบนเครื่อง",
+            "Default (Apple)", "ค่าเริ่มต้น (Apple)", "Recommended", "แนะนำ",
+          ]
             + ModelMode.allCases.map(\.title)),
         .init(
           id: .ai, title: S.aiEnabled.s,

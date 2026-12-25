@@ -40,7 +40,7 @@ struct AppRulesSheet: View {
       }
       HStack(spacing: SettingsStyle.headingGap) {
         Text(Localized("แอป", "App").s).frame(maxWidth: .infinity, alignment: .leading)
-        Text(Localized("ผู้ช่วย", "Assistant").s).frame(width: SettingsStyle.Sheet.assistantWidth)
+        Text("Pim").frame(width: SettingsStyle.Sheet.assistantWidth)
         Text(Localized("โหมด", "Mode").s).frame(width: SettingsStyle.Sheet.modeWidth)
         Text(Localized("คีย์บอร์ด", "Keyboard").s).frame(width: SettingsStyle.Sheet.keyboardWidth)
         Text(Localized("AI", "AI").s).frame(width: SettingsStyle.actionSize)

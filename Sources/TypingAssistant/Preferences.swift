@@ -7,8 +7,8 @@ enum ModelMode: String, CaseIterable {
 
   @MainActor var title: String {
     switch self {
-    case .apple: Localized("ค่าเริ่มต้น (Apple)", "Default (Apple)").s
-    case .recommended: Localized("แนะนำ", "Recommended").s
+    case .apple: "Apple"
+    case .recommended: Localized("ให้ Pim เลือก", "Let Pim choose").s
     case .custom: Localized("กำหนดเอง", "Custom").s
     }
   }
