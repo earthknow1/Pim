@@ -198,12 +198,17 @@ func aChangedModelFileNeverMixesWithTheOldOne(serverIgnoresIfRange: Bool) async 
   }
 }
 
-@Test @MainActor func aWrongPartOfTheModelFileIsNotAppended() async throws {
+/// The last one names the right part, but the answer has the length of the whole file.
+@Test(arguments: [
+  "bytes 0-399999/400000", "bytes 250000-249999/400000", "bytes 250000-399998/400000",
+  "bytes 250000-399999/400000",
+]) @MainActor
+func aWrongPartOfTheModelFileIsNotAppended(range: String) async throws {
   try await withServer { index, request in
     var reply = DownloadServer.Reply(body: body, cut: index == 0 ? 250_000 : nil)
     if request.range != nil {
       reply.status = 206
-      reply.headers["Content-Range"] = "bytes 0-399999/400000"
+      reply.headers["Content-Range"] = range
     }
     return reply
   } test: { server, root in
@@ -214,7 +219,8 @@ func aChangedModelFileNeverMixesWithTheOldOne(serverIgnoresIfRange: Bool) async 
   }
 }
 
-@Test(arguments: ["\"v1\"", "W/\"v1\"", nil]) @MainActor
+@Test(arguments: ["\"v1\"", "W/\"v1\"", nil, "\"\(String(repeating: "v", count: 5000))\""])
+@MainActor
 func aServerThatCannotResumeStartsAgainButNotForEver(etag: String?) async throws {
   try await withServer { index, _ in
     .init(body: body, etag: etag, ranges: false, cut: index < 5 ? 200_000 : nil)
@@ -225,6 +231,7 @@ func aServerThatCannotResumeStartsAgainButNotForEver(etag: String?) async throws
     #expect(store.state(of: model) == .failed)
     #expect(server.requests.count == 5)
     #expect(server.requests.last?.range == (etag == "\"v1\"" ? "bytes=200000-" : nil))
+    #expect(files(root) == ["Partial-fixture.gguf"])
     await store.install(model).value
     #expect(store.state(of: model) == .installed)
   }

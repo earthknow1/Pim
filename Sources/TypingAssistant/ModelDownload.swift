@@ -298,11 +298,13 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
 
   private func begin(_ response: URLResponse) throws {
     guard let http = response as? HTTPURLResponse else { throw ModelDownload.Failure.refused }
-    // Only a strong tag promises the same bytes.
-    let etag = http.value(forHTTPHeaderField: "ETag").flatMap { $0.hasPrefix("W/") ? nil : $0 }
+    // Only a strong tag promises the same bytes, and a huge one does not fit on the file.
+    let etag = http.value(forHTTPHeaderField: "ETag").flatMap {
+      $0.hasPrefix("W/") || $0.utf8.count > 1000 ? nil : $0
+    }
+    let length = http.expectedContentLength
     switch http.statusCode {
     case 200:
-      let length = http.expectedContentLength
       guard length == NSURLSessionTransferSizeUnknown || length == download.bytes else {
         throw ModelDownload.Failure.refused
       }
@@ -310,9 +312,10 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
       try download.restart(file, etag: etag)
       position = 0
     case 206 where self.etag != nil:
-      let range = http.value(forHTTPHeaderField: "Content-Range") ?? ""
-      guard etag == self.etag, range.hasPrefix("bytes \(position)-"),
-        range.hasSuffix("/\(download.bytes)"), try file.seekToEnd() == UInt64(position)
+      let rest = "bytes \(position)-\(download.bytes - 1)/\(download.bytes)"
+      guard etag == self.etag, http.value(forHTTPHeaderField: "Content-Range") == rest,
+        length == NSURLSessionTransferSizeUnknown || length == download.bytes - position,
+        try file.seekToEnd() == UInt64(position)
       else { throw ModelDownload.Failure.changed }
     case 416 where self.etag != nil:
       throw ModelDownload.Failure.changed
