@@ -76,6 +76,27 @@ import Testing
   #expect(!answers.isElsewhere)
 }
 
+/// A process without a bundle address says nothing. It cannot take an earlier answer back.
+@Test @MainActor func aPanelThatLosesItsBundleKeepsTheKeyboard() {
+  #expect(Answers().isElsewhere)
+  #expect(Answers(bundles: [:]).isElsewhere)
+  #expect(Answers(app: nil).isElsewhere)
+  #expect(!Answers(app: Answers.editor).isElsewhere)
+  #expect(!Answers(bundles: [:]).isElsewhere)
+}
+
+/// A background question waits for 40 ms at most, so its timeout says little about the next command.
+@Test func aSlowBackgroundAnswerDoesNotSilenceACommand() {
+  let start = ContinuousClock.now
+  var pause = QuestionPause()
+  pause.begin(inBackground: true, at: start)
+  #expect(!pause.allows(inBackground: true, at: start.advanced(by: .milliseconds(100))))
+  #expect(pause.allows(inBackground: false, at: start.advanced(by: .milliseconds(100))))
+  #expect(pause.allows(inBackground: true, at: start.advanced(by: .seconds(2))))
+  pause.begin(inBackground: false, at: start)
+  #expect(!pause.allows(inBackground: false, at: start.advanced(by: .milliseconds(100))))
+}
+
 @Test @MainActor func anAppWithASimilarPathIsNotAHelper() {
   var answers = Answers()
   answers.bundles[Answers.panel] = URL(fileURLWithPath: "/System/Applications/TextEdit.app2")

@@ -45,8 +45,9 @@ import ApplicationServices
     guard !ask.ownPanelHasKeyboard() else { return false }
     // Silence leaves the last answer about this app in force. A panel's field can time out, and a
     // write in the pause after that must not land behind the panel.
-    guard let focused = ask.focusedApp() else { return behindPanel == front }
-    let elsewhere = isElsewhere(front: front, focused: focused, asking: ask)
+    guard let focused = ask.focusedApp(),
+      let elsewhere = isElsewhere(front: front, focused: focused, asking: ask)
+    else { return behindPanel == front }
     behindPanel = elsewhere ? front : nil
     return elsewhere
   }
@@ -54,10 +55,12 @@ import ApplicationServices
   /// The app that the last answer found behind a panel.
   private static var behindPanel: pid_t?
 
-  private static func isElsewhere(front: pid_t, focused: pid_t, asking ask: Questions) -> Bool {
-    guard focused != front, focused != ProcessInfo.processInfo.processIdentifier,
-      let bundle = ask.bundle(focused), !isHelper(bundle, of: ask.bundle(front))
+  /// Nil for a process without a bundle address, which can be anything.
+  private static func isElsewhere(front: pid_t, focused: pid_t, asking ask: Questions) -> Bool? {
+    guard focused != front, focused != ProcessInfo.processInfo.processIdentifier
     else { return false }
+    guard let bundle = ask.bundle(focused) else { return nil }
+    guard !isHelper(bundle, of: ask.bundle(front)) else { return false }
     guard let element = ask.focusedElement() else { return true }
     return ask.frontElement(front) != element
   }
@@ -74,24 +77,41 @@ import ApplicationServices
 
   private static let system = AXUIElementCreateSystemWide()
   private static let limit = 0.1
-  private static var retry: ContinuousClock.Instant?
+  private static var pause = QuestionPause()
 
   /// The question can wait for a slow app. It gets a short limit and then a pause, outside
   /// `FocusedElement.query`, whose limit on this element would apply to every other one.
   private static func systemWide(_ attribute: String) -> AXUIElement? {
     let seconds = min(limit, FocusedElement.inputSecondsLeft.map { $0 / 2 } ?? limit)
-    guard seconds > 0.001, retry.map({ .now >= $0 }) ?? true else { return nil }
+    guard seconds > 0.001, pause.allows(inBackground: FocusedElement.isInputQuery, at: .now)
+    else { return nil }
     AXUIElementSetMessagingTimeout(system, Float(seconds))
     defer { AXUIElementSetMessagingTimeout(system, FocusedElement.messagingTimeout) }
     let started = ContinuousClock.now
     var value: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(system, attribute as CFString, &value)
     if status == .cannotComplete, started.duration(to: .now) >= .seconds(seconds / 2) {
-      retry = .now.advanced(by: .seconds(2))
+      pause.begin(inBackground: FocusedElement.isInputQuery, at: .now)
     }
     guard status == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID()
     else { return nil }
     return unsafeDowncast(value, to: AXUIElement.self)
+  }
+}
+
+/// The pause after a slow answer. A background question waits for 40 ms at most, so its timeout
+/// says little and must not leave the next command without an answer.
+struct QuestionPause {
+  private var background: ContinuousClock.Instant?
+  private var command: ContinuousClock.Instant?
+
+  mutating func begin(inBackground: Bool, at now: ContinuousClock.Instant) {
+    let end = now.advanced(by: .seconds(2))
+    if inBackground { background = end } else { command = end }
+  }
+
+  func allows(inBackground: Bool, at now: ContinuousClock.Instant) -> Bool {
+    (inBackground ? background : command).map { now >= $0 } ?? true
   }
 }
 
