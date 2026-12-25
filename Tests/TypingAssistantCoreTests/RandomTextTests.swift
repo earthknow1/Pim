@@ -361,17 +361,16 @@ extension TextScenario {
 
   /// Pim repairs the start of a word, the user goes on with a vowel above or below the last letter
   /// and wants the old text back. A text view selects the letter only together with its mark.
-  @Test(arguments: Way.allCases) private func undoLeavesNoSelectionBehindInFrontOfAMark(way: Way)
-    async throws
-  {
+  @Test(arguments: Way.allCases, ["\u{0E39}", "\u{0E33}"])
+  private func undoLeavesNoSelectionBehindInFrontOfAMark(way: Way, mark: String) async throws {
     let (field, commands) = fixture("I said 8i", way)
     try #require(await commands.perform(.layout, settings: .init()) == .replaced)
     try #require(field.view.string == "I said \u{0E04}\u{0E23}")
-    field.insert("\u{0E39}")
-    commands.manualInput("\u{0E39}")
+    field.insert(mark)
+    commands.manualInput(mark)
     let status = await commands.undo()
-    #expect(status != .undone || field.view.string == "I said 8i\u{0E39}")
-    #expect(status == .undone || field.view.string == "I said \u{0E04}\u{0E23}\u{0E39}")
+    #expect(status != .undone || field.view.string == "I said 8i\(mark)")
+    #expect(status == .undone || field.view.string == "I said \u{0E04}\u{0E23}\(mark)")
     #expect(field.view.selectedRange() == NSRange(location: 10, length: 0))
   }
 

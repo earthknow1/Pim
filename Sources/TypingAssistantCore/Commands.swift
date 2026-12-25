@@ -181,6 +181,11 @@ public struct TextSnapshot: Sendable {
   private var interrupted = false
   var moved: Bool { interrupted || pendingExpansion != nil }
 
+  /// The field selected more than Pim asked for. Nothing may be written over that, but the caret
+  /// still has to go back.
+  private var grown: TextContext?
+  var mayRestore: Bool { !moved || grown == current }
+
   var unverifiedSelection: NSRange? { pendingExpansion == nil ? nil : current.selection }
 
   init(_ context: TextContext) { current = context }
@@ -228,10 +233,12 @@ public struct TextSnapshot: Sendable {
       return .requested
     }
     guard context.origin == current.origin, accepts(context.selection) else {
+      let isGrown = context.origin == current.origin && grows(context.selection)
+      grown = isGrown ? context : nil
       step = nil
       pendingExpansion = nil
       interrupted = true
-      return .external
+      return isGrown ? .requested : .external
     }
     if case .write(let result, _) = step, context.selection == result {
       // A field can select the written result before collapsing to its end.
@@ -240,6 +247,11 @@ public struct TextSnapshot: Sendable {
       step = .settled
     }
     return .requested
+  }
+
+  private func grows(_ selection: NSRange) -> Bool {
+    guard case .select(let target, _) = step, target.length > 0 else { return false }
+    return selection.location == target.location && selection.length > target.length
   }
 
   private func accepts(_ selection: NSRange) -> Bool {

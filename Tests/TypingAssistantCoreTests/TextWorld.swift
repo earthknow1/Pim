@@ -147,8 +147,6 @@ struct TextScenario: CustomStringConvertible {
     /// When Pim asked for its selection, and if it could read it soon after.
     var askedForSelection: ContinuousClock.Instant?
     var sawSelection = false
-    /// The app made the selection of Pim bigger, up to a whole letter with its marks.
-    var selectionGrew = false
     var pasted = false
     var retyped = false
     var interrupted = false
@@ -790,7 +788,6 @@ extension TextWorld {
       let range = target.place(shown)
       target.select(
         range, by: isUsers || command == nil ? .user : .pim(command!.number))
-      if !isUsers, target.selection != range { command?.selectionGrew = true }
     }
   }
 
@@ -1454,9 +1451,6 @@ extension TextWorld {
       {
         // Written down in `aMarkBehindALineBreakLeavesNoSelectionBehind`.
         known("the selection of Pim took a line break in front of a mark", command)
-      } else if command.selectionGrew {
-        // Written down in `undoLeavesNoSelectionBehindInFrontOfAMark`.
-        known("the selection of Pim grew over a typed mark", command)
       } else {
         fault("L1", "\(command.name) leaves its own selection behind")
       }
