@@ -6,6 +6,11 @@ import os
 /// What the focused field allows, without writing to it.
 public enum FieldSupport: Equatable, Sendable {
   case none, editable, unsupported, secure
+  /// No text before the Insertion point: an empty field, the start of a text, or an editor that
+  /// keeps its text to itself. All three report the same position.
+  case nothingBefore
+  /// Pim could not confirm its last write in this field.
+  case unconfirmed
 }
 
 extension NSRange {
@@ -308,6 +313,8 @@ struct TextReplacement {
   private var observesValueChanges = false
   private var role: String?
   private var domIdentity: (identifier: String, window: AXUIElement)?
+  /// Several, because a terminal confirms no write and would wipe the mark of every other app.
+  private var unconfirmedFields: [AXUIElement] = []
 
   struct Field {
     let element: AXUIElement
@@ -640,13 +647,44 @@ struct TextReplacement {
   }
 
   /// Non-writing capability check of the focused field, for preflight and the Field indicator.
-  public var focusedFieldSupport: FieldSupport {
-    switch probe() {
-    case .editable: .editable
-    case .unsupported: .unsupported
-    case .secure: .secure
-    case .none, .behindPanel: .none
+  public var focusedFieldSupport: FieldSupport { support(after: probe()) }
+
+  /// Uses only what the probe has read, and never promises that a write will be right.
+  func support(after probed: Probe) -> FieldSupport {
+    switch probed {
+    case .editable(let field, let selection):
+      // First, because the text of an earlier write can be gone, as in a chat box after Send.
+      if selection == NSRange(location: 0, length: 0) { return .nothingBefore }
+      return unconfirmedFields.contains(field.element) ? .unconfirmed : .editable
+    case .unsupported: return .unsupported
+    case .secure: return .secure
+    case .none, .behindPanel: return .none
     }
+  }
+
+  /// Remembers whether the last write in a field was confirmed. The focus may be elsewhere by then.
+  func noting(
+    _ element: AXUIElement, in origin: UUID, write: () async -> WriteResult
+  ) async -> WriteResult {
+    let result = await write()
+    // A web editor can swap the node of a field while its origin stays.
+    let current = origin == self.origin ? self.element ?? element : element
+    switch result {
+    case .notStarted, .sourceChanged: break
+    case .written: unconfirmedFields.removeAll { $0 == element || $0 == current }
+    case .unverified: noteUnconfirmedWrite(to: current)
+    }
+    return result
+  }
+
+  /// A Paste shows nothing that Pim could confirm.
+  public func noteUnconfirmedWrite(in origin: UUID) {
+    if origin == self.origin, let element { noteUnconfirmedWrite(to: element) }
+  }
+
+  private func noteUnconfirmedWrite(to element: AXUIElement) {
+    unconfirmedFields.removeAll { $0 == element }
+    unconfirmedFields = unconfirmedFields.suffix(15) + [element]
   }
 
   /// A document, window or app can publish selected text without an editable TextContext.
@@ -1350,12 +1388,22 @@ struct TextReplacement {
     _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
     evidence: ReplacementEvidence, mayBegin: @MainActor (NSRange) -> Bool
   ) async -> WriteResult {
-    let text = text.string
     guard !Task.isCancelled, evidence.confirm(matches(snapshot)), let element else {
       return .notStarted
     }
     isWriting = true
     defer { isWriting = false }
+    return await noting(element, in: snapshot.context.origin) {
+      await write(
+        snapshot, with: text.string, to: element, caret: caret, evidence: evidence,
+        mayBegin: mayBegin)
+    }
+  }
+
+  private func write(
+    _ snapshot: TextSnapshot, with text: String, to element: AXUIElement, caret: CaretTarget,
+    evidence: ReplacementEvidence, mayBegin: @MainActor (NSRange) -> Bool
+  ) async -> WriteResult {
     let destination = pid
     // While a temporary selection is live, use the last focus answer and local state only.
     func sameTarget() -> Bool {

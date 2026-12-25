@@ -144,6 +144,7 @@ import TypingAssistantCore
   private let onActiveWorkChange: (Bool) -> Void
   private let diagnose: CommandTrace.Recorder
   private let count: (ShortcutAction?, Target, CommandStatus) -> Void
+  private let pasted: (UUID) -> Void
   private let startExpiry: (@escaping @MainActor () -> Void) -> Timer
   private let timeToSeeResult: Duration
   private var operation: (task: Task<Void, Never>, action: ShortcutAction?, trace: CommandTrace)?
@@ -176,6 +177,7 @@ import TypingAssistantCore
     onActiveWorkChange: @escaping (Bool) -> Void = { _ in },
     diagnose: @escaping CommandTrace.Recorder = { _ in },
     count: @escaping (ShortcutAction?, Target, CommandStatus) -> Void = { _, _, _ in },
+    pasted: @escaping (UUID) -> Void = { _ in },
     timeToSeeResult: Duration = .milliseconds(700),
     startExpiry: @escaping (@escaping @MainActor () -> Void) -> Timer = { expire in
       Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { _ in
@@ -197,6 +199,7 @@ import TypingAssistantCore
     self.onActiveWorkChange = onActiveWorkChange
     self.diagnose = diagnose
     self.count = count
+    self.pasted = pasted
     self.timeToSeeResult = timeToSeeResult
     self.startExpiry = startExpiry
     commands.onUndoRecorded = { [weak self] in self?.scheduleUndoExpiry() }
@@ -351,6 +354,7 @@ import TypingAssistantCore
     let fallbackStatus = await compatibility.performSelectionFallback(
       command, settings: settings, afterTyping: typedLast, validateSource: validateSource
     ) {
+      if let context = target.layoutContext { self.pasted(context.origin) }
       self.commands.invalidate()
       self.retype?.invalidate()
       self.scheduleUndoExpiry()

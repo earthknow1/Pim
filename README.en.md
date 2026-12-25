@@ -127,7 +127,8 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 
 - The app is not notarised by Apple.
 - It has been tried in real use on one Mac only, the developer's. The automated tests run only on macOS 26. Nobody knows yet how well it works on macOS 14, macOS 15 or Intel Macs.
-- Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel. To see whether the field you are in works, look at the dot beside the P in the menu bar: green means Pim can edit it. Grey means it is not supported, so do not press ⇧⌫ on text you care about.
+- Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel, so do not press ⇧⌫ on text you care about there.
+- A filled dot beside the P in the menu bar means that Pim will try a fix. It does not promise a correct one. A ring means that Pim finds no text to fix, and “!” that it could not confirm the last fix in that field, so check your text before you press again.
 - Where Pim cannot find the insertion point, as in some terminal apps, a fix may delete the wrong characters and cannot be undone.
 - The British and Thai Pattachote keyboards do not work yet.
 - Auto-fix can guess short words wrong, such as `ทำ` and `me`.
