@@ -23,6 +23,8 @@ import Foundation
   /// The elements shown in this one. A piece of text has none.
   func children(of element: Element) -> (count: Int, last: Element?)?
   func bounds(of element: Element) -> (start: Marker, end: Marker)?
+  /// The bullet or the number of a list item.
+  func isListMark(_ element: Element) -> Bool?
 }
 
 /// Where Pim may write in a web field of Chromium.
@@ -113,8 +115,10 @@ import Foundation
       guard selection.length == 0 else { return .refused(.lineBelow) }
       // Dictation into a new last line. An empty paragraph shows one break, and the first word can
       // add a hidden one above it. The whole walk has to work now, because it follows every word.
+      // Behind a list mark it adds none, and the count then looks like that of a joined line.
       let rest = count - caret - 1
       guard rest < longestWalk, hasElementBelow(end, in: field) != true,
+        field.marker(before: end).map({ isInListMark($0, in: field) }) != true,
         let hidden = hiddenBreaks(above: end, hasText: false, position: caret, in: field),
         hidden.lowerBound == rest
       else { return .refused(.lineUnclear) }
@@ -176,6 +180,7 @@ import Foundation
     func bounds(of element: Element) -> (start: Marker, end: Marker)? {
       ask { $0.bounds(of: element) }
     }
+    func isListMark(_ element: Element) -> Bool? { ask { $0.isListMark(element) } }
   }
 
   /// Whether text may go in at the very start of the field.
@@ -190,20 +195,20 @@ import Foundation
       : isAlone(start, in: field) != false
   }
 
-  /// The last paragraph has nothing below it to join: the rest of the count are the hidden breaks
-  /// above.
+  /// The last paragraph has nothing below it to join: no element follows, and the rest of the count
+  /// are the hidden breaks above. Neither alone is enough. A field can hide an element, and text
+  /// below can be as long as a wrong sum.
   private static func isLast<Field: TextMarkers>(
     _ end: Field.Marker, start: Field.Marker, position: Int, rest: Int, in field: Field
   ) -> Bool {
     if rest > 0 {
-      guard rest <= longestWalk,
+      guard rest <= longestWalk, hasElementBelow(end, in: field) == false,
         let hidden = hiddenBreaks(above: start, hasText: true, position: position, in: field),
         hidden.contains(rest),
         // One line of one letter above can leave one break in doubt. Below, an empty line adds no
-        // more than that, and it is one step away. A picture adds no more either.
+        // more than that, and it is one step away.
         rest == hidden.lowerBound
-          || (rest == hidden.lowerBound + 1 && step(after: end, in: field) == 0
-            && hasElementBelow(end, in: field) == false)
+          || (rest == hidden.lowerBound + 1 && step(after: end, in: field) == 0)
       else { return false }
     }
     return true
@@ -299,9 +304,13 @@ import Foundation
   /// Paragraphs above the caret that Pim looks at. Each one takes a few questions to the browser.
   private static let longestWalk = 128
 
+  /// "• " or "128. ". A longer one only means that Pim leaves the line alone.
+  private static let longestListMark = 8
+
   /// The least and the most breaks above that can be hidden. An empty paragraph shows as one
-  /// character and hides none, and one letter looks the same. `hasText` is about the paragraph at
-  /// `start`.
+  /// character and hides none, and one letter looks the same. Where a list item holds a paragraph,
+  /// its mark is one too, but the count leaves the break between them out. `hasText` is about the
+  /// paragraph at `start`.
   private static func hiddenBreaks<Field: TextMarkers>(
     above start: Field.Marker, hasText: Bool, position: Int, in field: Field
   ) -> ClosedRange<Int>? {
@@ -316,13 +325,21 @@ import Foundation
         let before = field.marker(before: marker), let gap = field.length(from: before, to: marker)
       else { return nil }
       let above: Bool? = length > 1 ? true : nil
-      if gap == 0, hasText != false {
+      let isBehindMark =
+        gap == 0 && length <= longestListMark && isInListMark(before, in: field)
+      if gap == 0, hasText != false, !isBehindMark {
         most += 1
         if hasText == true, above == true { least += 1 }
       }
       (marker, hasText, position) = (previous, above, position - length)
     }
     return position == 0 ? least...most : nil
+  }
+
+  private static func isInListMark<Field: TextMarkers>(
+    _ marker: Field.Marker, in field: Field
+  ) -> Bool {
+    field.element(at: marker).flatMap(field.isListMark) == true
   }
 
   /// The text in front of the marker and behind it in the same piece of text. Nil where the marker is
@@ -414,6 +431,10 @@ import Foundation
 
   func bounds(of element: AXUIElement) -> (start: AXTextMarker, end: AXTextMarker)? {
     Self.markers(of: parameterizedAttribute("AXTextMarkerRangeForUIElement", element).value)
+  }
+
+  func isListMark(_ element: AXUIElement) -> Bool? {
+    (element.attribute(kAXRoleAttribute).value as? String).map { $0 == "AXListMarker" }
   }
 
   private static func element(_ value: CFTypeRef?) -> AXUIElement? {

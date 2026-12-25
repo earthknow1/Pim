@@ -10,7 +10,7 @@ import Testing
 @MainActor final class ChromePage: TextAccess, SelectableMarkers {
   /// The texts of the elements in one paragraph. A `<br>` is an element "\n", an empty paragraph
   /// holds nothing else, a line with only a picture has no text, and a text box is one paragraph with
-  /// its breaks as characters.
+  /// its breaks as characters. The mark of a list item is a paragraph where the item holds one too.
   typealias Paragraph = [String]
   struct Spot: Equatable {
     var paragraph = 0, element = 0, offset = 0
@@ -84,6 +84,7 @@ import Testing
   // MARK: The page
 
   private func isEmpty(_ paragraph: Int) -> Bool { paragraphs[paragraph] == ["\n"] }
+  private func isListMark(_ paragraph: Int) -> Bool { paragraphs[paragraph] == ["• "] }
   private func length(_ paragraph: Int) -> Int { paragraphs[paragraph].joined().utf16.count }
 
   private var starts: [Int] {
@@ -96,7 +97,9 @@ import Testing
   private var text: String { paragraphs.joined().joined() }
   private var count: Int {
     text.utf16.count
-      + paragraphs.indices.dropFirst().filter { !isEmpty($0) && !isEmpty($0 - 1) }.count
+      + paragraphs.indices.dropFirst().filter {
+        !isEmpty($0) && !isEmpty($0 - 1) && !isListMark($0 - 1)
+      }.count
   }
 
   private func index(_ spot: Spot) -> Int {
@@ -252,6 +255,8 @@ import Testing
     let count = element.first.map { paragraphs[$0].count } ?? paragraphs.count
     return (count, element + [count - 1])
   }
+
+  func isListMark(_ element: Element) -> Bool? { element.first.map(isListMark) }
 
   func bounds(of element: Element) -> (start: Spot, end: Spot)? {
     guard element.count == 2 else { return nil }
@@ -512,6 +517,9 @@ struct LineCase: CustomTestStringConvertible, Sendable {
       "middle line, part of it selected", [["first"], ["see \(raw) now"], ["\n"]],
       .selected(1, 4, to: 1, 10)),
     LineCase("last line after a soft break", [["first", "\n", raw]], .caret(0)),
+    LineCase("only item of a list", item(raw), .caret(1)),
+    LineCase("last item of a list", item("first") + item("two") + item(raw), .caret(5)),
+    LineCase("line below a list", item("first") + item("two") + [[raw]], .caret(4)),
     LineCase("text box, middle", { ChromePage(textBox: "first\n\(raw)\nlast") }, .caret(0, 12)),
     LineCase("text box, first", { ChromePage(textBox: "\(raw)\nlast") }, .caret(0, 6)),
     LineCase(
@@ -530,8 +538,21 @@ struct LineCase: CustomTestStringConvertible, Sendable {
   /// The markers show the start of the bold text like the start of a line with one letter.
   static let refusedWithoutNeed = "middle line, bold behind"
 
+  /// The mark of a list item and its text, where the item holds a paragraph. Chrome shows a break
+  /// between the two and leaves it out of the character count.
+  private static func item(_ text: String) -> [ChromePage.Paragraph] { [["• "], [text]] }
+
   /// Pim cannot prove that the lines around the word stay apart.
   static let refused = [
+    // The breaks behind the marks are as many as the characters below.
+    LineCase("list item above an empty line", item(raw) + [["\n"]], .caret(1)),
+    LineCase(
+      "last list item above a line",
+      ["one", "two", "three", "four", raw].flatMap(item) + [["ครับ"]], .caret(9)),
+    LineCase(
+      "list item above another one",
+      ["one", "two", "three", "four", "five", "six", "seven", raw, "hello"].flatMap(item),
+      .caret(15)),
     LineCase("first line behind a label", { .behindLabel([[raw], ["two"]]) }, .caret(0)),
     LineCase("first line", [[raw], ["two"], ["last"]], .caret(0)),
     LineCase("first line of three breaks", [["see " + raw], ["\n"], ["last"]], .caret(0)),
@@ -965,11 +986,14 @@ func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
 /// Every place of the caret in every text of up to three of these lines.
 @Test(arguments: [false, true]) @MainActor func noCaretOfAShortTextIsMissed(everyLine: Bool) {
   typealias Page = [ChromePage.Paragraph]
-  let kinds: Page = [["\n"], ["a"], ["abc"], ["ab", "cd"], ["• ", "x"], ["a", "\n", "b"], [""]]
+  let kinds: [Page] = [
+    [["\n"]], [["a"]], [["abc"]], [["ab", "cd"]], [["• ", "x"]], [["a", "\n", "b"]], [[""]],
+    [["• "], ["x"]], [["• "], ["\n"]],
+  ]
   var texts: [Page] = []
   var longest: [Page] = [[]]
   for _ in 1...3 {
-    longest = longest.flatMap { text in kinds.map { text + [$0] } }
+    longest = longest.flatMap { text in kinds.map { text + $0 } }
     texts += longest
   }
   for text in texts {
@@ -1012,6 +1036,10 @@ private let dictationPlaces: [([String], Int, Bool)] = [
   (["first", "", ""], 2, true), (["first", "", ""], 1, false),
   // Above a signature. The empty line shows a break that is not the end of the text.
   (["", "last"], 0, false), (["", "", "last"], 0, false), (["", ""], 0, false), ([""], 0, true),
+  // In a list. The first word in a new item takes the only break away.
+  (["• ", "note "], 1, true), (["• ", "first", "• ", "note "], 3, true),
+  (["• ", "note ", ""], 1, false), (["• ", ""], 1, false), (["• ", "first", "• ", ""], 3, false),
+  (["• ", "first", ""], 2, true),
   // A line of one letter looks like an empty one.
   (["a", ""], 1, true), (["first", "", "a", ""], 3, true), (["first", "a", ""], 2, false),
 ]
