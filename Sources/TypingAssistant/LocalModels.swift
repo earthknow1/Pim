@@ -515,7 +515,7 @@ struct LocalModel: Equatable, Sendable {
         rejectedDownloads[model.id] = nil
         states[model.id] = nil
       } catch {
-        if abandoned.contains(model.id) { download.discard() }
+        if abandoned.contains(model.id), hasModelDirectory { download.discard() }
         let failed: State =
           error as? ModelDownload.Failure == .spaceNeeded ? .spaceNeeded : .failed
         // Nothing is left to complain about once the user gave up and no file remains.

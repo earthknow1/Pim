@@ -144,7 +144,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
     let work = Task {
       defer {
         job = nil
-        if abandoned { for file in files { download(for: file).discard() } }
+        if abandoned, safeDirectory { for file in files { download(for: file).discard() } }
         abandoned = false
         if Task.isCancelled { status = needsRepair ? .failed : .notInstalled }
         refresh()

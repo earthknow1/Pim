@@ -667,6 +667,24 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
   }
 }
 
+/// The link leads to the unfinished download of another copy of Pim.
+@Test @MainActor func cancellingAModelDoesNotReachThroughALinkedFolder() async throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let other = root.appending(path: "other")
+  try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+  let model = fixture(URL(string: "http://127.0.0.1/model.gguf")!)
+  try body.write(to: partialFile(other))
+  try markAsBegun(partialFile(other), url: model.url)
+  let folder = root.appending(path: "models")
+  try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: other)
+  let store = modelStore(folder)
+  let install = store.install(model)
+  store.cancel(model)
+  await install.value
+  #expect(files(other) == ["Partial-fixture.gguf"])
+}
+
 @Test @MainActor func aSecondDownloadCannotChangeTheFileUnderTheFirst() async throws {
   let new = syntheticModel(400_000, seed: 9)
   try await withServer { index, _ in
@@ -774,6 +792,30 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
       try await assets.remove()
       #expect(files(root) == [] && assets.status == .notInstalled)
       #expect(trashed.withLock { $0.count } == 2)
+    }
+  }
+
+  @Test @MainActor func cancellingTheVoiceFilesDoesNotReachThroughALinkedFolder() async throws {
+    try await withServer { index, _ in
+      index == 0
+        ? .init(body: syntheticModel(50_000, seed: 3))
+        : .init(body: body, pause: .milliseconds(100))
+    } test: { server, root in
+      let source = server.url.deletingLastPathComponent()
+      let folder = root.appending(path: "voice")
+      let other = root.appending(path: "other")
+      try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+      let unfinished = other.appending(path: "Partial-model.safetensors")
+      try body.write(to: unfinished)
+      try markAsBegun(unfinished, url: source.appending(path: "model.safetensors"))
+      let assets = voiceAssets(folder, source)
+      let work = assets.prepare()
+      try await waitForQuickInput { assets.partialBytes > 60_000 }
+      try FileManager.default.moveItem(at: folder, to: root.appending(path: "moved"))
+      try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: other)
+      assets.cancel()
+      await work.value
+      #expect(files(other) == ["Partial-model.safetensors"])
     }
   }
 
