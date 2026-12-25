@@ -6823,3 +6823,29 @@ func repeatingAnAIShortcutLeavesProtectedCopiesAlone(mark: String) async {
   #expect(h.notice == CommandStatus.terminalMarks.message)
   #expect(h.text == "pim% สวัสดีครับ วันนี้ไปไหนแล้ว")
 }
+
+@Test(arguments: [false, true]) @MainActor
+func retypeWarnsWhenTypingGoesToAPanel(changedBundle: Bool) async throws {
+  let h = SessionHarness("")
+  defer { h.close() }
+  h.sourceBundle = "test.terminal"
+  h.useTerminal("wmp")
+  h.session.typed("wmp", layout: .english, mode: "Manual")
+  let input = h.terminal.input
+  input.hasActiveSessionWork = true
+  input.onTyping = { [weak h] _, _, _ in h?.session.typed("x", layout: .english, mode: "Manual") }
+  let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 7, keyDown: true))
+  key.flags = []
+  h.terminal.onKeyDown = { [unowned h] in
+    guard h.terminal.events == 1 else { return }
+    h.terminal.panelHasKeyboard = true
+    h.retypes = false
+    h.blocked = .keyboardElsewhere
+    if changedBundle { h.sourceBundle = "test.other" }
+    #expect(input.handle(.keyDown, key) != nil && input.hasPendingInput)
+  }
+  await h.perform(.layout)
+  #expect(h.terminal.line == "wm" && h.terminal.keyUps == [51])
+  #expect(h.seenNotices == (changedBundle ? [] : [CommandStatus.unverified.message]))
+  #expect(!h.session.showsUndoNotice)
+}

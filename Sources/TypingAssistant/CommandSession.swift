@@ -1052,7 +1052,8 @@ import TypingAssistantCore
         return (operation.trace === trace || cancelledWaiter) && retype?.isCurrentApp(pid) == true
       }
       if interruptedRetype, let retypePID, ownsRetypeNotice(retypePID),
-        let focused = target(.init(action: .layout)), focused.retype,
+        let focused = target(.init(action: .layout)),
+        focused.retype || focused.blocked == .keyboardElsewhere,
         focused.bundle == currentTarget.bundle,
         ownsRetypeNotice(retypePID)
       {
