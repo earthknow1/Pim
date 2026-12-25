@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import Metal
 import Testing
 import TypingAssistantCore
 import os
@@ -24,22 +23,28 @@ import os
   }
 }
 
-// The first AppKit drawing can register METAL_DEVICE_WRAPPER_TYPE halfway through a test.
-// Let Metal register its defaults once before taking any snapshot, regardless of test order.
-private let registerMetalDefaults: Void = { _ = MTLCreateSystemDefaultDevice() }()
+/// The settings saved for this app. A framework can register its own defaults at any time, as
+/// Metal does when a window first draws, and those are not a change that a test made.
+private func savedDefaults() -> [String: Any] {
+  CFPreferencesCopyMultiple(
+    nil, kCFPreferencesCurrentApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+    as? [String: Any] ?? [:]
+}
 
 /// Restores the Settings keys a test changed, including keys absent before the test.
 /// A key that the test changed without naming it here would change every later test.
 @MainActor func preserveDefaults(_ keys: [String]) -> @MainActor () -> Void {
-  _ = registerMetalDefaults
   let defaults = UserDefaults.standard
-  let before = defaults.dictionaryRepresentation()
-  let saved = keys.map { defaults.object(forKey: $0) }
+  let before = savedDefaults()
   return {
-    for (key, value) in zip(keys, saved) {
-      if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    for key in keys {
+      if let value = before[key] {
+        defaults.set(value, forKey: key)
+      } else {
+        defaults.removeObject(forKey: key)
+      }
     }
-    let after = defaults.dictionaryRepresentation()
+    let after = savedDefaults()
     for key in Set(before.keys).union(after.keys).sorted()
     where before[key] as? NSObject != after[key] as? NSObject
       && !["NS", "Apple", "com.apple."].contains(where: { key.hasPrefix($0) })
@@ -59,6 +64,18 @@ private let registerMetalDefaults: Void = { _ = MTLCreateSystemDefaultDevice() }
   } matching: {
     $0.comments.contains { $0.rawValue.contains(key) }
   }
+}
+
+@Test @MainActor func aDefaultThatAFrameworkRegistersIsNotReported() {
+  let defaults = UserDefaults.standard
+  let domain = UserDefaults.registrationDomain
+  let registered = defaults.volatileDomain(forName: domain)
+  defer { defaults.setVolatileDomain(registered, forName: domain) }
+  let key = "registered.\(UUID().uuidString)"
+  let restore = preserveDefaults(["appLanguage"])
+  defaults.register(defaults: [key: true])
+  #expect(defaults.bool(forKey: key))
+  restore()
 }
 
 @Test @MainActor func aiPreferenceKeepsLegacyKeyAndSupportsTranslationAndRewrite() throws {

@@ -81,7 +81,10 @@ If restoring the delay takes longer than two seconds at quit, Pim tries again th
 If you do not want that, turn off **Reduce Caps Lock delay** in Settings → General.
 
 1. Open the DMG in `dist/` and drag Pim to Applications.
-2. Open Pim and click **Allow**.
+2. Open Pim and press ⇧⌫ in the window that appears.
+   A word typed in the wrong layout, such as `l;ylfu`, turns into the one you meant.
+   This needs no permission, and you can skip it.
+3. Click **Allow** in the next window to use Pim in other apps.
    Before macOS 27.3, turn on Pim in the Accessibility list.
    On macOS 27.3 or later, open Privacy & Security → **System & App Protection Override** and click **+**.
    Select Pim under **Recently Requested**, or click **Choose App…** and select Pim in Applications.
@@ -89,7 +92,6 @@ If you do not want that, turn off **Reduce Caps Lock delay** in Settings → Gen
    If you chose **Choose Apps**, select Pim and click **−** before adding it again.
    Pim needs access to all apps for its shortcuts.
    These steps have yet to be tested with Pim on macOS 27.3.
-3. A practice window opens by itself. Type `l;ylfu` there and press ⇧⌫.
 
 `ALLOW_ADHOC_SIGNING=1` builds without an Apple certificate, so macOS asks for the Accessibility permission again after every build.
 [CONTRIBUTING.md](CONTRIBUTING.md#build-the-app) explains how to avoid that. To take Pim off your Mac, see [turning it off and removing it](PRIVACY.en.md#turning-it-off-and-removing-it).
@@ -98,8 +100,8 @@ If you do not want that, turn off **Reduce Caps Lock delay** in Settings → Gen
 
 | macOS permission | When Pim asks | What it is for |
 | --- | --- | --- |
-| Accessibility<br>System & App Protection Override on macOS 27.3 and later | First launch. Required | Receive the shortcuts, read the text field you are typing in, and put the corrected text back |
-| Screen Recording | When you want ⌃⌥⌘7 or ⌃⌥⌘5 | Read the text inside the frame you drag, and nothing outside it |
+| Accessibility<br>System & App Protection Override on macOS 27.3 and later | First launch, after you have tried it. Required in other apps | Receive the shortcuts, read the text field you are typing in, and put the corrected text back |
+| Screen Recording | When you want ⌃⌥⌘7 or ⌃⌥⌘5 | Read the text inside the frame you drag, or in the window in front when you press Return, and nothing outside it |
 | Microphone | The first time you dictate | Listen while you are dictating |
 | Speech Recognition | Dictation on macOS before 26 | Transcribe with Apple's on-device recogniser |
 
@@ -127,7 +129,8 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 
 - The app is not notarised by Apple.
 - It has been tried in real use on one Mac only, the developer's. The automated tests run only on macOS 26. Nobody knows yet how well it works on macOS 14, macOS 15 or Intel Macs.
-- Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel. To see whether the field you are in works, look at the dot beside the P in the menu bar: green means Pim can edit it. Grey means it is not supported, so do not press ⇧⌫ on text you care about.
+- Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel, so do not press ⇧⌫ on text you care about there.
+- A filled dot beside the P in the menu bar means that Pim will try a fix. It does not promise a correct one. A ring means that Pim finds no text to fix, and “!” that it could not confirm the last fix in that field, so check your text before you press again.
 - Where Pim cannot find the insertion point, as in some terminal apps, a fix may delete the wrong characters and cannot be undone.
 - In text with several paragraphs in Chrome, Obsidian and similar apps, Pim does not fix a word at the end of a line that has another line below it. It changes nothing and says so.
 - The British and Thai Pattachote keyboards do not work yet.

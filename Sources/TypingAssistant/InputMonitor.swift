@@ -71,6 +71,8 @@ import os
     var hasActiveSessionWork = false
     var dismissesAIOnEscape = false
     var selectingScreenText = false
+    /// An overlay is up and nobody has started to drag, so Return can choose the front window.
+    var awaitsRegion = false
     var queuedAction: (id: UUID, action: ShortcutAction, opening: QuickOpening?)?
     var screenCapture: (id: UUID, copiesText: Bool, cancelled: Bool)?
     var capturedEscape = false
@@ -129,6 +131,7 @@ import os
     case shortcutPaste(UUID, owner: UUID?)
     case resultScroll(UUID)
     case enterResult
+    case captureWindow
     case typing(mode: String)
     case action(ShortcutAction, restoreCapsLock: Bool? = nil)
   }
@@ -222,6 +225,11 @@ import os
     get { stateLock.withLock { $0.selectingScreenText } }
     set { stateLock.withLock { $0.selectingScreenText = newValue } }
   }
+  var awaitsRegion: Bool {
+    get { stateLock.withLock { $0.awaitsRegion } }
+    set { stateLock.withLock { $0.awaitsRegion = newValue } }
+  }
+  var onCaptureWindow: @MainActor () -> Void = {}
   var panningScreenText: Bool {
     stateLock.withLock { $0.selectingScreenText && $0.capturedKeys[49] == .pan }
   }
@@ -558,6 +566,7 @@ import os
       $0.awaitsScrollAfterDrag = false
       $0.capturedEscape = false
       $0.selectingScreenText = false
+      $0.awaitsRegion = false
       $0.queuedAction = nil
       $0.screenCapture = nil
       $0.pasteShortcut = nil
@@ -794,6 +803,9 @@ import os
     case .enterResult:
       enqueue { $0.onEnterResult() }
       return nil
+    case .captureWindow:
+      enqueue { $0.onCaptureWindow() }
+      return nil
     case .action(let action, let lock):
       let id = action.isScreenCapture || action.isAI ? UUID() : nil
       stateLock.withLock { state in
@@ -906,6 +918,16 @@ import os
       if type == .keyUp || isRepeat { return .suppress }
     }
     if type == .keyDown {
+      // The keys of the shortcut can still be held, and ⌘Return would send a message in the app.
+      // Return right after the shortcut waits for the overlay behind it in the queue.
+      if key == 36 || key == 76,
+        state.awaitsRegion || state.queuedAction?.action.isScreenCapture == true
+      {
+        // The app already got this press, and gets its release as well.
+        if isRepeat { return .suppress }
+        state.capturedKeys[key] = .command
+        return .captureWindow
+      }
       if key == 49, state.selectingScreenText,
         modifiers.intersection([.maskControl, .maskCommand]).isEmpty
       {

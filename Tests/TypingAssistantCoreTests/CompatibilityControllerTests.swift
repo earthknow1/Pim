@@ -303,6 +303,29 @@ func aCopyLimitedToThisMacStaysLimitedAfterTheFix(hostOnly: Bool) async {
   #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
 }
 
+/// The next app clears the board first and publishes later, as the target of a fix can.
+@Test @MainActor func aSlowCopyInAnotherAppSurvivesAFixThatFoundNothing() async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  #expect(harness.pasteboard.writeString("previous clipboard"))
+  var publication: Task<Void, Never>?
+  harness.onCopyAttempt = { [unowned harness] in
+    publication = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(40))
+      harness.frontmost = 42_425
+      try? await Task.sleep(for: .milliseconds(80))
+      harness.pasteboard.clearContents()
+      try? await Task.sleep(for: .milliseconds(20))
+      harness.pasteboard.setString("copied in the next app", forType: .string)
+    }
+  }
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .stale)
+  await publication?.value
+  #expect(harness.pasteboard.copiedString() == "copied in the next app")
+  #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
+}
+
 /// Spotlight can open before a slow app copies. The app behind it is still the front one, so the
 /// copy is Pim's own.
 @Test @MainActor func aPanelDuringTheCopyDoesNotCostTheClipboard() async {
@@ -934,4 +957,25 @@ func copyWaitsForTheSameRevisionToPublishItsTypes(protected: Bool) async {
     #expect(status == .replaced && h.pastedText == ["ไทย"])
     #expect(board.restores == 1 && board.string(forType: .string) == "note")
   }
+}
+
+@Test @MainActor func switchingAppsWhileTheTargetPublishesKeepsTheOldClipboard() async {
+  let h = CompatibilityHarness()
+  let board = h.pasteboard
+  board.setString("note", forType: .string)
+  h.fallbackSelection = nil
+  var publication: Task<Void, Never>?
+  h.onCopyAttempt = {
+    // The target clears the board while it is in front, and only then the user leaves it.
+    board.clearContents()
+    h.frontmost = h.pid + 1
+    publication = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(20))
+      board.setString("wmp", forType: .string)
+    }
+  }
+  let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+  await publication?.value
+  #expect(status == .stale && h.pastedText.isEmpty)
+  #expect(board.restores == 1 && board.string(forType: .string) == "note")
 }

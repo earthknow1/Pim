@@ -44,6 +44,7 @@ import Testing
   var deferredRefreshes = 0
   var timers: [Timer] = []
   var counted: [String] = []
+  var pasted: [UUID] = []
   var events = [DiagnosticEvent]()
   var usageDefaults: UserDefaults?
 
@@ -131,6 +132,7 @@ import Testing
         statuses.append(status.message)
         counted.append("\(action?.rawValue ?? "auto") \(target.method.rawValue) \(status.rawValue)")
       },
+      pasted: { [unowned self] in pasted.append($0) },
       timeToSeeResult: timeToSeeResult,
       startExpiry: { [unowned self] action in
         let timer = Timer(timeInterval: 60, repeats: false) { _ in
@@ -3640,6 +3642,8 @@ func unreadableLayoutStillUsesClipboardAfterAnEarlierCorrection(hidden: Bool) as
   #expect(h.clipboard.copies == 1)
   #expect(h.clipboard.pastedText == ["สวัสดี"])
   #expect(h.counted.last == "layout standard replaced")
+  // Pim cannot see what a Paste did. Without a cursor the ring already says what to do there.
+  #expect(h.pasted == (hidden ? [] : [h.field.origin]))
   await h.perform(.undo)
   #expect(h.clipboard.fallbackSelection == "l;ylfu")
   #expect(h.statuses.last == CommandStatus.undone.message)

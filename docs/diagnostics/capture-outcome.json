@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/StatusMessage.swift",
+  "boundary": "From an outcome of Capture Text that is already shown beside the P to the same fixed sentence said by Pim while VoiceOver is on, or posted as before without it.",
+  "noLogReason": "The capture has already recorded how it ended. An event for the sentence would add nothing about the copy and would write down that the person uses VoiceOver.",
+  "metadata": [],
+  "privacy": "Only the fixed text of the status is spoken. Never pass the captured text, a window title or a system error to the voice, and never record whether VoiceOver is on.",
+  "test": "Tests/TypingAssistantCoreTests/CaptureWindowTests.swift#everyOutcomeOfCopyingIsSaidWithVoiceOver",
+  "verification": "Show every status through the app delegate with a made-up VoiceOver on and off. Check that each fixed sentence is said once with it, posted once without it, and that the menu still keeps only problems."
+}

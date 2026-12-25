@@ -87,8 +87,8 @@ enum UsageCount {
       guard action == .captureText else { return }
       status = .failed
     case (.permission, .permissionDenied), (.permission, .busy), (.region, .noDisplay),
-      (.region, .busy), (.capture, .captureFailed), (.ocr, .noText), (.ocr, .unreadable),
-      (.ocr, .tooLong), (.ocr, .tooLarge):
+      (.region, .busy), (.capture, .captureFailed), (.capture, .changed), (.ocr, .noText),
+      (.ocr, .unreadable), (.ocr, .tooLong), (.ocr, .tooLarge):
       status = .failed
     default: return
     }

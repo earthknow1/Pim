@@ -20,7 +20,7 @@ This page matches version 0.29.1, was checked against the code, and names the ex
 | Keys you press | All the time Pim is running, in every app where you have not turned it off. For what happens while it is off or paused, see [below](#turning-it-off-and-removing-it) | Only what you typed since the last space, which in Thai can be a whole sentence. Dropped when you start a new word, click, press an arrow key or Delete, switch app, or type nothing for 60 seconds |
 | Text in the field you are typing in | When you press a shortcut. Only the current line before the insertion point, up to 512 characters, or only what you selected. With **Auto-fix wrong keyboard layout** on, Pim reads each time you pause for a fraction of a second, but corrects only after a space | While the command runs. The text from before a fix is kept for undo, for at most 60 seconds |
 | Text you ask to translate or rewrite | Only when you ask. If you just select text, Pim looks at where it is, to place the floating button, and does not read it | Until you close the result window or Quick Actions. With an optional model, the helper program that runs it quits after 5 idle minutes, and may hold the latest text in its memory until then |
-| The screen | After you release the mouse from dragging a frame with ⌃⌥⌘7 or ⌃⌥⌘5, and only inside that frame | While it is read and shown. Never saved as a file |
+| The screen | After you release the mouse from dragging a frame with ⌃⌥⌘7 or ⌃⌥⌘5, and only inside that frame. Or when you press Return instead of dragging, and only the visible part of the window in front. When you press Return, Pim also looks at where other windows are, to see whether they cover it | While it is read and shown. Never saved as a file |
 | Microphone audio | While you are dictating. This feature is off until you turn it on | While it is transcribed. Never saved as a file |
 | Clipboard | When you paste into Quick Actions, and in the case described under [Clipboard](#clipboard) | Briefly |
 
@@ -39,7 +39,7 @@ If you often use an app like that, turn Pim off for it from the P menu.
 ## Clipboard
 
 Some apps do not let Pim read or change the field you are typing in.
-There is no list of them yet. If the dot beside the P in the menu bar is not green, the field may be one of these. Where the dot is green, Pim does this only if changing the text directly fails.
+There is no list of them yet. If there is a ring beside the P in the menu bar, the field may be one of these. Where there is a filled dot or “!”, Pim does this only if changing the text directly fails.
 When you press ⇧⌫ in one of them, Pim does this for you:
 
 1. Remembers what is on the clipboard.

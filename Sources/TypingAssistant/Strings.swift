@@ -65,6 +65,9 @@ enum S {
   static let settingsMenu = Localized("การตั้งค่า…", "Settings…")
   static let copiedTextBusy = Localized(
     "คลิปบอร์ดกำลังใช้งานอยู่ ลองอีกครั้ง", "The clipboard is busy. Try again.")
+  static let windowChanged = Localized(
+    "หน้าต่างเปลี่ยนไปก่อนที่ Pim จะอ่าน ลองอีกครั้ง",
+    "The window changed before Pim could read it. Try again.")
   static let protectedCopy = Localized(
     "คลิปบอร์ดอาจมีรหัสผ่านหรือข้อมูลชั่วคราว ถ้าต้องการแทนที่ ให้กด Copy ในหน้าต่างผล",
     "The clipboard may hold a password or temporary item. To replace it, click Copy in the result."
@@ -81,13 +84,24 @@ enum S {
   }
 
   static let fieldEditable = Localized(
-    "Pim แก้ข้อความในช่องนี้ได้", "Pim can edit this field")
+    "กดปุ่มลัดแล้ว Pim จะลองแก้ให้ แต่บอกล่วงหน้าไม่ได้ว่าจะถูก อ่านทวนทุกครั้ง",
+    "Pim will try a fix here when you use the shortcut, but can’t promise it will be right. Check your text every time."
+  )
+  static let fieldNothingBefore = Localized(
+    "Pim ไม่พบข้อความก่อนเคอร์เซอร์ ถ้าตรงนั้นมีข้อความอยู่แล้ว แปลว่า Pim แก้คำที่พิมพ์ในช่องนี้ไม่ได้",
+    "Pim can’t find any text before the cursor. If there is some, Pim can’t fix typing in this field."
+  )
+  static let fieldUnconfirmed = Localized(
+    "Pim ไม่รู้ว่าการแก้ครั้งก่อนในช่องนี้ถูกหรือไม่ อ่านทวนข้อความ รวมถึงบรรทัดบนกับบรรทัดล่าง ก่อนกดปุ่มลัดอีก",
+    "Pim couldn’t tell whether the last fix in this field was right. Check your text, including the lines above and below, before using the shortcut again."
+  )
   static let fieldNone = Localized(
     "ยังไม่พบช่องข้อความที่ Pim อ่านได้",
     "Pim can’t find a readable text field")
   static let fieldUnsupported = Localized(
-    "Pim แก้ในช่องนี้โดยตรงไม่ได้ ลองเลือกข้อความก่อนกดปุ่มลัด",
-    "Pim can’t edit this field directly. Select the text first and try the shortcut.")
+    "Pim หาเคอร์เซอร์ตรงนี้ไม่เจอ จึงอาจแก้คำที่เพิ่งพิมพ์ไม่ได้ ลองเลือกเฉพาะคำที่ผิดก่อนกดปุ่มลัด",
+    "Pim can’t find the cursor here, so it may not be able to fix what you just typed. Select only the wrong word before using the shortcut."
+  )
   static let fieldSecure = Localized(
     "Pim ไม่อ่านข้อความในช่องรหัสผ่านหรือเมื่อเปิด Secure Input",
     "Pim doesn’t read password fields or text protected by Secure Input.")
