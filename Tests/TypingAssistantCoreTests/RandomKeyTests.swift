@@ -497,20 +497,8 @@ private enum KeyStep: CustomStringConvertible, Sendable {
     connect()
   }
 
-  /// Written down one by one in KeyReleaseTests.swift. A line goes when its fault is repaired.
-  private static let known: Set<String> = [
-    "T1 the app got the press of Escape but not its release",
-    "T1 a repeat that Pim took kept the release from the app",
-    "T1 a repeat in a panel of Pim kept the release from the app",
-    "T1 the app got the release of a dictation key that Pim took",
-    "T3 a repeat of a dictation key that Pim took reached the app",
-    "T1 a dictation key that is not known to be up took the next release",
-    "T1 the app got the release of an Escape from before the switch that Pim took",
-    "T3 a repeat of an Escape from before the switch that Pim took reached the app",
-  ]
-
   private func fail(_ rule: String, _ detail: String = "") {
-    guard broken == nil, !Self.known.contains(rule) else { return }
+    guard broken == nil else { return }
     broken = BrokenRule(rule: rule, detail: detail)
   }
 

@@ -254,7 +254,6 @@ private enum TypingStep: CustomStringConvertible, Sendable {
   }
 
   private func perform(_ step: TypingStep) async {
-    let waiting = asked.values.reduce(0, +)
     switch step {
     case .type(let letter):
       typedHere = true
@@ -268,14 +267,14 @@ private enum TypingStep: CustomStringConvertible, Sendable {
       _ = press(123)
       app { [unowned self] in moveCaret(to: apps[front].caret - 1) }
       await drainInputQueue()
-      moved(waiting)
+      moved()
     case .click(let end):
       click()
       app { [unowned self] in
         moveCaret(to: end ? apps[front].cells.count : apps[front].cells.count / 2)
       }
       await drainInputQueue()
-      moved(waiting)
+      moved()
     case .fix, .undo:
       let action: ShortcutAction = if case .undo = step { .undo } else { .layout }
       asked[action, default: 0] += 1
@@ -305,9 +304,7 @@ private enum TypingStep: CustomStringConvertible, Sendable {
     }
   }
 
-  private func moved(_ waiting: Int) {
-    // The first of two commands can miss the move. Written down in KeyReleaseTests.swift.
-    guard waiting < 2 else { return }
+  private func moved() {
     guard !h.commands.hasTypingRun, !h.commands.canRepeatLayout else {
       return fail("U4 the typed text or the repeat outlived a move")
     }

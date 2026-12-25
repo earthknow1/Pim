@@ -9,7 +9,7 @@ import os
   enum QuickKey: Sendable { case left, right, confirm, paste, enter }
 
   private enum CapsShortcut: Sendable {
-    case idle, held, restoring
+    case idle, held, restoring, released
   }
 
   private enum KeyCapture: Sendable { case command, pan }
@@ -564,7 +564,7 @@ import os
       $0.scrollGesture = nil
       $0.selectionPointer = nil
       $0.awaitsScrollAfterDrag = false
-      $0.capturedEscape = false
+      if !keepHeldKeys { $0.capturedEscape = false }
       $0.selectingScreenText = false
       $0.awaitsRegion = false
       $0.queuedAction = nil
@@ -710,7 +710,9 @@ import os
       let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
       let voice: (effect: VoiceKeyInput.Effect?, suppress: Bool, id: Int) = stateLock.withLock {
         state in
-        guard state.acceptsVoice else { return (nil, false, 0) }
+        guard state.acceptsVoice else {
+          return (nil, state.voice.ownsRest(of: key, type, isRepeat: isRepeat), 0)
+        }
         let reply = state.voice.receive(type, key: key, flags: flags, isRepeat: isRepeat, now: now)
         if case .send(.edit) = reply.effect {
           state.voiceEditTime = CMClockGetTime(CMClockGetHostTimeClock())
@@ -889,7 +891,7 @@ import os
     let reportedLock = flags.contains(.maskAlphaShift)
     let inBounceWindow = state.suppressCapsLockBounceUntil.map { now < $0 } ?? false
     if key != 57 {
-      if type == .keyDown && state.capsShortcut != .restoring {
+      if type == .keyDown && ![.restoring, .released].contains(state.capsShortcut) {
         state.suppressCapsLockBounceUntil = nil
       }
       if state.capsShortcut != .idle,
@@ -911,7 +913,7 @@ import os
     // Return can close its panel while it is held. The rest of the press is not for the app that
     // gets the keyboard back, where it would replace the selected text.
     if state.panelHasKeyboard {
-      if type == .keyDown { state.panelKeys.insert(key) }
+      if type == .keyDown, !isRepeat { state.panelKeys.insert(key) }
       if type == .keyUp { state.panelKeys.remove(key) }
     } else if state.panelKeys.contains(key) {
       if type == .keyUp || !isRepeat { state.panelKeys.remove(key) }
@@ -931,7 +933,7 @@ import os
       if key == 49, state.selectingScreenText,
         modifiers.intersection([.maskControl, .maskCommand]).isEmpty
       {
-        state.capturedKeys[key] = .pan
+        if !isRepeat { state.capturedKeys[key] = .pan }
         return .suppress
       }
       if (state.quickMode == .menu || state.awaitingQuickAction) && !state.paused
@@ -949,8 +951,9 @@ import os
           }
         if let choice {
           if state.quickMode == .editor && choice != .paste { return .pass }
-          state.capturedKeys[key] = .command
+          // The app already got this press, and gets its release as well.
           guard !isRepeat else { return .suppress }
+          state.capturedKeys[key] = .command
           if choice == .paste, let queued = state.queuedAction, queued.opening != nil {
             // Keep Paste in key order. Only a new opening needs a supersedable reservation.
             return .shortcutPaste(queued.id, owner: state.quickOwner)
@@ -992,7 +995,7 @@ import os
           state.queuedAction?.opening = nil
           return .dismissAI
         }
-      } else if state.capturedEscape || dismisses {
+      } else if state.capturedEscape || (dismisses && type == .keyDown) {
         if type == .keyUp { state.capturedEscape = false }
         return .suppress
       }
@@ -1005,8 +1008,9 @@ import os
     if key == 97, modifiers == .maskControl, type == .keyDown, matched == nil, !state.paused,
       !state.ownAppFrontmost, !state.resultHasKeyboard, state.scrollTargets.result != nil
     {
+      guard !isRepeat else { return .suppress }
       state.capturedKeys[key] = .command
-      return isRepeat ? .suppress : .enterResult
+      return .enterResult
     }
     // The editor owns its keystrokes. Do not feed its contents to Auto, Retype or Undo.
     if state.panelHasKeyboard, matched?.action.isAI != true, matched?.action != .captureText {
@@ -1022,6 +1026,9 @@ import os
           if reportedLock == targetLock {
             // A restoration echo can arrive before the physical key is released.
             state.capsShortcut = inBounceWindow && state.capsShortcut == .restoring ? .held : .idle
+          } else if state.capsShortcut == .restoring {
+            // The finger went up before macOS put the lock back.
+            state.capsShortcut = .released
           }
           return .suppress
         }

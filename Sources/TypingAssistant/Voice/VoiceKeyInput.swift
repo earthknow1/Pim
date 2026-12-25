@@ -41,6 +41,16 @@ struct VoiceKeyInput: Sendable {
     phase = .idle
   }
 
+  /// Something of Pim opened while the key was held. The rest of the press is not for the app.
+  mutating func ownsRest(of key: Int64, _ type: CGEventType, isRepeat: Bool) -> Bool {
+    guard capturedKey == key else { return false }
+    if type == .keyDown, isRepeat { return true }
+    capturedKey = nil
+    guard type == .keyUp else { return false }
+    reset()
+    return true
+  }
+
   mutating func startHold(_ id: Int) -> Bool {
     guard id == pressID, phase == .pending else { return false }
     phase = .held

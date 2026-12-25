@@ -139,8 +139,7 @@ private enum CapsStep: CustomStringConvertible, Sendable {
 }
 
 /// Presses a person can make, 50 to 120 ms long and as close as 80 ms. The lock is back before the
-/// key is up, unless the Mac is very busy. Then the modifiers go up after each press, because one
-/// that stays down still hides the next press, see KeyReleaseTests.swift.
+/// key is up, unless the Mac is very busy.
 private func capsOrder(_ dice: inout SeededDice, macOSIsLate: Bool) -> [CapsStep] {
   var steps: [CapsStep] = []
   for _ in 0..<dice.number(1...7) {
@@ -148,7 +147,7 @@ private func capsOrder(_ dice: inout SeededDice, macOSIsLate: Bool) -> [CapsStep
     steps.append(.modifiers(flags))
     steps.append(.wait(dice.number(20...60)))
     // The same modifiers can stay down for the next press.
-    for _ in 0..<(macOSIsLate ? 1 : dice.weighted([(6, 1), (3, 2), (1, 3)])) {
+    for _ in 0..<dice.weighted([(6, 1), (3, 2), (1, 3)]) {
       steps.append(.press(putBackAfter: dice.number(1...(macOSIsLate ? 160 : 20))))
       let modifiersFirst = dice.chance(30)
       steps.append(.wait(dice.number(50...120)))
@@ -156,7 +155,6 @@ private func capsOrder(_ dice: inout SeededDice, macOSIsLate: Bool) -> [CapsStep
       steps.append(.release)
       let quick = macOSIsLate ? 160...250 : 80...200
       steps.append(.wait(dice.weighted([(6, dice.number(quick)), (2, dice.number(200...700))])))
-      if macOSIsLate { steps.append(.modifiers([])) }
       if dice.chance(30) { steps += [.letter, .wait(dice.number(20...120))] }
       if modifiersFirst { break }
     }
