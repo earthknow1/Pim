@@ -147,16 +147,25 @@ struct ModelFileStamp: Equatable, Sendable {
       defer { try? file.close() }
       guard matches(descriptor) else { throw failure }
       if let header {
-        guard try file.read(upToCount: header.count) == header else { throw WrongContent() }
+        var prefix = Data()
+        while prefix.count < header.count {
+          guard let part = try file.read(upToCount: header.count - prefix.count), !part.isEmpty
+          else { throw failure }
+          prefix.append(part)
+        }
+        guard matches(descriptor) else { throw failure }
+        guard prefix == header else { throw WrongContent() }
         try file.seek(toOffset: 0)
       }
+      var length: Int64 = 0
       var hash = SHA256()
       while let data = try file.read(upToCount: 1_048_576), !data.isEmpty {
         try Task.checkCancellation()
+        length += Int64(data.count)
         hash.update(data: data)
       }
       let actual = hash.finalize().map { String(format: "%02x", $0) }.joined()
-      guard matches(descriptor) else { throw failure }
+      guard length == bytes, matches(descriptor) else { throw failure }
       guard actual == sha256 else { throw WrongContent() }
     }
     try await withTaskCancellationHandler {

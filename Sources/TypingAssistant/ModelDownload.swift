@@ -93,7 +93,7 @@ struct ModelDownload: Sendable {
   /// Remove what has arrived, but never a file that Pim did not begin or another transfer owns.
   func discard() {
     guard (try? checkParent()) != nil, let file = try? claim.file ?? existing() else { return }
-    if Self.tag(of: file)?.url == url.absoluteString,
+    if (try? Self.tag(of: file))?.url == url.absoluteString,
       ModelFileStamp(partial)?.matches(file.fileDescriptor) == true
     {
       unlink(partial.path)
@@ -116,7 +116,7 @@ struct ModelDownload: Sendable {
     guard let file = try existing() else { throw CocoaError(.fileNoSuchFile) }
     defer { try? file.close() }
     // The Trash takes the path, so look once more at what it means now.
-    guard Self.tag(of: file)?.url == url.absoluteString,
+    guard try Self.tag(of: file)?.url == url.absoluteString,
       ModelFileStamp(partial)?.matches(file.fileDescriptor) == true
     else { throw POSIXError(.EBUSY) }
     try trash(partial)
@@ -170,7 +170,7 @@ struct ModelDownload: Sendable {
         let lock = try? lock(file)
       else { continue }
       // Only the locked file counts, whatever the path meant before.
-      if let tag = tag(of: lock), !wanted.contains(tag.url),
+      if let tag = try? tag(of: lock), !wanted.contains(tag.url),
         knownPartial(file, source: tag.url, voice: voice),
         let stamp = ModelFileStamp(file), stamp.isFile, stamp.matches(lock.fileDescriptor)
       {
@@ -195,7 +195,7 @@ struct ModelDownload: Sendable {
       // The pause can end late, and so can an answer that asks for a new start.
       if let lastData, lastData.duration(to: clock.now) >= patience.outage { throw last }
       try checkParent()
-      let connection = ModelDownloadConnection(
+      let connection = try ModelDownloadConnection(
         self, file: file, resumes: !changed,
         mayRestart: changed || restarts < patience.restarts, progress: progress)
       do {
@@ -233,18 +233,20 @@ struct ModelDownload: Sendable {
     let etag: String?
   }
 
-  private static func tag(_ read: (UnsafeMutableRawBufferPointer) -> Int) -> Tag? {
+  private static func tag(_ read: (UnsafeMutableRawBufferPointer) -> Int) throws -> Tag? {
     var data = Data(count: 4096)
     let count = data.withUnsafeMutableBytes(read)
-    return count > 0 ? try? JSONDecoder().decode(Tag.self, from: data.prefix(count)) : nil
+    if count < 0, errno == ENOATTR { return nil }
+    guard count >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    return try JSONDecoder().decode(Tag.self, from: data.prefix(count))
   }
 
   private static func tag(of file: URL) -> Tag? {
-    tag { getxattr(file.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }
+    try? tag { getxattr(file.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }
   }
 
-  fileprivate static func tag(of file: FileHandle) -> Tag? {
-    tag { fgetxattr(file.fileDescriptor, attribute, $0.baseAddress, $0.count, 0, 0) }
+  fileprivate static func tag(of file: FileHandle) throws -> Tag? {
+    try tag { fgetxattr(file.fileDescriptor, attribute, $0.baseAddress, $0.count, 0, 0) }
   }
 
   /// The open and locked partial file. Copies of a download share it.
@@ -266,7 +268,9 @@ struct ModelDownload: Sendable {
     // Writing to a file with a second name would change that one too.
     let locked = try existing()
     defer { withExtendedLifetime(locked) {} }
-    if let file = locked, Self.hasOneName(file), Self.tag(of: file)?.url == url.absoluteString {
+    if let file = locked, try Self.hasOneName(file),
+      try Self.tag(of: file)?.url == url.absoluteString
+    {
       claim.file = file
       guard let stamp = ModelFileStamp(file.fileDescriptor) else { throw POSIXError(.EIO) }
       if stamp.bytes > bytes { try restart(file, etag: nil) }
@@ -287,23 +291,24 @@ struct ModelDownload: Sendable {
 
   /// What Pim began at the partial path, or nothing. Fails while another transfer owns it.
   private func existing() throws -> FileHandle? {
-    guard ModelFileStamp(partial)?.isFile == true else { return nil }
-    let file: FileHandle
-    do {
-      file = try Self.lock(partial)
-    } catch let error as POSIXError where error.code != .EWOULDBLOCK {
-      return nil
+    var info = stat()
+    guard lstat(partial.path, &info) == 0 else {
+      if errno == ENOENT { return nil }
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
+    guard info.st_mode & S_IFMT == S_IFREG else { return nil }
+    let file = try Self.lock(partial)
     // The path can have got another file between the look and the lock.
     guard let stamp = ModelFileStamp(partial), stamp.matches(file.fileDescriptor) else {
       throw POSIXError(.EBUSY)
     }
-    return Self.tag(of: file) == nil ? nil : file
+    return try Self.tag(of: file) == nil ? nil : file
   }
 
-  private static func hasOneName(_ file: FileHandle) -> Bool {
+  private static func hasOneName(_ file: FileHandle) throws -> Bool {
     var info = stat()
-    return fstat(file.fileDescriptor, &info) == 0 && info.st_nlink == 1
+    guard fstat(file.fileDescriptor, &info) == 0 else { throw POSIXError(.EIO) }
+    return info.st_nlink == 1
   }
 
   /// A helper that starts meanwhile must not inherit the lock.
@@ -326,7 +331,7 @@ struct ModelDownload: Sendable {
       guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
     // A failed metadata write must leave the old range and its original validator together.
-    let previous = Self.tag(of: file)?.etag
+    let previous = try Self.tag(of: file)?.etag
     try mark(etag)
     do {
       try file.truncate(atOffset: 0)
@@ -361,13 +366,14 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   init(
     _ download: ModelDownload, file: FileHandle, resumes: Bool, mayRestart: Bool,
     progress: @escaping @Sendable (Double) -> Void
-  ) {
+  ) throws {
     self.download = download
     self.file = file
     self.mayRestart = mayRestart
     self.progress = progress
-    position = ModelFileStamp(file.fileDescriptor)?.bytes ?? 0
-    etag = resumes && position > 0 ? ModelDownload.tag(of: file)?.etag : nil
+    guard let stamp = ModelFileStamp(file.fileDescriptor) else { throw POSIXError(.EIO) }
+    position = stamp.bytes
+    etag = resumes && position > 0 ? try ModelDownload.tag(of: file)?.etag : nil
   }
 
   func run() async throws {

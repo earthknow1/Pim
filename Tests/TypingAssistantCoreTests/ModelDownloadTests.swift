@@ -1142,3 +1142,54 @@ func headersAloneNeverReplaceTheSavedBytes(knownLength: Bool) async throws {
     #expect(saved == body.prefix(200_000))
   }
 }
+
+@Test @MainActor func retryLeavesAnUnreadableDownloadAtItsOriginalPath() async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    let file = partialFile(root)
+    try body.write(to: file)
+    try markAsBegun(file, url: server.url)
+    let fm = FileManager.default
+    try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+    let stamp = ModelFileStamp(file)
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    await store.install(model).value
+    #expect(store.state(of: model) == .failed && ModelFileStamp(file) == stamp)
+    #expect(server.requests.isEmpty && files(root) == ["Partial-fixture.gguf"])
+    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    await store.install(model).value
+    #expect(installed(root) == body && server.requests.isEmpty)
+  }
+}
+
+@Test @MainActor func anUnreadableTagCannotTurnAFileIntoAFreshDownload() async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    let file = partialFile(root)
+    try body.write(to: file)
+    let value = Data(repeating: 65, count: 4097)
+    let marked = value.withUnsafeBytes {
+      setxattr(file.path, "dev.earthknow.TypingAssistant.download", $0.baseAddress, $0.count, 0, 0)
+    }
+    try #require(marked == 0)
+    let stamp = ModelFileStamp(file)
+    await modelStore(root).install(fixture(server.url)).value
+    #expect(ModelFileStamp(file) == stamp && server.requests.isEmpty)
+  }
+}
+
+@Test func aShortHeaderReadIsNotProofOfWrongContent() async throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let file = partialFile(root)
+  let data = Data("GG".utf8)
+  try data.write(to: file)
+  let stamp = try #require(ModelFileStamp(file))
+  await #expect(throws: POSIXError.self) {
+    try await stamp.verify(
+      file, sha256: hexDigest(data), header: Data("GGUF".utf8), failure: POSIXError(.EIO))
+  }
+}
