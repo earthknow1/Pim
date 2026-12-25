@@ -145,6 +145,9 @@ import Testing
     end = start
   }
 
+  /// Whether an index that is set brings the caret back to where it stands.
+  var indexIsItsOwn: Bool { spot(at: index(end)).paragraph == end.paragraph }
+
   // MARK: Text markers, as measured
 
   var selectedMarkers: (start: Spot, end: Spot)? { hidesMarkers ? nil : (start, end) }
@@ -252,6 +255,12 @@ import Testing
       selection: snapshot.context.selection, count: count, in: self)
   }
 
+  func mayWrite(over length: Int) -> Bool {
+    guard let context else { return false }
+    let range = NSRange(location: context.selection.location - length, length: length)
+    return mayReplace(TextSnapshot(context: context, range: range, text: "x"))
+  }
+
   func mayReplace(_ snapshot: TextSnapshot) -> Bool { writer(for: snapshot, with: "") != .none }
 
   func mayPaste(over context: TextContext) -> Bool {
@@ -291,6 +300,10 @@ import Testing
     guard var length = evidence.measure(count, replacing: snapshot, with: text) else {
       return .sourceChanged
     }
+    let placeholder =
+      isForDictation
+      ? DictationPlaceholder(field: self, source: snapshot, text: text, count: length.original)
+      : nil
     let direct = await AccessibilityText.replaceRange(
       snapshot, with: text, caret: caret, window: textBeforeInsertionPoint,
       matches: { mayBegin(snapshot.context.selection) && evidence.confirm(self.matches($0)) },
@@ -309,9 +322,10 @@ import Testing
         return (.success, true)
       },
       readback: { range, text, caret in
-        await self.replacementReadback(
+        await self.verifiedReplacement(
           origin: self.origin, range: range, text: text, caret: caret,
-          expectedCharacterCount: length.expected, source: snapshot)
+          expectedCharacterCount: length.expected, source: snapshot, placeholder: placeholder)?
+          .snapshot
       })
     if isForDictation || evidence.isHeldBack { return direct }
     return await AccessibilityText.replaceWithKeyboardFallback(
@@ -632,13 +646,50 @@ func undoWaitsForTheCaret(lines: [String], caretLine: Int) async {
   }
 }
 
+/// Every place of the caret in every text of up to three of these lines.
+@Test @MainActor func noCaretOfAShortTextIsMissed() {
+  typealias Page = [ChromePage.Paragraph]
+  let kinds: Page = [["\n"], ["a"], ["abc"], ["ab", "cd"], ["• ", "x"], ["a", "\n", "b"]]
+  var texts: [Page] = []
+  var longest: [Page] = [[]]
+  for _ in 1...3 {
+    longest = longest.flatMap { text in kinds.map { text + [$0] } }
+    texts += longest
+  }
+  for text in texts {
+    for (line, elements) in text.enumerated() {
+      for offset in 0...(elements == ["\n"] ? 0 : elements.joined().utf16.count) {
+        let page = ChromePage(text)
+        page.placeCaret(line, offset)
+        let place = "\(text), line \(line), \(offset)"
+        if offset > 0, page.mayWrite(over: 1) { #expect(page.indexIsItsOwn, "\(place)") }
+        // Dictation that starts can replace its first word, whatever its length.
+        guard page.mayWrite(over: 0) else { continue }
+        for word in ["l", "word"] {
+          let page = ChromePage(text)
+          page.placeCaret(line, offset)
+          page.type(word)
+          #expect(page.mayWrite(over: word.utf16.count) && page.indexIsItsOwn, "\(place), \(word)")
+        }
+      }
+    }
+  }
+}
+
+/// The lines, the line of the caret, and whether dictation starts there.
+private let dictationPlaces: [([String], Int, Bool)] = [
+  (["first"], 0, true), (["first", "note "], 1, true), (["first", "note ", "last"], 0, false),
+  (["first", "note ", "last"], 1, false), (["first", "note ", "last"], 2, true),
+  (["first", "", "last"], 1, false), (["first", "second", ""], 2, true),
+  (["first", "", ""], 2, true), (["first", "", ""], 1, false),
+  // Above a signature. The empty line shows a break that is not the end of the text.
+  (["", "last"], 0, false), (["", "", "last"], 0, false), (["", ""], 0, false), ([""], 0, true),
+  // A line of one letter looks like an empty one.
+  (["a", ""], 1, true), (["first", "", "a", ""], 3, true), (["first", "a", ""], 2, false),
+]
+
 /// A preview is replaced with every word that is heard, so dictation says no before the first one.
-@Test(arguments: [
-  (["first"], 0, true), (["first", "note "], 1, true),
-  (["first", "note ", "last"], 0, false), (["first", "note ", "last"], 1, false),
-  (["first", "note ", "last"], 2, true), (["first", "", "last"], 1, false),
-  (["first", "second", ""], 2, true), (["first", "", ""], 2, true), (["first", "", ""], 1, false),
-]) @MainActor
+@Test(arguments: dictationPlaces) @MainActor
 func dictationStartsOnlyWhereItCanCorrectItself(before: [String], line: Int, starts: Bool)
   async throws
 {

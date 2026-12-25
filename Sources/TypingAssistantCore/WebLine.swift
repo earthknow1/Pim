@@ -48,13 +48,11 @@ import Foundation
     count: Int?, in field: Field
   ) -> Writer {
     let caret = NSMaxRange(selection)
-    guard let count, let selected = field.selectedMarkers, caret <= count,
-      NSMaxRange(target) <= caret
-    else { return .none }
+    guard let count, let selected = field.selectedMarkers, caret <= count else { return .none }
     let end = selected.end
-    // An empty rich editor can show one break.
+    guard NSMaxRange(target) <= caret else { return .none }
     guard caret > 0 else {
-      return count <= 1 || isText(after: end, at: 0, in: field) ? .any : .none
+      return isFree(end, count: count, in: field) ? .any : .none
     }
     let isAtEnd = caret == count
     // A plain text box shows its breaks as characters.
@@ -82,17 +80,14 @@ import Foundation
     guard !breaksLine, !source.contains(where: \.isNewline), target.location >= position,
       let atStart = startsParagraph(end, in: field)
     else { return .none }
-    func isLast(from start: Field.Marker, hasText: Bool, position: Int, rest: Int) -> Bool {
-      // The last paragraph has nothing below it to join: the rest of the count are the hidden
-      // breaks above.
-      rest == 0
-        || rest <= longestWalk
-          && rest == hiddenBreaks(above: start, hasText: hasText, position: position, in: field)
-    }
     if atStart {
-      // Dictation into a new last line. An empty paragraph shows one break.
+      // Dictation into a new last line. An empty paragraph shows one break, and the first word can
+      // add a hidden one above it. The whole walk has to work now, because it follows every word.
+      let rest = count - caret - 1
       guard target.length == 0, selection.length == 0,
-        isLast(from: end, hasText: false, position: caret, rest: count - caret - 1)
+        rest < longestWalk,
+        let hidden = hiddenBreaks(above: end, hasText: false, position: caret, in: field),
+        hidden.lowerBound == rest
       else { return .none }
       return .keysOnly
     }
@@ -105,9 +100,41 @@ import Foundation
     }
     guard
       continues(end, sinceStart: sinceStart, in: field)
-        || isLast(from: ownStart, hasText: true, position: position, rest: count - caret)
+        || isLast(end, start: ownStart, position: position, rest: count - caret, in: field)
     else { return .none }
     return isFirst ? .any : .keysOnly
+  }
+
+  /// Whether text may go in at the very start of the field.
+  private static func isFree<Field: TextMarkers>(
+    _ start: Field.Marker, count: Int, in field: Field
+  ) -> Bool {
+    let next = field.marker(after: start)
+    let first = next.flatMap { field.length(from: start, to: $0) } ?? 0
+    // An empty rich editor can show one break.
+    guard count > max(1, first) else { return true }
+    // An empty first line shows one break too, and text typed there would end at the index of the
+    // next line. So the text has to go on for two steps.
+    guard let next else { return false }
+    return isText(after: start, at: 0, in: field) && isText(after: next, at: first, in: field)
+  }
+
+  /// The last paragraph has nothing below it to join: the rest of the count are the hidden breaks
+  /// above.
+  private static func isLast<Field: TextMarkers>(
+    _ end: Field.Marker, start: Field.Marker, position: Int, rest: Int, in field: Field
+  ) -> Bool {
+    if rest > 0 {
+      guard rest <= longestWalk,
+        let hidden = hiddenBreaks(above: start, hasText: true, position: position, in: field),
+        hidden.contains(rest),
+        // One line of one letter above can leave one break in doubt. Below, only an empty line adds
+        // no more than that, and it is one step away.
+        rest == hidden.lowerBound
+          || (rest == hidden.lowerBound + 1 && step(after: end, in: field) == 0)
+      else { return false }
+    }
+    return true
   }
 
   private static func startsParagraph<Field: TextMarkers>(
@@ -139,24 +166,30 @@ import Foundation
   /// Paragraphs above the caret that Pim looks at. Each one takes a few questions to the browser.
   private static let longestWalk = 128
 
-  /// At least this many breaks above are hidden. An empty paragraph shows as one character and
-  /// hides none, and one letter looks the same. So those are not counted, and `writer` then says no
-  /// rather than taking a line below for a break above. `hasText` is about the paragraph at `start`.
+  /// The least and the most breaks above that can be hidden. An empty paragraph shows as one
+  /// character and hides none, and one letter looks the same. `hasText` is about the paragraph at
+  /// `start`.
   private static func hiddenBreaks<Field: TextMarkers>(
     above start: Field.Marker, hasText: Bool, position: Int, in field: Field
-  ) -> Int? {
-    var (marker, hasText, position) = (start, hasText, position)
-    var found = 0
+  ) -> ClosedRange<Int>? {
+    var (marker, position) = (start, position)
+    // Nil is a paragraph of one character.
+    var hasText: Bool? = hasText
+    var (least, most) = (0, 0)
     for _ in 0..<longestWalk {
-      guard position > 0 else { return found }
+      guard position > 0 else { return least...most }
       guard let previous = field.previousParagraphStart(before: marker),
         let length = field.length(from: previous, to: marker), (1...position).contains(length),
         let before = field.marker(before: marker), let gap = field.length(from: before, to: marker)
       else { return nil }
-      if gap == 0, hasText, length > 1 { found += 1 }
-      (marker, hasText, position) = (previous, length > 1, position - length)
+      let above: Bool? = length > 1 ? true : nil
+      if gap == 0, hasText != false {
+        most += 1
+        if hasText == true, above == true { least += 1 }
+      }
+      (marker, hasText, position) = (previous, above, position - length)
     }
-    return position == 0 ? found : nil
+    return position == 0 ? least...most : nil
   }
 
   /// Whether the element of `marker` holds all the text before it: its own index is then the index
