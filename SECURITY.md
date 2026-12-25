@@ -4,7 +4,7 @@
 
 ถ้าเจอช่องโหว่ใน Pim **อย่าเพิ่งเปิด issue** เพราะทุกคนจะเห็นก่อนที่จะแก้ได้
 
-แจ้งทาง: **[รอใส่ช่องทางติดต่อ]**
+แจ้งทาง[แบบฟอร์มส่วนตัวของ GitHub](https://github.com/earthknow1/Pim/security/advisories/new) ต้องมีบัญชี GitHub เรื่องที่ส่งจะเห็นแค่คุณกับผู้ดูแล Pim จนกว่าจะเปิดเผย
 
 เรื่องที่อยากรู้ที่สุด
 
@@ -28,7 +28,7 @@
 
 If you find a security hole in Pim, **please do not open an issue**. Everyone would see it before it can be fixed.
 
-Report it to: **[contact to be added]**
+Report it through [GitHub's private form](https://github.com/earthknow1/Pim/security/advisories/new). You need a GitHub account. Only you and the maintainer of Pim can see the report until it is published.
 
 What matters most:
 
