@@ -245,14 +245,14 @@ import os
     #expect(await !engine.knowsText)
     guard reason != "minute" else { return }
     // Now the same leads to a field that nobody may read.
+    await desk.settle()
     desk.field.edit {
       $0.subrole = "AXSecureTextField"
       $0.identity += 1
-      $0.texts = []
+      ($0.asked, $0.texts) = ([], [])
     }
     Self.happen(reason, at: desk)
     await desk.settle()
-    desk.field.edit { $0.asked = [] }
     desk.type("ทำำะรืเ ")
     #expect(desk.letters <= 0)
     desk.rest()
