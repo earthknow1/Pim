@@ -17,7 +17,7 @@ import os
     readCapsLock: readCapsLock, restoreCapsLock: restoreCapsLock)
 }
 
-@MainActor private func drainInputQueue() async {
+@MainActor func drainInputQueue() async {
   await withCheckedContinuation { continuation in
     DispatchQueue.main.async { continuation.resume() }
   }
@@ -1441,13 +1441,17 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
   Preferences.setLanguage(.thai)
   let otherKey = Shortcut(key: 96, flags: [.maskCommand])
   #expect(otherKey.title == "⌘ปุ่ม 96" && otherKey.label(thai: false) == "⌘Key 96")
-  #expect(S.autoFix.s == "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ")
+  #expect(S.autoFix.s == "แก้ผิดแป้นอัตโนมัติ")
   #expect(ShortcutAction.undo.title == "คืนข้อความเดิม")
+  #expect(S.disableIn("Safari") == "ปิด Pim ใน Safari")
+  #expect(ModelMode.allCases.map(\.title) == ["Apple", "ให้ Pim เลือก", "กำหนดเอง"])
   #expect(S.undoHint("แทนแล้ว", "⌃⌥⌘6") == "✓ แทนแล้ว · กด ⌃⌥⌘6 เพื่อคืนข้อความ")
   Preferences.setLanguage(.english)
   #expect(otherKey.title == "⌘Key 96")
-  #expect(S.autoFix.s == "Auto-correct keyboard layout mistakes")
+  #expect(S.autoFix.s == "Auto-fix wrong keyboard layout")
   #expect(ShortcutAction.undo.title.hasPrefix("Undo"))
+  #expect(S.disableIn("Safari") == "Turn off Pim in Safari")
+  #expect(ModelMode.allCases.map(\.title) == ["Apple", "Let Pim choose", "Custom"])
 }
 
 @Test @MainActor func perAppKeyboardLanguageIsStoredPerBundleAndStopsWhilePaused() {
@@ -1626,7 +1630,7 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
 
 @Test(arguments: [false, true]) @MainActor
 func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: Bool) async throws {
-  let layout = try #require(KeyboardLayout(rawValue: Keyboard.currentID ?? ""))
+  let layout = try #require(Keyboard.currentID.flatMap(KeyboardLayout.init(sourceID:)))
   let monitor = simulatedInputMonitor()
   var captured: [(text: String, layout: KeyboardLayout)] = []
   monitor.onTyping = { text, capturedLayout, _ in
@@ -1649,17 +1653,34 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   #expect(Keyboard.convert(item.text, from: item.layout) == staleCharacter)
 }
 
+@Test(arguments: [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput], [false, true])
+@MainActor
+func disabledTapStaysOffWithoutPermission(event: CGEventType, allowed: Bool) async throws {
+  let monitor = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, mayRunTap: { allowed })
+  var lost = 0
+  monitor.onAccessLost = { lost += 1 }
+  let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+  #expect(monitor.handle(event, key) != nil)
+  await drainInputQueue()
+  #expect(lost == (allowed ? 0 : 1))
+}
+
 @Test @MainActor func inputRecoveryStartsOncePerGrantAndWaitsForExplicitResume() {
   let monitor = simulatedInputMonitor()
   var recovery = InputRecovery()
   var running = false
   var starts = 0
+  var stops = 0
   var canStart = false
   func recover(_ trigger: InputRecovery.Trigger, trusted: Bool) -> String? {
     recovery.enable(monitor, on: trigger, trusted: trusted, running: running, bundle: nil) {
       starts += 1
       running = canStart
       return running
+    } stop: {
+      stops += 1
+      running = false
     }
   }
 
@@ -1671,9 +1692,24 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   #expect(starts == 1)
   canStart = true
   #expect(recover(.request, trusted: true) == S.ready.s)
-  #expect(recover(.poll, trusted: false) == nil)
   #expect(recover(.poll, trusted: true) == nil)
   #expect(starts == 2 && running)
+  // Without the permission a running event tap blocks every key on the Mac, also while paused.
+  for paused in [false, true] {
+    monitor.paused = paused
+    #expect(recover(.poll, trusted: false) == S.needsAccessibility.s)
+    #expect(recover(.poll, trusted: false) == nil)
+    #expect(!running)
+    #expect(recover(.poll, trusted: true) == (paused ? nil : S.ready.s))
+    #expect(running == !paused)
+  }
+  #expect(starts == 3 && stops == 2)
+  // The system can keep saying yes. A new grant must still get one more try.
+  monitor.paused = false
+  #expect(recover(.poll, trusted: true) == nil)
+  recovery.retryOnNextPoll()
+  #expect(recover(.poll, trusted: true) == S.ready.s)
+  starts = 2
 
   monitor.paused = true
   running = false
@@ -1690,6 +1726,133 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
   #expect(starts == 4 && running && !monitor.paused)
 }
 
+@Test @MainActor func inputRecoveryRestartsAListenerThatEndedWithoutANotice() {
+  let monitor = simulatedInputMonitor()
+  var recovery = InputRecovery()
+  var running = false
+  var starts = 0
+  var refused = false
+  var works = true
+  var trusted = true
+  func recover(_ trigger: InputRecovery.Trigger) -> String? {
+    recovery.enable(monitor, on: trigger, trusted: trusted, running: running, bundle: nil) {
+      starts += 1
+      running = works && !refused
+      return !refused
+    } stop: {
+      running = false
+    }
+  }
+  /// The listener ends while the permission stays, then the poll runs every second.
+  func pollAfterItEnds() -> [String?] {
+    running = false
+    return (0..<4).map { _ in recover(.poll) }
+  }
+
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  #expect(starts == 1)
+
+  // One that is only off between two polls comes back by itself.
+  running = false
+  #expect(recover(.poll) == nil)
+  running = true
+  #expect(recover(.poll) == nil)
+  #expect(starts == 1)
+
+  // Every end gets one new start.
+  for restart in 2...3 {
+    #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+    #expect(starts == restart && running)
+  }
+
+  // A listener that starts but does not work is not started again every second.
+  works = false
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 4)
+
+  // Neither is a refused one. The menu offers Try again.
+  works = true
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  refused = true
+  #expect(pollAfterItEnds() == [nil, S.stopped.s, nil, nil])
+  #expect(starts == 6)
+
+  // Pause keeps the listener off until the user resumes.
+  refused = false
+  #expect(recover(.request) == S.ready.s)
+  #expect(recover(.poll) == nil)
+  monitor.paused = true
+  #expect(pollAfterItEnds() == [nil, nil, nil, nil])
+  #expect(starts == 7 && monitor.paused)
+  #expect(recover(.request) == S.ready.s)
+  #expect(starts == 8 && !monitor.paused)
+
+  // A listener can end before the first poll sees it work.
+  recovery = InputRecovery()
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 9)
+
+  // Neither a long time without permission nor a long pause uses up the new start.
+  running = false
+  trusted = false
+  #expect((0..<5).allSatisfy { _ in recover(.poll) == nil })
+  trusted = true
+  #expect(recover(.poll) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 11)
+  monitor.paused = true
+  #expect(pollAfterItEnds() == [nil, nil, nil, nil])
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 13)
+
+  // Try again after a failed start gives a new one too.
+  refused = true
+  #expect(pollAfterItEnds() == [nil, S.stopped.s, nil, nil])
+  refused = false
+  #expect(recover(.request) == S.ready.s)
+  #expect(pollAfterItEnds() == [nil, S.ready.s, nil, nil])
+  #expect(starts == 16)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func aNewListenerClosesAChooserWhoseReturnWouldReachTheEditor(accessLost: Bool) throws {
+  launchTestApp()
+  let visible = try #require(NSScreen.main?.visibleFrame)
+  let anchor = AIResultAnchor(position: .topCenter, mouse: .zero, selection: nil, visible: visible)
+  let monitor = simulatedInputMonitor()
+  let model = QuickInputModel { _, _, _ in .failure(.unavailable) }
+  let quick = QuickActionsWindow(model: model, panel: makeTestPanel())
+  defer { quick.hide() }
+  quick.onModeChange = { monitor.quickMode = $0 }
+  func returnReachesTheEditor() throws -> Bool {
+    let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true))
+    key.flags = []
+    return monitor.handle(.keyDown, key) != nil
+  }
+  /// What `InputRecovery` and `InputMonitor.start` do around a new event tap. Without the
+  /// permission the old one only stops.
+  func restartTheListener() {
+    if !accessLost { monitor.activateApp(enabled: true) }
+    monitor.stop()
+    quick.listenerRestarted()
+  }
+
+  quick.show(
+    preferred: .quickActions, selection: .init(text: "Original", writable: nil), anchor: anchor)
+  #expect(try quick.isMenu && !returnReachesTheEditor())
+  restartTheListener()
+  #expect(try !quick.isVisible && returnReachesTheEditor())
+
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  model.edit("Keep this draft")
+  restartTheListener()
+  #expect(quick.isVisible && model.text == "Keep this draft")
+}
+
 @Test @MainActor func resumeRestoresCapsLockChangedWhilePaused() async throws {
   let restore = preserveDefaults(["shortcut.layout"])
   defer { restore() }
@@ -1704,6 +1867,7 @@ func inputMonitorTranslatesKeyFromActiveLayoutEvenWithStaleEventUnicode(shift: B
     recovery.enable(monitor, on: .request, trusted: true, running: true, bundle: nil) {
       Issue.record("Resume must reuse the active tap")
       return false
+    } stop: {
     }
   }
   var actions: [ShortcutAction] = []
@@ -1956,6 +2120,18 @@ func manualScrollDismissesPendingOrVisibleSelectionOnce(drainBeforeScroll: Bool)
   #expect(monitor.handle(.scrollWheel, wheel) != nil)
   await drainInputQueue()
   #expect(received == ["invalidate", "drag", "dismiss"])
+}
+
+@Test @MainActor func aQueuedScrollCountsAsPendingInput() async throws {
+  let monitor = simulatedInputMonitor()
+  monitor.hasActiveSessionWork = true
+  let wheel = try #require(
+    CGEvent(
+      scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
+  #expect(monitor.handle(.scrollWheel, wheel) != nil)
+  #expect(monitor.hasPendingInput)
+  await drainInputQueue()
+  #expect(!monitor.hasPendingInput)
 }
 
 @Test @MainActor func manualScrollInvalidatesOnlyWhenSessionWorkOrTypingIsPending()

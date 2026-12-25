@@ -72,8 +72,8 @@ extension SettingsView {
     }
     if entry == .chinda4 && model.modelMode == .recommended {
       return Localized(
-        "ใช้พื้นที่ \(size) เมื่อติดตั้งแล้ว โหมดแนะนำจะใช้รุ่นนี้โดยอัตโนมัติ",
-        "Requires \(size). Recommended will use this model once installed."
+        "ใช้พื้นที่ \(size) เมื่อติดตั้งแล้ว Pim จะเลือกใช้โมเดลนี้เอง",
+        "Requires \(size). Pim will use this model once it is installed."
       ).s
     }
     return Localized(
@@ -297,7 +297,7 @@ extension SettingsView {
             Button(
               request.fast
                 ? Localized("เตรียมการแปลแบบเร็ว…", "Prepare fast translation…").s
-                : Localized("ขอชุดภาษา…", "Request language packs…").s
+                : Localized("ดาวน์โหลดชุดภาษา…", "Download language packs…").s
             ) {
               Task { await apple.prepare(request) }
             }.disabled(apple.preparing != nil).accessibilityIdentifier("models.translation.prepare")

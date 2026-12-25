@@ -372,6 +372,24 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
   #expect(try fixture.tree().find("captureText")?.enabled == true)
 }
 
+@Test(arguments: [
+  (SettingsPane.general, SettingsItem.ID.auto, "auto-correct"),
+  (.general, .auto, "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ"),
+  (.general, .apps, "ผู้ช่วย"), (.general, .apps, "Assistant"), (.general, .apps, "assistance"),
+  (.ai, .modelMode, "Default (Apple)"), (.ai, .modelMode, "ค่าเริ่มต้น (Apple)"),
+  (.ai, .modelMode, "Recommended"), (.ai, .modelMode, "แนะนำ"),
+])
+@MainActor func settingsSearchFindsItemsByTheirOldNames(
+  pane: SettingsPane, item: SettingsItem.ID, name: String
+) {
+  for language in [AppLanguage.thai, .english] {
+    let restoreAppearance = overrideSettingsAppearance(language, mode: .apple)
+    defer { restoreAppearance() }
+    let items = SettingsModel().groups(for: pane, forSearch: true).flatMap(\.items)
+    #expect(items.filter { $0.matches(name) }.map(\.id).contains(item))
+  }
+}
+
 @Test @MainActor func settingsScreenCaptureShortcutsStayAvailableWithoutAI() throws {
   let keys = ["aiEnabled", "voice"] + ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
   let restore = preserveDefaults(keys)

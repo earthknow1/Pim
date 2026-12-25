@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import TypingAssistantCore
+import os
 
 struct LocalModel: Equatable, Sendable {
   enum Profile: String, Sendable {
@@ -633,9 +634,10 @@ struct LocalModel: Equatable, Sendable {
   }
 }
 
-private final class ModelDownload: NSObject, URLSessionDownloadDelegate, Sendable {
+private final class ModelDownload: NSObject, URLSessionTaskDelegate, Sendable {
   let model: LocalModel
   let progress: @Sendable (Double) -> Void
+  private let observation = OSAllocatedUnfairLock<NSKeyValueObservation?>(initialState: nil)
 
   init(model: LocalModel, progress: @escaping @Sendable (Double) -> Void) {
     self.model = model
@@ -659,15 +661,13 @@ private final class ModelDownload: NSObject, URLSessionDownloadDelegate, Sendabl
     return file
   }
 
-  func urlSession(
-    _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
-  ) {
-    guard totalBytesWritten <= model.bytes else {
-      downloadTask.cancel()
-      return
+  // The async download call never delivers didWriteData, so watch the task itself.
+  func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+    let received = task.observe(\.countOfBytesReceived) { [model, progress] task, _ in
+      guard task.countOfBytesReceived <= model.bytes else { return task.cancel() }
+      progress(Double(task.countOfBytesReceived) / Double(model.bytes))
     }
-    progress(Double(totalBytesWritten) / Double(model.bytes))
+    observation.withLock { $0 = received }
   }
 
   func urlSession(
@@ -677,9 +677,4 @@ private final class ModelDownload: NSObject, URLSessionDownloadDelegate, Sendabl
   ) {
     completionHandler(request.url?.scheme == "https" ? request : nil)
   }
-
-  func urlSession(
-    _ session: URLSession, downloadTask: URLSessionDownloadTask,
-    didFinishDownloadingTo location: URL
-  ) {}
 }

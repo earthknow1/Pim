@@ -233,13 +233,7 @@ private final class RegionPanel: NSPanel {
     for panel in panels { panel.orderOut(nil) }
     panels.removeAll()
     if destination.copiesText {
-      // AppKit can give the key window back to an idle draft even while another app is frontmost.
-      if heldKeyboard, NSApp.isActive,
-        NSWorkspace.shared.frontmostApplication?.processIdentifier
-          != ProcessInfo.processInfo.processIdentifier
-      {
-        NSApp.deactivate()
-      }
+      if heldKeyboard { NSApp.returnKeyboard() }
       NSCursor.arrow.set()
       restoreCursor?()
       restoreCursor = nil

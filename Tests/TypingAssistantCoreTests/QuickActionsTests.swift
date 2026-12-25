@@ -492,7 +492,7 @@ import Testing
   draft.options.target = .english
   draft.run(.translation)
   try await waitForQuickInput { draft.phase == .failed }
-  #expect(draft.error?.contains("number") == true)
+  #expect(draft.error?.localizedCaseInsensitiveContains("number") == true)
   #expect(draft.answer == nil && draft.text == "ประชุมเวลา 16:30")
   draft.run(.translation)
   try await waitForQuickInput { draft.phase == .ready }
@@ -774,6 +774,50 @@ func cancellingTheNextScreenshotReturnsTheEarlierAnswer(stillTranslating: Bool) 
   window.hide()
   window.bringBack()
   #expect(!window.isVisible && model.answer == nil)
+}
+
+@Test @MainActor func aDraftSetAsideWithAMenuOpenGetsTheKeyboardBack() throws {
+  launchTestApp()
+  let model = QuickInputModel(generate: { _, _, _ in .success(("answer", "Local")) })
+  let panel = makeTestPanel()
+  let window = QuickActionsWindow(model: model, panel: panel)
+  defer { window.hide() }
+  #expect(window.show(preferred: .translation, selection: nil, anchor: try topCenterTestAnchor()))
+  model.edit("A draft")
+  var mode: InputMonitor.QuickMode?
+  window.onModeChange = { mode = $0 }
+  NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil)
+  #expect(mode == .picking)
+  window.setAside(stoppingWork: true)
+  NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil)
+  #expect(mode == nil && !window.isVisible)
+  window.bringBack()
+  panel.orderFrontRegardless()
+  window.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: panel))
+  #expect(mode == .editor)
+}
+
+@Test @MainActor func anUnfinishedScreenshotDoesNotComeBackAsAnEmptyPanel() async throws {
+  launchTestApp()
+  let image = try #require(NSBitmapImageRep(data: try sampleImage())?.cgImage)
+  let (started, start) = AsyncStream<Void>.makeStream()
+  let (gate, open) = AsyncStream<Void>.makeStream()
+  let model = QuickInputModel(
+    scanScreenshot: {
+      start.yield()
+      for await _ in gate { break }
+      return .init(image: $0, text: "Too late")
+    },
+    generate: { _, _, _ in .success(("คำแปล", "Local")) })
+  let window = QuickActionsWindow(model: model, panel: makeTestPanel())
+  defer { window.hide() }
+  window.translateScreenshot(image, anchor: try topCenterTestAnchor())
+  for await _ in started { break }
+  window.setAside(stoppingWork: true)
+  open.yield()
+  window.bringBack()
+  try await Task.sleep(for: .milliseconds(60))
+  #expect(!window.isVisible && !window.hasDraft)
 }
 
 @Test @MainActor func answerHoldingTheKeyboardStillLetsTheNextShortcutThrough() async throws {

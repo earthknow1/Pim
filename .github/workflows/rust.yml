@@ -21,6 +21,9 @@ jobs:
         run: |
           python3 scripts/test-check-issues.py
           python3 scripts/check-issues.py
+      - name: Test the app bundle check
+        if: runner.os != 'macOS'
+        run: python3 scripts/test-check-bundle.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -36,6 +39,7 @@ jobs:
         id: swift_tests
         if: runner.os == 'macOS'
         env:
+          PIM_ISOLATED_MAC: '1'
           TA_REQUIRE_MODELS: '1'
           TA_SWIFT_TEST_RESULTS: ${{ runner.temp }}/pim-ci
         run: sh scripts/test.sh

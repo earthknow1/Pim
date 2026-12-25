@@ -71,7 +71,7 @@ enum VoiceAccess: String {
       name = Localized("ไมโครโฟน", "Microphone")
       detail = Localized("รับเสียงเมื่อคุณเริ่มพิมพ์ด้วยเสียง", "Capture audio when you dictate.")
     case .speech:
-      name = Localized("การรู้จำเสียงพูด", "Speech Recognition")
+      name = Localized("การรู้จำคำพูด", "Speech Recognition")
       detail = Localized(
         "ใช้ Apple Speech ถอดเสียงบน Mac", "Transcribe on this Mac with Apple Speech.")
     }
@@ -83,7 +83,7 @@ enum VoiceAccess: String {
   @MainActor var actionTitle: String {
     switch self {
     case .microphone: Localized("เปิดการตั้งค่าไมโครโฟน…", "Open Microphone Settings…").s
-    case .speech: Localized("เปิดการตั้งค่าการรู้จำเสียง…", "Open Speech Recognition Settings…").s
+    case .speech: Localized("เปิดการตั้งค่าการรู้จำคำพูด…", "Open Speech Recognition Settings…").s
     }
   }
 
@@ -132,13 +132,16 @@ extension SettingsModel {
         [
           .init(
             id: .voiceEnabled, title: Localized("เปิดใช้การพิมพ์ด้วยเสียง", "Enable dictation").s,
-            detail: Localized("ประมวลผลเสียงบน Mac เครื่องนี้", "Audio stays on this Mac.").s),
+            detail: Localized("ประมวลผลเสียงบน Mac เครื่องนี้", "Audio is processed on this Mac.").s),
           .init(
             id: .voiceEngine, title: Localized("ถอดเสียงด้วย", "Transcribe with").s,
             keywords: VoiceEngine.allCases.map(\.title) + ["Apple Dictation"]),
           .init(
             id: .voiceModelName,
-            title: Localized("แสดงชื่อโมเดลขณะพูด", "Show model name while dictating").s,
+            title: Localized(
+              "แสดงสถานะและชื่อโมเดลขณะพูด",
+              "Show status and model name while dictating"
+            ).s,
             keywords: ["ชื่อโมเดล", "model name", "engine name"]),
         ]
           + (apple
@@ -313,7 +316,7 @@ extension SettingsView {
     if doubleFnConflict {
       Label(
         Localized(
-          "กด Fn สองครั้งอาจเริ่มทั้ง Pim และ Apple Dictation เลือกปุ่มอื่นให้ Pim เช่น Option ขวา",
+          "กด Fn สองครั้งอาจเริ่มทั้ง Pim และการป้อนตามคำบอกของ Mac เลือกปุ่มอื่นให้ Pim เช่น Option ขวา",
           "Pressing Fn twice may start both Pim and Apple Dictation. Choose another key for Pim, such as Right Option."
         ).s, systemImage: "exclamationmark.triangle"
       )

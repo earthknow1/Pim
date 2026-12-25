@@ -96,10 +96,6 @@ private final class RustEngineHandle: @unchecked Sendable {
 }
 
 extension LayoutDetection {
-  nonisolated static let resourceBundle =
-    Bundle.main.url(forResource: "TypingAssistant_TypingAssistantCore", withExtension: "bundle")
-    .flatMap(Bundle.init(url:)) ?? Bundle.module
-
   private static let handle = RustEngineHandle(
     english: resource("layout-english", extension: "lm"),
     thai: resource("layout-thai", extension: "lm"),
@@ -168,7 +164,7 @@ extension LayoutDetection {
     before text: String, truncated: Bool, activeLayout: KeyboardLayout? = nil
   ) -> ConversionSpan? {
     query(
-      ta_conversion_span, text: text,
+      ta_conversion_span, text: typedQuotes(text),
       options: options(truncated: truncated, activeLayout: activeLayout)
     ) { result in
       RustText.range(result).map { ConversionSpan(range: $0, extended: result.flags & 2 != 0) }

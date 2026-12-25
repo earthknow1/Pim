@@ -104,7 +104,7 @@ import Testing
     let display = ResultComparison(
       action: .translation, original: source, answer: answer, mode: .off)
     #expect(display.content.string.contains(source))
-    #expect(display.content.string.contains("Check the wording"))
+    #expect(display.content.string.contains("An instruction or condition may have changed"))
     #expect(display.toggled().content.string == answer)
   }
   #expect(!TranslationReview.needsReview(source: "อย่าส่งไฟล์", answer: "Do not send the file."))
@@ -115,7 +115,7 @@ import Testing
   let display = ResultComparison(
     action: .translation, original: source, answer: "รัน `ไม่`", mode: .off, target: .thai)
   #expect(display.content.string.contains(source))
-  #expect(display.content.string.contains("Check the wording"))
+  #expect(display.content.string.contains("An instruction or condition may have changed"))
   #expect(
     !TranslationReview.needsReview(
       source: "Open https://example.org/if/ready", answer: "เปิด https://example.org/if/ready",
@@ -139,7 +139,7 @@ import Testing
     let warning = ResultComparison(
       action: .translation, original: source, answer: answer, mode: .off, target: .english)
     #expect(warning.content.string.contains(source))
-    #expect(warning.content.string.contains("Check the wording"))
+    #expect(warning.content.string.contains("An instruction or condition may have changed"))
     #expect(warning.toggled().content.string == answer)
 
     let translated = answer.replacingOccurrences(of: "Send", with: "ส่ง")
@@ -275,7 +275,8 @@ import Testing
     let review = ResultComparison(
       action: .translation, original: "\(instruction) \(label)", answer: answer, mode: .off,
       target: .english)
-    #expect(review.content.string.contains("Check the wording"), "\(label)")
+    #expect(
+      review.content.string.contains("An instruction or condition may have changed"), "\(label)")
     #expect(
       !TranslationReview.needsReview(source: answer, answer: "ส่ง \(label)", target: .thai),
       "\(label)")
@@ -299,7 +300,9 @@ import Testing
         let warning = ResultComparison(
           action: .translation, original: "ห้ามส่ง \(item)", answer: "Send \(item)", mode: .off,
           target: .english)
-        #expect(warning.content.string.contains("Check the wording"), "\(item)")
+        #expect(
+          warning.content.string.contains("An instruction or condition may have changed"), "\(item)"
+        )
         #expect(
           !TranslationReview.needsReview(
             source: "Send \(item)", answer: "ส่ง \(item)", target: .thai), "\(item)")
@@ -321,7 +324,8 @@ import Testing
     }
     let warning = ResultComparison(
       action: .translation, original: source, answer: answer, mode: .off, target: .thai)
-    #expect(warning.content.string.contains("Check the wording"), "\(source)")
+    #expect(
+      warning.content.string.contains("An instruction or condition may have changed"), "\(source)")
     #expect(warning.content.string.contains(source))
   }
 }
@@ -332,7 +336,7 @@ import Testing
   let thai = (ticket.contains("if") ? "ถ้าพร้อมส่ง " : "ห้ามส่ง ") + ticket
   let comparison = ResultComparison(
     action: .translation, original: thai, answer: english, mode: .off, target: .english)
-  #expect(comparison.content.string.contains("Check the wording"))
+  #expect(comparison.content.string.contains("An instruction or condition may have changed"))
   #expect(!TranslationReview.needsReview(source: english, answer: "ส่ง " + ticket, target: .thai))
 }
 
@@ -511,4 +515,27 @@ func retainedNamesAllowOuterPunctuationChangesDuringRewrite(name: String) async 
   ] {
     try TranslationRewrite(text: text, language: .thai).validate(answer)
   }
+}
+
+@Test(arguments: ["จนกว่า", "ตรวจ", "จนกว่าจะตรวจ. "])
+func verificationCuesStayFastInLongRepetitiveText(word: String) {
+  let source = String(repeating: word, count: 16_384 / word.utf16.count)
+  let time = ContinuousClock().measure {
+    // Without the system's link detector, which has its own cost on long unbroken text.
+    _ = TranslationReview.losesRewriteCue(source: source, answer: "ส่งได้เลย", language: .thai)
+  }
+  #expect(time < .seconds(1))
+}
+
+@Test(arguments: [
+  ("รอจนกว่าเราจะตรวจ", true), ("ตรวจแล้วรอจนกว่า", false), ("จนกว่าจะพร้อม\nตรวจ", false),
+  ("จนกว่าจะพร้อม. ตรวจ", true), ("ตรวจสอบให้เสร็จ", true), ("ตรวจงานเสร็จ", true),
+  ("เสร็จแล้วตรวจ", false), ("ตรวจงาน. เสร็จ", false), ("ตรวจงาน\nเสร็จ", false),
+  ("ตรวจ? ตรวจเสร็จ", true), ("ตรวจ", false),
+])
+func thaiVerificationCueNeedsBothPartsInOneStretch(source: String, asksToVerify: Bool) {
+  // No other cue is in these texts, so the answer is short of one only when it asks to verify.
+  #expect(
+    TranslationReview.needsReview(source: source, answer: "Send it.", target: .english)
+      == asksToVerify)
 }

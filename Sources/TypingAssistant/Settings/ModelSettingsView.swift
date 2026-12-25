@@ -104,8 +104,8 @@ extension SettingsView {
       if !model.ai {
         Text(
           Localized(
-            "คำสั่งด่วนและปุ่มลอยจะใช้ได้เมื่อเปิด AI",
-            "Enable AI to use Quick Actions and the floating button."
+            "คำสั่งด่วนและปุ่ม Pim จะใช้ได้เมื่อเปิด AI",
+            "Enable AI to use Quick Actions and the Pim button."
           ).s
         ).settingsDetail().accessibilityIdentifier("settings.aiDisabled")
       }
@@ -117,8 +117,8 @@ extension SettingsView {
       let text: String = {
         guard model.models.runtimeAvailable else {
           return Localized(
-            "Pim ใช้โมเดลเสริมไม่ได้ โปรดตรวจการติดตั้งแอป",
-            "Check the app installation to use add-on models."
+            "Pim ใช้โมเดลเสริมไม่ได้ เพราะไฟล์ของแอปไม่ครบ ลองติดตั้ง Pim ใหม่",
+            "Add-on models can’t run because part of Pim is missing. Try installing Pim again."
           ).s
         }
         switch model.models.state(of: .chinda4) {
@@ -223,7 +223,7 @@ extension SettingsView {
       )
     ) {
       if canInherit {
-        Text(Localized("ใช้ค่าหลัก", "Use task model").s).tag(nil as String?)
+        Text(Localized("ใช้โมเดลหลัก", "Use main model").s).tag(nil as String?)
           .disabled(!model.canInheritModel(for: route))
       }
       Text(model.modelTitle(LocalModel.appleID, for: route)).tag(Optional(LocalModel.appleID))
@@ -242,8 +242,8 @@ extension SettingsView {
     VStack(alignment: .leading, spacing: SettingsStyle.headingGap) {
       Text(
         Localized(
-          "เลือก “ใช้ค่าหลัก” เพื่อให้ภาษานั้นใช้โมเดลเดียวกับงานหลัก",
-          "“Use task model” follows the model you chose for that task."
+          "เลือก “ใช้โมเดลหลัก” ถ้าไม่ต้องการแยกโมเดลให้ภาษานั้น",
+          "Choose “Use main model” if a language doesn’t need its own model."
         ).s
       ).settingsDetail()
       VStack(alignment: .leading, spacing: SettingsStyle.headingGap) {
@@ -253,7 +253,7 @@ extension SettingsView {
             taskTitle(task)
             Spacer()
             let name = model.modelTitle(model.taskModel(task), for: task.primary)
-            Text(Localized("ค่าหลัก · \(name)", "Task model · \(name)").s).settingsDetail()
+            Text(Localized("โมเดลหลัก · \(name)", "Main model · \(name)").s).settingsDetail()
           }
           ForEach(task.routes, id: \.self) {
             route in

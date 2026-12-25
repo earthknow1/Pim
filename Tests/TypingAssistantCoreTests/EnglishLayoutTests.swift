@@ -1,0 +1,193 @@
+import AppKit
+import Carbon
+import Testing
+
+@testable import TypingAssistant
+@testable import TypingAssistantCore
+
+private let abc = "com.apple.keylayout.ABC"
+private let us = "com.apple.keylayout.US"
+private let canadian = "com.apple.keylayout.Canadian"
+private let thai = "com.apple.keylayout.Thai"
+private let french = "com.apple.keylayout.French"
+
+@Test func onlyLayoutsThatTypeLikeABCCountAsEnglish() {
+  for id in [abc, us, canadian] { #expect(KeyboardLayout(sourceID: id) == .english) }
+  #expect(KeyboardLayout(sourceID: thai) == .thai)
+  for name in ["British", "USExtended", "USInternational-PC", "Dvorak", "Thai-PattaChote"] {
+    #expect(KeyboardLayout(sourceID: "com.apple.keylayout.\(name)") == nil)
+  }
+  // Stored app rules keep their names.
+  #expect(KeyboardLayout.english.rawValue == abc && KeyboardLayout.thai.rawValue == thai)
+}
+
+/// Reads the layouts that macOS ships, so an update that changes one of them fails here.
+@Test(arguments: [us, canadian], [UInt32(40), 41, 42]) @MainActor
+func equalLayoutsTypeTheSameOnEveryKey(id: String, keyboardType: UInt32) throws {
+  let expected = try layoutData(abc)
+  let actual = try layoutData(id)
+  for key in UInt16(0)...127 {
+    // Shift, Caps Lock and Option, in every combination.
+    for modifiers in [0, 2, 4, 6, 8, 10, 12, 14] as [UInt32] {
+      let typed = try typedText(key, modifiers, actual, keyboardType)
+      #expect(try typed == typedText(key, modifiers, expected, keyboardType), "\(key) \(modifiers)")
+    }
+  }
+}
+
+@Test @MainActor func autoAndManualWorkOnAUSLayout() async throws {
+  let (field, commands) = commandFixture("")
+  field.keyboardID = us
+  commands.typed("wmp ", layout: .english)
+  field.insert("wmp ")
+  _ = try #require(commands.detect(.auto))
+  #expect(await commands.acceptDetection() == .replaced)
+  #expect(field.view.string == "ไทย " && field.keyboardID == thai)
+  // Undo goes back to the layout that was on, not to ABC.
+  #expect(await commands.undo() == .undone)
+  #expect(field.view.string == "wmp " && field.keyboardID == us)
+}
+
+@Test(arguments: [abc, us, canadian]) @MainActor
+func symbolsBeforeTheCaretFollowTheEnglishLayoutThatIsOn(id: String) async {
+  // Nothing in the text itself says which layout typed it.
+  let (field, commands) = commandFixture("/-")
+  field.keyboardID = id
+  #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+  #expect(field.view.string == "ฝข")
+}
+
+@Test @MainActor func switchingChoosesTheEnabledLayoutUsedLast() {
+  func english(_ enabled: [String], last: String?) -> String? {
+    Keyboard.enabledSource(for: .english, enabled: enabled, lastLatin: last)
+  }
+  #expect(english([us, thai], last: us) == us)
+  #expect(english([abc, us, thai], last: us) == us)
+  #expect(english([us, abc, thai], last: abc) == abc)
+  // The last one was removed, or was a layout that Pim cannot use.
+  #expect(english([abc, thai], last: us) == abc)
+  #expect(english([us, thai, french], last: french) == us)
+  #expect(english([us, thai], last: nil) == us)
+  #expect(english([thai, french], last: french) == nil)
+  #expect(Keyboard.enabledSource(for: .thai, enabled: [us, thai], lastLatin: us) == thai)
+}
+
+@Test @MainActor func aRememberedLayoutIsRestoredExactlyOrByAnEqualOne() {
+  func restored(_ id: String, _ enabled: [String], last: String? = nil) -> String? {
+    Keyboard.enabledSource(restoring: id, enabled: enabled, lastLatin: last)
+  }
+  #expect(restored(abc, [abc, us, thai], last: us) == abc)
+  #expect(restored(us, [abc, us, thai], last: abc) == us)
+  #expect(restored(us, [abc, thai]) == abc)
+  #expect(restored(abc, [canadian, us, thai], last: us) == us)
+  #expect(restored("com.example.ime", ["com.example.ime", thai]) == "com.example.ime")
+  #expect(restored("com.example.ime", [abc, thai]) == nil)
+  #expect(restored(thai, [abc, us]) == nil)
+}
+
+/// Changes the input sources of the login session, so it only runs on an isolated Mac.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["PIM_ISOLATED_MAC"] == "1"))
+@MainActor func liveSwitchingReturnsToTheInstalledLayoutUsedLast() async throws {
+  let before = enabledIDs()
+  defer {
+    for id in [abc, thai] { try? enable(id) }
+    _ = Keyboard.select(abc)
+    for id in [us, french] where !before.contains(id) { try? disable(id) }
+  }
+  func use(_ ids: String...) async throws {
+    for id in ids {
+      #expect(TISSelectInputSource(try source(id)) == noErr)
+      try await Task.sleep(for: .milliseconds(400))
+    }
+  }
+  func switchToEnglish() async throws -> String? {
+    #expect(Keyboard.select(Keyboard.sourceID(for: .english)))
+    try await Task.sleep(for: .milliseconds(400))
+    return Keyboard.currentID
+  }
+  for id in [abc, us, thai] { try enable(id) }
+
+  try await use(us, thai)
+  #expect(try await switchToEnglish() == us)
+  try await use(abc, thai)
+  #expect(try await switchToEnglish() == abc)
+  #expect(Keyboard.select(us) && Keyboard.currentID == us)
+
+  // Removed while Pim runs, also when an app rule or Undo still remembers it.
+  try await use(us, thai)
+  try disable(us)
+  try await Task.sleep(for: .milliseconds(400))
+  #expect(try await switchToEnglish() == abc)
+  try await use(thai)
+  #expect(Keyboard.select(us) && Keyboard.currentID == abc)
+  #expect(!enabledIDs().contains(us))
+
+  // Only U.S. and Thai, as on a Mac that came with U.S.
+  try enable(us)
+  try await use(us)
+  try disable(abc)
+  try await Task.sleep(for: .milliseconds(400))
+  #expect(Keyboard.convert("l;ylfu", from: .english) == "สวัสดี")
+  #expect(AppKeyboard.english.title == Keyboard.name(of: .english))
+  let suite = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  Preferences.setPerAppKeyboard(.english, for: "test.app", defaults: defaults)
+  #expect(
+    Preferences.keyboardIDOnActivation(
+      of: "test.app", frontmost: "test.app", current: thai, paused: false, defaults: defaults)
+      == us)
+  let monitor = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
+  var typed: [(String, KeyboardLayout)] = []
+  monitor.onTyping = { text, layout, _ in typed.append((text, layout)) }
+  let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 37, keyDown: true))
+  #expect(monitor.handle(.keyDown, key) != nil)
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(typed.first?.0 == "l" && typed.first?.1 == .english)
+  try await use(thai)
+  #expect(try await switchToEnglish() == us)
+  #expect(!enabledIDs().contains(abc))
+
+  // French was used last. The equal layout that is enabled still wins over it.
+  try enable(french)
+  try await use(french, thai)
+  #expect(try await switchToEnglish() == us)
+}
+
+private func sources(installed: Bool) -> [TISInputSource] {
+  TISCreateInputSourceList(nil, installed)?.takeRetainedValue() as? [TISInputSource] ?? []
+}
+private func identifier(_ source: TISInputSource) -> String? {
+  TISGetInputSourceProperty(source, kTISPropertyInputSourceID).map {
+    Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String
+  }
+}
+private func source(_ id: String) throws -> TISInputSource {
+  try #require(sources(installed: true).first { identifier($0) == id })
+}
+private func enabledIDs() -> [String] { sources(installed: false).compactMap(identifier) }
+private func enable(_ id: String) throws { #expect(TISEnableInputSource(try source(id)) == noErr) }
+private func disable(_ id: String) throws {
+  #expect(TISDisableInputSource(try source(id)) == noErr)
+}
+
+private func layoutData(_ id: String) throws -> CFData {
+  let pointer = try #require(
+    TISGetInputSourceProperty(try source(id), kTISPropertyUnicodeKeyLayoutData))
+  return Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue()
+}
+
+private func typedText(
+  _ key: UInt16, _ modifiers: UInt32, _ data: CFData, _ keyboardType: UInt32
+) throws -> String {
+  let layout = UnsafeRawPointer(CFDataGetBytePtr(data)!).assumingMemoryBound(
+    to: UCKeyboardLayout.self)
+  var dead: UInt32 = 0
+  var length = 0
+  var output = [UniChar](repeating: 0, count: 8)
+  let status = UCKeyTranslate(
+    layout, key, UInt16(kUCKeyActionDown), modifiers, keyboardType, 0, &dead, output.count,
+    &length, &output)
+  #expect(status == noErr)
+  return String(utf16CodeUnits: output, count: length) + "|\(dead)"
+}

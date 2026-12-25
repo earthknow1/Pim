@@ -107,6 +107,8 @@ import TypingAssistantCore
 
   enum Effect {
     case showNotice(String, NoticeKind, anchor: AIResultAnchor?)
+    /// The change is plain to see, so it goes to VoiceOver only, which may drop it.
+    case announce(String)
     case hideNotice
     case showQuickActions(
       ShortcutAction, selection: QuickSelection?, anchor: AIResultAnchor?,
@@ -220,6 +222,9 @@ import TypingAssistantCore
       || commands.hasTypingRun || commands.hasCandidate || commands.hasSmartFixTarget
   }
 
+  /// A running command can start to need validation between two `onActiveWorkChange` calls.
+  var mayNeedContextValidation: Bool { operation != nil || needsContextValidation }
+
   /// A typing run is an ordinary draft. Only an in-flight command needs to finish first.
   func prepareForVoice() -> Bool {
     guard operation == nil else { return false }
@@ -232,9 +237,21 @@ import TypingAssistantCore
     let status: CommandStatus = undone ? .undone : (canRetry ? .failed : .undoTextChanged)
     count(.undo, target, status)
     if !undone {
-      showNotice(canRetry ? status.message : Localized("ข้อความเปลี่ยนแล้ว", "The text changed.").s)
+      showNotice(
+        canRetry
+          ? status.message
+          : Localized(
+            "คืนข้อความเดิมไม่ได้ เพราะข้อความเปลี่ยนไปแล้ว",
+            "Pim can’t undo this because the text has changed."
+          ).s)
     }
   }
+
+  /// Stopping here would leave only part of the result in the field. Scrolling and focus
+  /// notices do not prove a changed target, and the writer checks the field before each part.
+  /// Typing, clicks, app switches and Pause still stop it. Retype cannot check its field, so
+  /// everything stops it.
+  var isWriting: Bool { commands.hasSubmittedWrite }
 
   private func syncActiveWork() {
     onActiveWorkChange(
@@ -527,6 +544,7 @@ import TypingAssistantCore
       guard !Task.isCancelled, let status else { return }
       trace.finish(status)
       count(failure.action, failed.target, status)
+      if status == .unverified { cancelLayoutWaiters() }
       if status == .replaced {
         announceReplacement(by: failure.action, anchor: failure.anchor)
       } else if status != .resultReady, presentedFailure == nil {
@@ -747,9 +765,12 @@ import TypingAssistantCore
     Signposts.measure("ai-click-selection") {
       validateAISelection(using: commands.recheckSelection)
     }
-    guard operation == nil, !showsAIProgress, let presentation = presentedAI,
-      let snapshot = presentation.selection
-    else { return }
+    guard operation == nil, !showsAIProgress, let presentation = presentedAI else { return }
+    guard let snapshot = presentation.selection else {
+      // Replace was still offered when it was pressed.
+      showNotice(CommandStatus.stale.message, anchor: presentation.result.anchor)
+      return
+    }
     expiry?.invalidate()
     revokeAIReplace()
     let trace = presentation.trace.next(.replacement)
@@ -763,6 +784,7 @@ import TypingAssistantCore
       target.applyingPreview = true
       trace.finish(status)
       count(presentation.result.action, target, status)
+      if status == .unverified { cancelLayoutWaiters() }
       if status == .replaced {
         clearAIResult()
         announceReplacement(by: presentation.result.action, anchor: presentation.result.anchor)
@@ -773,7 +795,42 @@ import TypingAssistantCore
     }.value
   }
 
+  /// While a Pim panel has the keyboard, the other app may report no focus or no selection.
+  /// Nothing is dropped for that. Every write still confirms the selection first.
+  private(set) var sourceIsAway = false
+
+  func panelTookKeyboard() { sourceIsAway = true }
+
+  func panelReturnedKeyboard() {
+    guard sourceIsAway else { return }
+    sourceIsAway = false
+    validateAISelection(using: commands.stillSelects)
+  }
+
+  private var source: AISelection? { presentedAI?.selection ?? presentedFailure?.selection }
+
+  /// Whether the other app shows the selection of this answer or choice again.
+  func showsSource(of choice: QuickSelection? = nil) -> Bool {
+    guard let selection = choice?.writable ?? source else { return true }
+    return commands.stillSelects(selection)
+  }
+
+  /// A shortcut pressed inside the panel of an answer is for the text of that answer. While it waits
+  /// for the keyboard another text can get selected, and the command would read and replace that.
+  func onlyForSource(_ command: @escaping () -> Void) -> () -> Void {
+    guard source != nil else { return command }
+    return { [weak self] in
+      guard let self else { return }
+      if source != nil, FocusedElement.withInputBudget({ self.showsSource() }) {
+        command()
+      } else {
+        showNotice(CommandStatus.stale.message)
+      }
+    }
+  }
+
   private func validateAISelection(using matches: (AISelection) -> Bool) {
+    guard !sourceIsAway else { return }
     if let pendingAI, !matches(pendingAI) {
       self.pendingAI = nil
     }
@@ -862,7 +919,7 @@ import TypingAssistantCore
     // An explicit command owns the next edit, even while it waits for focus.
     if action != nil { autoTask?.cancel() }
     cancelQueuedAI()
-    let submitted = aiPhase.isWriting || commands.hasSubmittedLayout
+    let submitted = aiPhase.isWriting || commands.hasSubmittedWrite
     if action?.isAI == true, submitted, let writer = operation?.task {
       let queued = Task { @MainActor [weak self] in
         await writer.value
@@ -991,7 +1048,7 @@ import TypingAssistantCore
       defer {
         emit(.refreshIndicator)
         if revision == layoutInputRevision { scheduleIdleExpiry() }
-        if result == .unverified, isLayout {
+        if result == .unverified {
           // A queued command must not turn an uncertain edit into another write.
           cancelLayoutWaiters()
         }
@@ -1011,6 +1068,8 @@ import TypingAssistantCore
           } else {
             showNotice(result.message, .done, anchor: anchor)
           }
+        } else if regularNotices {
+          emit(.announce(result.message))
         }
         if !regularNotices { dismissNotice() }
       } else if result == .cancelled {
@@ -1026,6 +1085,7 @@ import TypingAssistantCore
   var showsUndoNotice: Bool { noticeKind == .undoable && noticeTask != nil }
 
   func textDidChange(valueChanged: Bool = false, checkingUndo: Bool? = nil) {
+    guard valueChanged || !sourceIsAway else { return }
     compatibility.selectionDidChange()
     commands.textDidChange(
       valueChanged: valueChanged, checkingUndo: checkingUndo ?? showsUndoNotice)
@@ -1039,6 +1099,7 @@ import TypingAssistantCore
   }
 
   func validateContext() {
+    guard !sourceIsAway else { return }
     validateAISelection(using: commands.stillSelects)
     commands.validateContext(checkingUndo: showsUndoNotice)
     syncActiveWork()
@@ -1062,14 +1123,25 @@ import TypingAssistantCore
 
   /// Keys, clicks, scrolling, focus notifications and mode changes. The Undo record of
   /// `CommandController` stays, so this path never reads the field.
-  func contextChanged() {
+  func contextChanged() { contextChanged(keepsProblem: false) }
+
+  /// Some apps report a focus change while focus stays, or after the click that stopped a write.
+  func focusChanged() {
+    if !isWriting { contextChanged(keepsProblem: true) }
+  }
+
+  private func contextChanged(keepsProblem: Bool) {
     clearWarmedFocus()
     noteInput()
     let losesHint = compatibility.hasSelectionUndo || commands.canRepeatLayout
     commands.contextChanged()
+    if keepsProblem, noticeKind == .problem {
+      yieldNoticeToTyping()
+    } else if noticeKind != .undoable || losesHint {
+      dismissNotice()
+    }
     endWorkForInput()
     invalidateInputTransports()
-    if noticeKind != .undoable || losesHint { dismissNotice() }
     emit(.refreshIndicatorSoon)
   }
 
@@ -1105,7 +1177,10 @@ import TypingAssistantCore
     } else if aiPhase == .generating {
       pendingAI = nil
     } else {
+      let cutShort = commands.hasSubmittedWrite
       cancelOperation()
+      // The field may hold only part of the answer or the original, and Undo is gone.
+      if cutShort { showNotice(CommandStatus.unverified.message) }
     }
   }
 

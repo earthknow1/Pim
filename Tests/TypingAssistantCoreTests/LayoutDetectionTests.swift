@@ -260,3 +260,38 @@ private enum FixtureError: Error {
     #expect(LayoutDetection.conversionSpan(before: "l;ylfu" + ending, truncated: false) == nil)
   }
 }
+
+@Test(arguments: [
+  ("‘ko ", "งาน "),
+  ("l’lyp ", "สงสัย "),
+  ("’’ ", "งง "),
+  ("-v’", "ของ"),
+  ("it’s l;ylfu ", "it’s สวัสดี "),
+  ("don’t 8iy[ ", "don’t ครับ "),
+  // Quotes around a word look the same as ง at both ends, with curly and with straight quotes.
+  ("‘l;ylfu’", "งสวัสดีง"),
+])
+@MainActor func manualConversionReadsSmartQuotesAsTheKeyThatTypedThem(
+  typed: String, expected: String
+) async {
+  // macOS turns the typed `'`, the key for ง, into a curly quote after a Space or a pause.
+  let (field, commands) = commandFixture(typed)
+  #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+  #expect(field.view.string == expected)
+  #expect(await commands.undo() == .undone)
+  #expect(field.view.string == typed)
+}
+
+@Test(arguments: [
+  ("mew’ko 8iy[", KeyboardLayout.english, "ทำไงาน ครับ"),
+  ("“l;ylfu”", .english, "“สวัสดี”"),
+  ("ไนพา’", .thai, "work’"),
+  ("hello’ ครับ 8iy[", .english, "hello’ ครับ ครับ"),
+])
+@MainActor func selectionReadsOnlySmartSingleQuotesFromTheEnglishLayoutAsKeys(
+  typed: String, layout: KeyboardLayout, expected: String
+) {
+  let result = LayoutDetection.manualConversion(
+    typed, activeKeyboardID: layout.rawValue, preservingLiterals: true, isSelection: true)
+  #expect(result?.text == expected)
+}

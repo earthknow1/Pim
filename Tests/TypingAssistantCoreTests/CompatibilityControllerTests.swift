@@ -268,6 +268,63 @@ func selectionClipboardDoesNotClaimAConcurrentWrite(duringCopy: Bool, copied: St
 }
 
 @Test(arguments: [false, true]) @MainActor
+func aCopyLimitedToThisMacStaysLimitedAfterTheFix(hostOnly: Bool) async {
+  let harness = CompatibilityHarness()
+  harness.fallbackSelection = "l;ylfu"
+  let pasteboard = harness.pasteboard
+  #expect(pasteboard.writeString("recognized text"))
+  // An earlier Pim copy says nothing about what another app copied later.
+  pasteboard.hostOnlyChangeCount = pasteboard.changeCount - (hostOnly ? 0 : 1)
+  for _ in 0..<2 {
+    #expect(
+      await harness.controller().performSelectionFallback(.layout, settings: .init()) == .replaced)
+    #expect(pasteboard.copiedString() == "recognized text")
+    #expect((pasteboard.hostOnlyChangeCount == pasteboard.changeCount) == hostOnly)
+    harness.fallbackSelection = "l;ylfu"
+  }
+}
+
+@Test @MainActor func aCopyMadeInAnotherAppSurvivesAFixThatFoundNothing() async throws {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  #expect(harness.pasteboard.writeString("previous clipboard"))
+  harness.onCopyAttempt = { [unowned harness] in
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(40))
+      harness.frontmost = 42_425
+      try? await Task.sleep(for: .milliseconds(80))
+      harness.pasteboard.clearContents()
+      harness.pasteboard.setString("copied in the next app", forType: .string)
+    }
+  }
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(harness.pasteboard.copiedString() == "copied in the next app")
+  #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
+}
+
+@Test(arguments: [Duration?.none, .milliseconds(200)]) @MainActor
+func aSlowAppNeverPastesTheClipboardFromBeforeTheFix(copyDelay: Duration?) async throws {
+  let harness = CompatibilityHarness()
+  // The first event of a process is slow to make, and that would count as a slow Copy.
+  let source = try #require(CGEventSource(stateID: .privateState))
+  _ = KeyboardReplacement.makeEvent(8, keyDown: true, source: source)
+  harness.focusAvailable = false
+  harness.fallbackSelection = "l;ylfu"
+  harness.copyDelay = copyDelay
+  harness.pasteDelay = .milliseconds(300)
+  #expect(harness.pasteboard.writeString("original clipboard"))
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .replaced)
+  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+  while harness.pastedText.isEmpty, ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(harness.pastedText == ["สวัสดี"])
+  #expect(harness.pasteboard.copiedString() == "original clipboard")
+}
+
+@Test(arguments: [false, true]) @MainActor
 func selectionClipboardFallbackRestoresOwnedSnapshotAfterCancellation(committed: Bool) async {
   let harness = CompatibilityHarness()
   harness.focusAvailable = false
@@ -281,7 +338,8 @@ func selectionClipboardFallbackRestoresOwnedSnapshotAfterCancellation(committed:
     ],
     [(custom, Data([40, 50, 60]))],
   ]
-  harness.pasteboard.restore(original, replacing: harness.pasteboard.changeCount)
+  harness.pasteboard.restore(
+    original, replacing: harness.pasteboard.changeCount, hostOnly: false)
   let controller = harness.controller()
   if !committed {
     harness.onCopyAttempt = { withUnsafeCurrentTask { $0?.cancel() } }
@@ -362,9 +420,11 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
   }
 
   private(set) var restores = 0
+  var hostOnlyChangeCount: Int?
 
-  func restore(_ items: [Item], replacing revision: Int) {
+  func restore(_ items: [Item], replacing revision: Int, hostOnly: Bool) {
     guard changeCount == revision else { return }
+    defer { hostOnlyChangeCount = hostOnly ? changeCount : nil }
     restores += 1
     clearContents()
     self.items = items
@@ -398,12 +458,14 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
 @MainActor
 final class CompatibilityHarness {
   let pid: pid_t = 42_424
+  var frontmost: pid_t?
   var element = AXUIElementCreateApplication(811_004)
   let pasteboard = MemoryCompatibilityPasteboard()
   var fallbackSelection: String?
   var keyboardID = KeyboardLayout.english.rawValue
   var secureInput = false
   var trusted = true
+  var isTerminal = false
   var subrole: String?
   var selectedRange: NSRange?
   var onWindowRead: () -> Void = {}
@@ -415,6 +477,7 @@ final class CompatibilityHarness {
   var postedFlags: [CGEventFlags] = []
   var copies = 0
   var copyDelay: Duration?
+  var pasteDelay: Duration?
   var onPIDRead: () -> Void = {}
   var onCopyAttempt: () -> Void = {}
   var onCopy: () -> Void = {}
@@ -430,7 +493,7 @@ final class CompatibilityHarness {
       secureInputEnabled: { [unowned self] in self.secureInput },
       frontmostPID: { [unowned self] in
         self.onPIDRead()
-        return self.pid
+        return self.frontmost ?? self.pid
       },
       focusedElement: { [unowned self] _ in
         self.focusReads += 1
@@ -445,6 +508,7 @@ final class CompatibilityHarness {
         return (.attributeUnsupported, nil)
       },
       selectedRange: { [unowned self] _ in self.selectedRange },
+      isTerminal: { [unowned self] _ in self.isTerminal },
       keyboardID: { [unowned self] in self.keyboardID },
       selectKeyboard: { [unowned self] requested in
         self.keyboardID = requested
@@ -479,10 +543,20 @@ final class CompatibilityHarness {
       return
     }
     if key == 9 && event.flags.contains(.maskCommand) {
-      guard let pasted = pasteboard.copiedString() else { return }
-      pastedText.append(pasted)
-      previousSelection = fallbackSelection
-      fallbackSelection = pasted
+      let read = { [unowned self] in
+        guard let pasted = pasteboard.copiedString() else { return }
+        pastedText.append(pasted)
+        previousSelection = fallbackSelection
+        fallbackSelection = pasted
+      }
+      if let pasteDelay {
+        Task { @MainActor in
+          try? await Task.sleep(for: pasteDelay)
+          read()
+        }
+      } else {
+        read()
+      }
     } else if key == 6 && event.flags.contains(.maskCommand) {
       fallbackSelection = previousSelection
       previousSelection = nil
@@ -537,7 +611,7 @@ final class CompatibilityHarness {
   #expect(write.written && write.claimed == pasteboard.changeCount)
   #expect(write.claimed == initial + 1)
   #expect(pasteboard.writeString("stale replacement", replacing: initial) == nil)
-  pasteboard.restore([], replacing: initial)
+  pasteboard.restore([], replacing: initial, hostOnly: false)
   let item = try #require(pasteboard.pasteboardItems?.first)
   for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"] {
     #expect(item.types.contains(.init(marker)))

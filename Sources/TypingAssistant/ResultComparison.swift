@@ -89,7 +89,7 @@ enum ComparisonMode: String, CaseIterable {
       if review {
         body.append(
           NSAttributedString(
-            string: "Check the wording of instructions and conditions.\n\n",
+            string: "Compare with the original. An instruction or condition may have changed.\n\n",
             attributes: [
               .font: NSFont.systemFont(ofSize: 13, weight: .medium),
               .foregroundColor: NSColor.labelColor,
@@ -144,6 +144,26 @@ enum ComparisonMode: String, CaseIterable {
     }
     body.endEditing()
     return (body, changes.edits.first?.range)
+  }
+
+  /// VoiceOver reads a struck-through word like any other word, so each mark also gets a name.
+  static func namingChanges(_ spoken: NSAttributedString, from display: NSAttributedString)
+    -> NSAttributedString
+  {
+    guard spoken.length == display.length else { return spoken }
+    let named = NSMutableAttributedString(attributedString: spoken)
+    let all = NSRange(location: 0, length: display.length)
+    for (mark, name) in [
+      (NSAttributedString.Key.strikethroughStyle, "Removed"), (.underlineStyle, "Added"),
+    ] {
+      display.enumerateAttribute(mark, in: all) { value, range, _ in
+        guard value != nil else { return }
+        named.addAttribute(
+          .accessibilityAnnotationTextAttribute,
+          value: [[NSAccessibility.AnnotationAttributeKey.label: name]], range: range)
+      }
+    }
+    return named
   }
 
   private static func spaceLines(_ body: NSMutableAttributedString) {

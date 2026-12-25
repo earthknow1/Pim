@@ -73,7 +73,7 @@ For more details, visit example.org
 ```
 
 1. รัน `sh scripts/release.sh --verify` แล้วจดเวอร์ชัน, build, commit และ PID ที่ตรงกับ HEAD พร้อมสถานะ Accessibility และ event tap.
-2. ตรวจว่าเปิด Pim เพียงตัวเดียว เปิด AI Mode เลือกโหมดแนะนำ (Recommended) และมีสิทธิ์บันทึกหน้าจออยู่แล้ว.
+2. ตรวจว่าเปิด Pim เพียงตัวเดียว เปิด AI Mode เลือก **ให้ Pim เลือก** (Let Pim choose) และมีสิทธิ์บันทึกหน้าจออยู่แล้ว.
    เตรียมเอกสารทดสอบใน TextEdit ให้เห็นข้อความสมมติครบทุกบรรทัด.
 3. จดค่า `swift -e 'import AppKit; print(NSPasteboard.general.changeCount)'` แล้วใช้ปุ่มลัดแปลจากหน้าจอของ Pim (ค่าเริ่มต้น ⌃⌥⌘5) ลากครอบทีละตัวอย่างตามลำดับ.
    ตรวจคำตอบ ปุ่ม Copy และ Edit Input ทุกครั้ง ลองเลื่อนอ่านผลยาว และปิดด้วย Esc ก่อนเริ่มครั้งถัดไปโดยไม่เปิด Pim ใหม่.

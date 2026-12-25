@@ -1,3 +1,4 @@
+use typing_assistant_core::ffi;
 use typing_assistant_core::layout::{
     append_run, convert, insertion_range, Candidate, ConversionSpan, DetectionOptions, Engine,
     Layout, Mapping, Reading, TextRange, Thresholds,
@@ -52,7 +53,7 @@ fn model(alphabet: &[char], probabilities: &[f32], uniform: f32, folds_case: boo
     bytes
 }
 
-fn synthetic_engine() -> Engine {
+fn synthetic_models() -> (Vec<u8>, Vec<u8>) {
     let english: Vec<_> = ('!'..='~').filter(|c| !c.is_ascii_uppercase()).collect();
     let thai: Vec<_> = ('\u{e01}'..='\u{e5b}').collect();
     let english_probs: Vec<_> = english
@@ -77,11 +78,15 @@ fn synthetic_engine() -> Engine {
             }
         })
         .collect();
-    Engine::new(
-        &model(&english, &english_probs, -20.0, true),
-        &model(&thai, &thai_probs, -20.0, false),
-        "hello\nhelp\nworld\n",
+    (
+        model(&english, &english_probs, -20.0, true),
+        model(&thai, &thai_probs, -20.0, false),
     )
+}
+
+fn synthetic_engine() -> Engine {
+    let (english, thai) = synthetic_models();
+    Engine::new(&english, &thai, "hello\nhelp\nworld\n")
 }
 
 fn options() -> DetectionOptions {
@@ -436,6 +441,22 @@ fn thai_tail_cut_is_a_scalar_and_utf16_offset() {
 }
 
 #[test]
+fn missing_word_list_stops_auto_but_not_manual_conversion() {
+    let (english, thai) = synthetic_models();
+    let typed = "l;ylfu ";
+    let ready = LayoutFixture::new(synthetic_engine());
+    assert!(ready.engine.available() && ready.detect(typed).is_some());
+    // An unreadable file arrives as empty text, a truncated one can keep a line break.
+    for words in ["", "\n"] {
+        let fixture = LayoutFixture::new(Engine::new(&english, &thai, words));
+        assert!(!fixture.engine.available());
+        assert!(fixture.detect(typed).is_none());
+        let span = fixture.span("prefix l;ylfu", false, None).unwrap();
+        assert_eq!(span.range, utf16_range(7, 6));
+    }
+}
+
+#[test]
 fn manual_conversion_still_works_when_model_resources_are_missing() {
     let fixture = LayoutFixture::new(Engine::new(&[], &[], ""));
     assert!(!fixture.engine.available());
@@ -443,6 +464,47 @@ fn manual_conversion_still_works_when_model_resources_are_missing() {
     let span = fixture.span("prefix l;ylfu", false, None).unwrap();
     assert_eq!(span.range, utf16_range(7, 6));
     assert!(!span.extended);
+}
+
+fn view(data: &[u8]) -> ffi::View {
+    ffi::View {
+        data: data.as_ptr(),
+        length: data.len(),
+    }
+}
+
+#[test]
+fn unreadable_resources_stop_auto_but_not_manual_conversion() {
+    let (english, thai) = synthetic_models();
+    let too_long = ffi::View {
+        data: english.as_ptr(),
+        length: usize::MAX,
+    };
+    // One damaged byte in the word list, then a model view the ABI refuses.
+    for (english, words) in [
+        (view(&english), &b"hel\xfflo\n"[..]),
+        (too_long, b"hello\n"),
+    ] {
+        // SAFETY: readable views, a live handle freed once; the ABI refuses the long view unread.
+        unsafe {
+            let engine = ffi::ta_engine_new(english, view(&thai), view(words));
+            assert_eq!(ffi::ta_engine_available(engine), 0);
+            let options = ffi::Options {
+                suggest: 0,
+                truncated: 0,
+                on_space: 1,
+                active_layout: 0,
+                auto_margin: 3.0,
+                suggest_margin: 2.0,
+                cut_penalty: 1.0,
+            };
+            let none = std::ptr::null();
+            let text = view(b"prefix l;ylfu");
+            let span = ffi::ta_conversion_span(engine, text, none, 0, none, 0, options);
+            assert_eq!((span.flags, span.location, span.length), (1, 7, 6));
+            ffi::ta_engine_free(engine);
+        }
+    }
 }
 
 #[test]
@@ -856,4 +918,97 @@ fn mixed_repair_protects_complete_fenced_blocks_and_inline_code_spans() {
         fixture.repair("```js\nl;ylfu\n``` invalid\nl;ylfu ครับ"),
         None
     );
+}
+
+#[test]
+fn generated_text_keeps_the_promises_swift_relies_on() {
+    const PARTS: &[&str] = &[
+        "l;ylfu",
+        "8iy[",
+        "hello",
+        "me",
+        "]'",
+        "สวัสดี",
+        "ครับ",
+        "กกีหำพ",
+        "้ำสสน",
+        "12:30",
+        "-12.5%",
+        "-",
+        "/",
+        "`",
+        "```\n",
+        "://",
+        " ",
+        " ",
+        " ",
+        "\u{a0}",
+        "\t",
+        "\n",
+        "\u{200b}",
+        "\u{fffc}",
+        "🙂",
+        "e\u{301}",
+        "\0",
+    ];
+    let fixture = LayoutFixture::new(synthetic_engine());
+    // A fixed xorshift sequence, so every failure repeats.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as usize % bound
+    };
+    let mut seen = [0; 4];
+    for _ in 0..20_000 {
+        let text: String = (0..random(12))
+            .map(|_| PARTS[random(PARTS.len())])
+            .collect();
+        let units: Vec<u16> = text.encode_utf16().collect();
+        // Swift slices the original by this range, where a bad range stops the app.
+        let source = |range: TextRange| {
+            assert_eq!(range.location + range.length, units.len(), "{text:?}");
+            String::from_utf16(&units[range.location..]).expect("range splits a character")
+        };
+        let truncated = random(2) == 1;
+        let active = Layout::from_id(random(3) as u32);
+        if let Some(range) = insertion_range(&text, truncated) {
+            source(range);
+            seen[0] += 1;
+        }
+        if let Some(found) = fixture.detect(&text) {
+            let mapping = [&fixture.english, &fixture.thai][found.layout as usize - 1];
+            let expected = convert(&source(found.range), mapping, false);
+            assert_eq!(expected, Some(found.converted), "{text:?}");
+            seen[1] += 1;
+        }
+        if let Some(span) = fixture.span(&text, truncated, active) {
+            let source = source(span.range);
+            let changes = [&fixture.english, &fixture.thai]
+                .map(|mapping| convert(&source, mapping, false).is_some_and(|new| new != source));
+            assert!(changes.contains(&true), "{text:?}");
+            seen[2] += 1;
+        }
+        if let Some((repaired, _)) = fixture.repair(&text) {
+            assert_eq!(
+                text.split_whitespace().count(),
+                repaired.split_whitespace().count()
+            );
+            for (old, new) in text.split_whitespace().zip(repaired.split_whitespace()) {
+                assert!(old == new || !matches!(old, "12:30" | "-12.5%"), "{text:?}");
+            }
+            seen[3] += 1;
+        }
+        // Keystrokes arrive in any grouping.
+        let layout = Layout::English;
+        let whole = append_run("", None, &text, layout);
+        let single = text
+            .chars()
+            .fold((String::new(), None), |(run, current), c| {
+                append_run(&run, current, &c.to_string(), layout)
+            });
+        assert_eq!(single, whole, "{text:?}");
+    }
+    assert!(seen.iter().all(|&count| count > 100), "{seen:?}");
 }

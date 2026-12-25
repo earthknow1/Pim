@@ -19,6 +19,7 @@ let package = Package(
       resources: [
         .copy("Resources/layout-english.lm"), .copy("Resources/layout-thai.lm"),
         .copy("Resources/en_words.txt"), .copy("Resources/RightType-LICENSE.txt"),
+        .copy("Resources/DATA-NOTICE.md"),
         .copy("Resources/Langslip"),
       ],
       linkerSettings: [

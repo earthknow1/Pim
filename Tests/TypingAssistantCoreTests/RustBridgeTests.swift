@@ -74,6 +74,23 @@ func rustTypingRunUsesTheHostUnicodeControlClassification(control: String) {
   #expect(convert("'", keyboardType: 42) == "฿")
 }
 
+@Test(arguments: [("0t", "จะ"), ("~", "๙"), ("`", "ฐ"), ("_-", "-ข")])
+@MainActor func japaneseKeyboardKeepsTheKeyTypedWithoutShift(
+  typed: String, expected: String
+) throws {
+  let installed: [KeyboardLayout: Keyboard.InstalledLayout] = [
+    .english: try installedLayout("ABC"), .thai: try installedLayout("Thai"),
+  ]
+  // On JIS, ABC types `0` with and without Shift, and key 50 does not exist.
+  for (text, layout, result) in [
+    (typed, KeyboardLayout.english, expected), (expected, .thai, typed),
+  ] {
+    var cache = Keyboard.LayoutCache()
+    let mapping = try #require(cache.mapping(from: layout, keyboardType: 42) { installed })
+    #expect(RustText.convert(text, mapping: mapping, preservingLiterals: false) == result)
+  }
+}
+
 @Test @MainActor func liveCarbonThaiMapMatchesKedmaneeDashAndUnderscoreKeys() {
   #expect(Keyboard.convert("`3-", from: .english) == "-_ข")
   #expect(Keyboard.convert("-_ข", from: .thai) == "`3-")
@@ -98,7 +115,7 @@ private func installedLayout(_ name: String) throws -> Keyboard.InstalledLayout 
   let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource]
   let source = try #require(sources?.first)
   let pointer = try #require(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData))
-  return (source, Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue())
+  return Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue()
 }
 
 @Test func rustTypingRunKeepsOneTrailingNBSPAndClearsOnTheNextSpace() {

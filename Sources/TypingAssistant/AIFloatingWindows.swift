@@ -4,7 +4,9 @@ import SwiftUI
 import TypingAssistantCore
 
 @MainActor final class AIFloatingPanel: NSPanel {
-  override var canBecomeKey: Bool { true }
+  /// AppKit gives the keyboard of a window that goes away to the next one it can find.
+  private static var releasesKeyboard = false
+  override var canBecomeKey: Bool { !Self.releasesKeyboard }
   override var canBecomeMain: Bool { false }
   var dismiss: () -> Void = {}
   var handleKeyDown: ((NSEvent) -> Bool)?
@@ -120,6 +122,33 @@ import TypingAssistantCore
     alphaValue = 1
   }
 
+  /// A new answer replaces the view that had the keyboard, so its text takes over.
+  func focusText(_ scroll: NSScrollView?) {
+    guard isKeyWindow, firstResponder === self, let scroll, scroll.window === self else { return }
+    makeFirstResponder(scroll.documentView)
+  }
+
+  /// AppKit can also pick this panel itself, when another one closes.
+  private(set) var wasGivenKeyboard = false
+
+  override func makeKeyAndOrderFront(_ sender: Any?) {
+    wasGivenKeyboard = true
+    super.makeKeyAndOrderFront(sender)
+  }
+
+  override func resignKey() {
+    wasGivenKeyboard = false
+    super.resignKey()
+  }
+
+  /// Give up the keyboard and stay on screen. No other floating panel gets it either.
+  func releaseKeyboard() {
+    Self.releasesKeyboard = true
+    defer { Self.releasesKeyboard = false }
+    orderOut(nil)
+    orderFrontRegardless()
+  }
+
   func containsBubblePoint(_ point: NSPoint) -> Bool {
     isVisible && frame.contains(point)
   }
@@ -129,6 +158,30 @@ extension NSApplication {
   /// A floating panel takes the keyboard without bringing Pim forward, but macOS 27 reports the
   /// app as active meanwhile. Only a regular window means the user has left the other app.
   var isActiveInFront: Bool { isActive && !(keyWindow is AIFloatingPanel) }
+
+  /// Call this after a floating panel that had the keyboard went away. AppKit can give the key
+  /// window to an idle draft, or keep Pim active, while another app is frontmost.
+  func returnKeyboard() {
+    if isActive,
+      NSWorkspace.shared.frontmostApplication?.processIdentifier
+        != ProcessInfo.processInfo.processIdentifier
+    {
+      deactivate()
+    }
+  }
+
+  /// The same, unless closing one panel opens the next one in the same step.
+  func returnKeyboardUnlessPanelOpens() {
+    DispatchQueue.main.async {
+      if let panel = NSApp.keyWindow as? AIFloatingPanel {
+        guard !panel.wasGivenKeyboard else { return }
+        panel.releaseKeyboard()
+      } else if NSApp.keyWindow is NSPanel {
+        return
+      }
+      NSApp.returnKeyboard()
+    }
+  }
 }
 
 @MainActor extension AIFloatingPanel {
@@ -193,6 +246,14 @@ extension NSApplication {
   private final class ResultTextView: NSTextView {
     var appliedContent: NSAttributedString?
     var revealOnLayout: NSRange?
+
+    override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
+      guard let spoken = super.accessibilityAttributedString(for: range), let textStorage,
+        NSMaxRange(range) <= textStorage.length
+      else { return super.accessibilityAttributedString(for: range) }
+      return ResultComparison.namingChanges(
+        spoken, from: textStorage.attributedSubstring(from: range))
+    }
 
     override func layout() {
       super.layout()
@@ -384,6 +445,7 @@ extension NSApplication {
   let help: String
   let identifier: String
   let action: () -> Void
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
     Button(action: action) {
@@ -392,6 +454,9 @@ extension NSApplication {
         .foregroundStyle(.primary.opacity(0.84))
         .frame(width: 24, height: 24)
         .background(.primary.opacity(0.07), in: Circle())
+        .overlay {
+          if contrast == .increased { Circle().strokeBorder(.primary.opacity(PanelContrast.edge)) }
+        }
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -583,9 +648,11 @@ struct AIAnswerView: View {
 }
 
 struct PanelDivider: View {
+  @Environment(\.colorSchemeContrast) private var contrast
+
   var body: some View {
     Rectangle()
-      .fill(Color.primary.opacity(0.10))
+      .fill(Color.primary.opacity(contrast == .increased ? PanelContrast.edge : 0.10))
       .frame(height: 0.5)
       .padding(.horizontal, 14)
   }
@@ -785,6 +852,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
   private var commandStartedWithProgress = false
   private weak var scrollView: NSScrollView?
   private var mountedTextID: UUID?
+  private var enteredTextID: UUID?
   private var translationReview:
     (id: UUID, display: ResultComparison, reading: PanelReadingPosition?)?
   var onScrollTargetChange: ((frame: NSRect, id: UUID)?) -> Void = { _ in }
@@ -796,6 +864,11 @@ private struct ResultMoreMenu: NSViewRepresentable {
   private var menuTracking: NotificationObservers?
   var onRewrite: (UUID, RewriteTone) -> Void = { _, _ in }
   var onBackToTranslation: () -> Void = {}
+  /// A new answer, or a new problem with the one that is shown.
+  var onAnswer: (CommandSession.AIResult) -> Void = { _ in }
+  var onKeyboardChange: (Bool) -> Void = { _ in }
+  /// Runs the work once the other app reports its selection again.
+  var whenKeyboardReturns: (_ work: @escaping () -> Void) -> Void = { $0() }
   var onEditInput: (UUID) -> Void = { _ in }
   /// Nil when the shortcut is off or Pim would not receive it.
   var shortcutTitle: (ShortcutAction) -> String? = { _ in nil }
@@ -815,7 +888,13 @@ private struct ResultMoreMenu: NSViewRepresentable {
     let root = AIResultPopoverView(
       model: viewModel,
       onCopy: { [weak self] in self?.onCopy() },
-      onReplace: { [weak self] in self?.onReplace() },
+      onReplace: { [weak self] in
+        let answer = self?.displayedResultID
+        self?.afterReturningKeyboard { [weak self] in
+          // Back can show another answer meanwhile.
+          if self?.displayedResultID == answer { self?.onReplace() }
+        }
+      },
       onCompare: { [weak self] in self?.updateComparison() },
       onCompared: { [weak self] id in self?.updateComparison(completed: id) },
       onToggleExpand: { [weak self] in self?.toggleExpanded() },
@@ -823,6 +902,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
       onMountText: { [weak self] id, scroll in
         self?.mountedTextID = id
         self?.scrollView = scroll
+        DispatchQueue.main.async { [weak self, weak scroll] in self?.panel.focusText(scroll) }
         if self?.translationReview?.id == id {
           DispatchQueue.main.async { [weak self] in self?.restoreTranslationReading() }
         }
@@ -864,6 +944,35 @@ private struct ResultMoreMenu: NSViewRepresentable {
 
   func windowDidMove(_ notification: Notification) { updateScrollTarget() }
   func windowDidResize(_ notification: Notification) { updateScrollTarget() }
+
+  var hasKeyboard: Bool { panel.isVisible && panel.isKeyWindow }
+
+  func windowDidBecomeKey(_ notification: Notification) { onKeyboardChange(true) }
+  func windowDidResignKey(_ notification: Notification) { onKeyboardChange(false) }
+
+  /// The answer never takes the keyboard by itself. This is the way in without a mouse.
+  func takeKeyboard() {
+    switch viewModel.phase {
+    case .ready, .failed: break
+    // Pim still has to confirm the selection in the other app when the answer arrives.
+    case .hidden, .loading: return
+    }
+    guard panel.isVisible else { return }
+    panel.makeKeyAndOrderFront(nil)
+    // Start in the text of a new answer. SwiftUI would start at the first button.
+    guard enteredTextID != mountedTextID, let text = scrollView?.documentView, text.window === panel
+    else { return }
+    enteredTextID = mountedTextID
+    panel.makeFirstResponder(text)
+  }
+
+  /// Replace and Try Again need the selection in the other app, and it needs the keyboard first.
+  func afterReturningKeyboard(_ work: @escaping () -> Void) {
+    guard hasKeyboard else { return work() }
+    panel.releaseKeyboard()
+    NSApp.returnKeyboardUnlessPanelOpens()
+    whenKeyboardReturns(work)
+  }
 
   private func reflowAfterMove() {
     render(
@@ -933,6 +1042,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
 
   func hide() {
     onMenuTracking(false)
+    if hasKeyboard { NSApp.returnKeyboardUnlessPanelOpens() }
     panel.hideImmediately()
     clearAnswerControls()
     viewModel.progress.discard()
@@ -960,6 +1070,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
     let errorChanged = viewModel.inlineError != result.inlineError
     if result.id != lastAnswerID || (errorChanged && result.inlineError != nil) {
       raiseForSelection()
+      onAnswer(result)
     }
     if !result.rewriteOfTranslation, translationReview?.id != result.id {
       translationReview = nil
@@ -1012,7 +1123,9 @@ private struct ResultMoreMenu: NSViewRepresentable {
     clearAnswerControls()
     render(
       action: action, anchor: anchor, modelName: nil,
-      phase: .failed(reason, retry: retry, edit: edit), keepPosition: userPositioned)
+      phase: .failed(
+        reason, retry: { [weak self] in self?.afterReturningKeyboard(retry) }, edit: edit),
+      keepPosition: userPositioned)
   }
 
   func showProgress(

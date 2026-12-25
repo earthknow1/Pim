@@ -17,9 +17,17 @@ find Sources/TypingAssistantCore/Resources -type f -exec sh -c '
         ;;
     esac
   done' sh {} +
+# A new pinned version needs its licences read before anything is built.
+python3 scripts/check-bundle.py
+rust_notices="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
+if [ ! -s "$rust_notices" ]; then
+  echo "error: no Rust standard library notices at $rust_notices; use the official rustup toolchain" >&2
+  exit 1
+fi
 build=$(git rev-list --count HEAD)
 commit=$(sh scripts/source-identity.sh)
-sdk_version=$(xcrun --show-sdk-version)
+# Without --sdk, xcrun can pick the Command Line Tools SDK, which Xcode cannot look up.
+sdk_version=$(xcrun --sdk macosx --show-sdk-version)
 sh scripts/build-rust.sh release
 # SwiftPM's swiftbuild engine defaults the executable's SDK version to the 14.0 deployment
 # target, forcing macOS 26+ into legacy macOS 15 compatibility rendering without Liquid Glass.
@@ -35,6 +43,8 @@ if ! xcrun vtool -show-build "$app_dir/Contents/MacOS/TypingAssistant" | awk -v 
   exit 1
 fi
 cp Resources/Info.plist "$app_dir/Contents/Info.plist"
+cp LICENSE NOTICE Resources/THIRD_PARTY_NOTICES.md "$app_dir/Contents/Resources/"
+cp "$rust_notices" "$app_dir/Contents/Resources/Rust-COPYRIGHT-library.html"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$app_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :TACommitHash string $commit" "$app_dir/Contents/Info.plist"
 ditto "$binary_dir/TypingAssistant_TypingAssistantCore.bundle" "$app_dir/Contents/Resources/TypingAssistant_TypingAssistantCore.bundle"
@@ -43,12 +53,15 @@ iconutil -c icns .build/AppIcon.iconset -o "$app_dir/Contents/Resources/AppIcon.
 sh scripts/build-local-model.sh "$app_dir"
 sh scripts/build-voice.sh "$app_dir" "${sign_identity:--}"
 cp "$binary_dir/PimOCR" "$app_dir/Contents/Helpers/PimOCR"
+# SwiftPM's debug symbols list every object file by its path in the builder's home folder.
+xcrun strip -S "$app_dir/Contents/MacOS/TypingAssistant" "$app_dir/Contents/Helpers/PimOCR"
 codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant.OCR \
   "$app_dir/Contents/Helpers/PimOCR"
 codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant.LocalModel \
   "$app_dir/Contents/Helpers/TypingAssistantModel"
 codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant "$app_dir"
 codesign --verify --strict --deep "$app_dir"
+python3 scripts/check-bundle.py "$app_dir"
 if [ -z "${CODE_SIGN_IDENTITY:-}" ] && [ "${sign_identity:--}" != - ]; then
   signature=$(codesign -dvv "$app_dir" 2>&1)
   if ! printf '%s\n' "$signature" | grep -q '^Authority=Apple Development:'; then

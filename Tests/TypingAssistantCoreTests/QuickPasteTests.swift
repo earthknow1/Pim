@@ -95,6 +95,20 @@ import Testing
   #expect(model.text == "Please send this")
 }
 
+@Test @MainActor func pastingTwiceKeepsTheTypedDraft() throws {
+  let model = QuickInputModel { _, _, _ in .failure(.unavailable) }
+  let fixture = try PasteFixture(model)
+  defer { fixture.close() }
+  let editor = try fixture.openSelectedDraft()
+  fixture.board.setString("read", forType: .string)
+  fixture.window.handle(.paste)
+  #expect(model.text == "Please read this")
+  // The first paste leaves the arrow keys on Translate and Rewrite.
+  try #require(fixture.panel.firstResponder !== editor)
+  fixture.window.handle(.paste)
+  #expect(model.text == "Please readread this" && model.phase == .editing)
+}
+
 @Test @MainActor func failedPasteFromLanguageChooserLetsANewDraftTranslate() async throws {
   var submitted: String?
   let model = QuickInputModel { _, text, _ in

@@ -12,6 +12,11 @@ set(LLAMA_OPENSSL OFF CACHE BOOL "")
 set(GGML_RPC OFF CACHE BOOL "")
 set(GGML_NATIVE OFF CACHE BOOL "")
 set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "")
+# Assertions compile __FILE__ into the helper, which would name the builder's home folder.
+add_compile_options(
+  "-ffile-prefix-map=${LLAMA_SOURCE}=llama.cpp"
+  "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build"
+  "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=native/local-model")
 add_subdirectory("${LLAMA_SOURCE}" llama)
 set(CMAKE_OBJCXX_STANDARD 17)
 add_executable(TypingAssistantModel main.cpp gguf.mm gemma.mm)

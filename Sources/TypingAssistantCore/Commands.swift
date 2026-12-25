@@ -12,6 +12,11 @@ public enum Command: String, CaseIterable, Sendable {
   package static func acceptsReplacement(_ text: String) -> Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf16.count <= 32_768
   }
+
+  /// At a terminal prompt a line break is the Return key, not text.
+  package static func acceptsTerminalText(_ text: String) -> Bool {
+    !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
+  }
 }
 
 package enum RewriteTone: String, CaseIterable, Sendable {
@@ -181,7 +186,10 @@ public struct TextSnapshot: Sendable {
     step = .settled
   }
 
+  var began = false
+
   func beginWrite(_ result: NSRange, caret: CaretTarget) {
+    began = true
     guard case .prepareIndexed(let range) = step else {
       step = .write(result)
       return
@@ -289,6 +297,8 @@ public struct TextReadObserver {
   /// Report existing field reads synchronously, before reducing a value to a match or a window.
   var readObserver: TextReadObserver? { get set }
   var context: TextContext? { get }
+  /// Whether written text lands at a terminal prompt instead of over the Selection.
+  var isTerminal: Bool { get }
   var keyboardID: String { get }
   /// Let an active write validate the context already queried by the adapter.
   func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String?
@@ -498,6 +508,8 @@ extension TextAccess {
   ) -> Bool {
     select(range, from: expected, maySelect: { true }, onMismatch: onMismatch)
   }
+
+  public var isTerminal: Bool { false }
 
   public func characterCount(in origin: UUID) -> Int? { nil }
 
@@ -730,6 +742,8 @@ extension TextAccess {
   private var smartFixTarget: (id: UUID, context: TextContext)?
   private var layoutWrite: LayoutWrite?
   package var hasSubmittedLayout: Bool { layoutWrite?.submitted == true }
+  /// Layout, AI or Undo text has reached the field, or is about to in this same step.
+  package var hasSubmittedWrite: Bool { hasSubmittedLayout || restoreSelection?.began == true }
   package var typedDuringLayout: Bool { (layoutWrite?.typedUnits ?? 0) > 0 }
   private var pending: TextSnapshot?
   private var candidate: (snapshot: TextSnapshot, window: TextSnapshot, result: LayoutCandidate)?
@@ -826,7 +840,7 @@ extension TextAccess {
       return
     }
     guard let context = typingContext(), context.selection.length == 0 else {
-      contextChanged()
+      if missedLayoutRead { endCapture() } else { contextChanged() }
       return
     }
     if context.origin == undo?.after.context.origin { noteUndoTyping(text) }
@@ -851,8 +865,15 @@ extension TextAccess {
   }
 
   private func typingContext() -> TextContext? {
-    guard let layoutWrite, layoutWrite.submitted else { return field.context }
-    return layoutWrite.typingContext(field.context)
+    let context = field.context
+    guard let layoutWrite, layoutWrite.submitted, context != nil || !missedLayoutRead
+    else { return context }
+    return layoutWrite.typingContext(context)
+  }
+
+  /// An exhausted input budget cannot prove that focus moved. Readback still decides.
+  private var missedLayoutRead: Bool {
+    hasSubmittedLayout && FocusedElement.isInputQuery && FocusedElement.timedOutInCurrentBudget
   }
 
   private func startCapture(in context: TextContext, units: Int, queued: Int) -> TypingCapture {
@@ -923,6 +944,10 @@ extension TextAccess {
   public func contextChanged() {
     layoutWrite?.interrupt()
     invalidatePendingInput()
+    endCapture()
+  }
+
+  private func endCapture() {
     // Draining callbacks says nothing about which keys the editor has inserted. Keep only
     // the positions an interrupted prefix could still explain, even across a second queue.
     if let capture {
@@ -941,7 +966,7 @@ extension TextAccess {
   /// `checkingUndo` reads the field for the Undo record; callers poll it only while that is shown.
   public func validateContext(checkingUndo: Bool = true) {
     if let smartFixTarget, field.context != smartFixTarget.context { self.smartFixTarget = nil }
-    if hasSubmittedLayout, capture == nil { layoutWrite?.observe(field.context) }
+    if hasSubmittedLayout, capture == nil { _ = typingContext() }
     if let pending, !field.matches(pending) { contextChanged() }
     if checkingUndo { dropUndoUnlessHeld() }
     if let candidate, !field.matches(candidate.window) { self.candidate = nil }
@@ -955,7 +980,7 @@ extension TextAccess {
     guard let context = typingContext(), context.origin == origin,
       let next = capture?.following(context, ahead: ahead)
     else {
-      contextChanged()
+      if !missedLayoutRead { contextChanged() }
       return
     }
     capture = next
@@ -1142,7 +1167,7 @@ extension TextAccess {
 
   private var canAutoCorrect: Bool {
     pendingTypingUnits() == 0 && !hasPendingAutoInterruption()
-      && KeyboardLayout(rawValue: field.keyboardID) != nil
+      && KeyboardLayout(sourceID: field.keyboardID) != nil
   }
 
   /// Automatic detection over the text before the Insertion point, read from the field now.
@@ -1360,7 +1385,7 @@ extension TextAccess {
       guard
         let span = LayoutDetection.conversionSpan(
           before: window.snapshot.text, truncated: window.truncated,
-          activeLayout: KeyboardLayout(rawValue: activeKeyboardID))
+          activeLayout: KeyboardLayout(sourceID: activeKeyboardID))
       else { return .nothingToConvert }
       extended = span.extended
       let range = NSRange(
@@ -1499,9 +1524,26 @@ extension TextAccess {
     guard recheckSelection(selection) else { return .stale }
     contextChanged()
     let token = generation
+    // A terminal prompt gets the answer next to the Selection, and a line break there is Return.
+    let result =
+      field.isTerminal ? result : Self.keepingEdges(of: selection.text, around: result)
     return await replace(selection.snapshot, with: result, token: token) { _ in
       self.recheckSelection(selection) && self.isCurrent(token) && eligible()
     }
+  }
+
+  /// Models drop the indentation and the line break around a selected paragraph.
+  static func keepingEdges(of source: String, around result: String) -> String {
+    func edges(_ text: String) -> (leading: Substring, core: Substring, trailing: Substring) {
+      let scalars = text.unicodeScalars
+      let start = scalars.firstIndex { !$0.properties.isWhitespace } ?? scalars.endIndex
+      let end =
+        scalars.lastIndex { !$0.properties.isWhitespace }.map(scalars.index(after:)) ?? start
+      return (text[..<start], text[start..<end], text[end...])
+    }
+    let (source, result) = (edges(source), edges(result))
+    guard !source.core.isEmpty else { return String(result.core) }
+    return String(source.leading + result.core + source.trailing)
   }
 
   /// Restores the exact original of the latest Replacement from RAM, whoever issued it.
@@ -1617,6 +1659,9 @@ extension TextAccess {
     }
     pending = nil
     guard Command.acceptsReplacement(result) else { return .failed }
+    guard !field.isTerminal || Command.acceptsTerminalText(result) else {
+      return isLayout ? .unconvertibleSelection : .failed
+    }
     var source = snapshot
     if isLayout {
       source.layoutWrite = LayoutWrite(
@@ -1672,7 +1717,7 @@ extension TextAccess {
     recordChange(
       before: snapshot.text, after: after, keyboard: originalKeyboard,
       repeatAction: source.layoutWrite?.canContinue == true && !selection.moved ? .undo : nil)
-    if let keyboard { _ = field.selectKeyboard(keyboard.rawValue) }
+    if let keyboard { _ = field.selectKeyboard(Keyboard.sourceID(for: keyboard)) }
     return .replaced
   }
 

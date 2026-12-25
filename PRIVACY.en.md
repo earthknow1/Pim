@@ -1,0 +1,135 @@
+# Privacy
+
+[ภาษาไทย](PRIVACY.md)
+
+Pim sees the keys you press and can read text fields in other apps, so you should know exactly what it does with them.
+This page matches version 0.29.1, was checked against the code, and names the exceptions too.
+
+**In short**
+
+- Correcting, translating, rewriting and dictation all happen on this Mac. Pim does not send your text or your voice anywhere. For the parts that use Apple's systems, see [what Apple says](#when-the-network-is-used).
+- In some apps Pim has to copy through the clipboard. A clipboard history app, or your other Apple devices, may pick up that text. See [Clipboard](#clipboard).
+- Pim does not save that text to a file, except words you choose to add in Settings.
+- Pim keeps usage counts and a diagnostic log on your Mac. They show which command you used, in which app, and when.
+- There is no account and no advertising, and Pim does not send usage data to anyone, including the developer.
+
+## What Pim reads, and when
+
+| What | When | How long it is kept |
+| --- | --- | --- |
+| Keys you press | All the time Pim is running, in every app where you have not turned it off. For what happens while it is off or paused, see [below](#turning-it-off-and-removing-it) | Only what you typed since the last space, which in Thai can be a whole sentence. Dropped when you start a new word, click, press an arrow key or Delete, switch app, or type nothing for 60 seconds |
+| Text in the field you are typing in | When you press a shortcut. Only the current line before the insertion point, up to 512 characters, or only what you selected. With **Auto-fix wrong keyboard layout** on, Pim reads each time you pause for a fraction of a second, but corrects only after a space | While the command runs. The text from before a fix is kept for undo, for at most 60 seconds |
+| Text you ask to translate or rewrite | Only when you ask. If you just select text, Pim looks at where it is, to place the floating button, and does not read it | Until you close the result window or Quick Actions. With an optional model, the helper program that runs it quits after 5 idle minutes, and may hold the latest text in its memory until then |
+| The screen | After you release the mouse from dragging a frame with ⌃⌥⌘7 or ⌃⌥⌘5, and only inside that frame | While it is read and shown. Never saved as a file |
+| Microphone audio | While you are dictating. This feature is off until you turn it on | While it is transcribed. Never saved as a file |
+| Clipboard | When you paste into Quick Actions, and in the case described under [Clipboard](#clipboard) | Briefly |
+
+Pim holds this only in the memory of the app and its helper programs, and it is gone when you quit Pim. Text you have copied stays on the clipboard as usual.
+
+## Password fields
+
+macOS has a protection called Secure Input, which most password fields turn on by themselves.
+While it is on, Pim does not remember your keys and does not change the field.
+To check a password field in a website or app you use, click in it and look at the P in the menu bar. If a padlock appears there and goes away when you leave the field, it is protected. A padlock that was already there may come from another app that keeps Secure Input on.
+
+**What Pim cannot protect** is a password typed where the app has not told macOS that it is secret, for example a field that shows the password, or some terminal programs.
+To Pim that looks like ordinary typing. Like any other text it can stay in memory until you start a new word or type nothing for 60 seconds, but Pim does not save it to a file or send it anywhere.
+If you often use an app like that, turn Pim off for it from the P menu.
+
+## Clipboard
+
+Some apps do not let Pim read or change the field you are typing in.
+There is no list of them yet. If the dot beside the P in the menu bar is not green, the field may be one of these. Where the dot is green, Pim does this only if changing the text directly fails.
+When you press ⇧⌫ in one of them, Pim does this for you:
+
+1. Remembers what is on the clipboard.
+2. Copies the selected text (⌘C) and converts it.
+3. Pastes the result (⌘V) and puts the original clipboard back.
+
+If nothing is selected, there is nothing to copy. Pim may then use the word it remembers instead: it deletes the word and types it again, without the clipboard.
+Translating and rewriting do not copy your text this way.
+
+What Pim pastes is marked as temporary for clipboard history apps, and is not shared with your other devices.
+The copy in step 2 is made by the app you are in, so Pim cannot mark it. A clipboard history app may record that text, and if you use Universal Clipboard, macOS may pass it to your other devices.
+
+If you do not want this in a particular app, turn Pim off for that app.
+
+When you press Copy in a result window, or copy text from the screen, that text goes on this Mac's clipboard and is not shared with your other devices. Clipboard history apps can still see it.
+
+## What is on disk
+
+| What | Where | How long |
+| --- | --- | --- |
+| Settings, shortcuts, per-app rules, and the exceptions and glossary words you add | The app's macOS preferences, named `dev.earthknow.TypingAssistant` | Until you change them or [delete them](#turning-it-off-and-removing-it) |
+| Counts of which command was used, in which app, by which method and with what outcome | The same place | Until you clear them in Settings |
+| Diagnostic log, used to find out why a command failed | `~/Library/Logs/Pim/` | 30 days, at most 1 MiB a day |
+| Optional models, if you download or import any | `~/Library/Application Support/dev.earthknow.TypingAssistant/Models/` | Until you move them to the Trash in Settings |
+
+The diagnostic log is always on, and **there is no switch for it yet**.
+Each line has the time, the identifier of the app in use such as `com.apple.TextEdit`, the command, the method, the outcome, how long it took, Pim's version, the model, the language pair, the permission state and error codes.
+It has no text, images or clipboard contents. Anyone who can open the file can still see in which apps you used Pim, and at what time.
+Other user accounts on the Mac cannot open the file. Administrators, other programs you run and your backups can. Pim does not send it to anyone.
+
+If you export the log to report a problem, read it before you send it. Pim does not delete exported copies.
+
+Pim also writes its status at launch, such as the version and permission state, to the macOS system log. None of your text is in it.
+
+## When the network is used
+
+**Pim itself connects in one case only:** when you click to download an optional model in Settings, either ChindaMT for translating and rewriting (3.07 GB) or Lomasub for dictation (about 337 MB). Both come from huggingface.co.
+Before using a file, Pim checks its size and SHA-256 against values written in the code. Models you import are checked the same way.
+That site sees your IP address, as with any download.
+
+**macOS may connect for you** when it needs to fetch Apple's language files for translation or dictation.
+
+**There is no update check**, so Pim does not go online to look for new versions. Links in the app open in your browser, and only when you click them.
+
+When you use Apple's systems, that part is Apple's code and Pim cannot inspect it. This is what Apple says:
+
+- [Translation](https://developer.apple.com/documentation/translation/translationsession) is processed on the device. Apple may collect usage data such as the app's identifier and the language pair, without the original or translated text.
+- The [language model](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel) Pim calls is the on-device one, not the one on Apple's servers.
+- [Reading text in images](https://developer.apple.com/documentation/vision/recognizing-text-in-images) always happens on the device.
+- For dictation on macOS before 26, Pim [requires on-device recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). From macOS 26 it uses a [transcriber](https://developer.apple.com/documentation/speech/dictationtranscriber) that Apple says has the same models as on-device recognition, though that page does not state outright that nothing leaves the Mac.
+
+## What Pim changes besides text
+
+- **Caps Lock.** Pim shortens the delay on this key for the whole Mac from the first launch. Quitting does not restore it. To restore it, turn off **Reduce Caps Lock delay** in Settings → General before you remove Pim.
+- **Keyboard language.** Pim switches it after a fix, or when you enter an app you made a rule for.
+- **Apps built with Electron or Chromium.** Pim asks them to turn on their accessibility information, so that it can read the field you are typing in.
+
+## Turning it off and removing it
+
+- **Pause everywhere:** P menu in the menu bar → **Pause Pim**.
+- **Turn it off for the app you are in:** P menu → **Turn off Pim in…**.
+- While paused or off, macOS still delivers your keys to Pim, but Pim passes them on at once and remembers none. If you do not want them delivered at all, quit Pim.
+- **Clear the counts** in Settings → General → Usage statistics. This does not delete the diagnostic log.
+- **Delete the diagnostic log** by moving the folder `~/Library/Logs/Pim` to the Trash.
+
+To remove Pim completely:
+
+1. Click the P in the menu bar and choose **Settings…**. Under **General**, turn off **Reduce Caps Lock delay**, and **Open Pim at login** if it is on.
+2. Click the P again and choose **Quit Pim**. Then move Pim from the Applications folder to the Trash.
+3. In Finder choose **Go → Go to Folder…** and enter `~/Library/Logs`. Move the `Pim` folder you find there to the Trash. Do the same with the folder `dev.earthknow.TypingAssistant` in `~/Library/Application Support`. It holds optional models and may not exist.
+4. Open Terminal, paste `defaults delete dev.earthknow.TypingAssistant` and press Return. This deletes your settings, usage counts, exceptions and glossary. It prints nothing when it works.
+5. In System Settings → Privacy & Security, remove Pim from Accessibility and from any other permission you gave it.
+
+If you removed Pim before turning off the Caps Lock setting, this restores it:
+
+```sh
+hidutil property --set '{"CapsLockDelayOverride":-1}'
+```
+
+## Check it yourself
+
+| Topic | File |
+| --- | --- |
+| Receiving keys and skipping password fields | [InputMonitor.swift](Sources/TypingAssistant/InputMonitor.swift) |
+| Remembering the latest stretch and dropping it in time | [RetypeController.swift](Sources/TypingAssistant/RetypeController.swift), [CommandSession.swift](Sources/TypingAssistant/CommandSession.swift) |
+| Reading at most 512 characters before the insertion point | [InsertionPoint.swift](Sources/TypingAssistantCore/InsertionPoint.swift) |
+| Using the clipboard when a field cannot be read | [CompatibilityController.swift](Sources/TypingAssistant/CompatibilityController.swift) |
+| Capturing only the frame | [ScreenshotCapture.swift](Sources/TypingAssistant/ScreenshotCapture.swift) |
+| Diagnostic log and counts | [Diagnostics.swift](Sources/TypingAssistant/Diagnostics.swift), [UsageCount.swift](Sources/TypingAssistant/UsageCount.swift) |
+| Transcribing, and calling Apple's model | [AppleVoice.swift](Sources/TypingAssistant/Voice/AppleVoice.swift), [AppleFoundationAI.swift](Sources/TypingAssistant/AppleFoundationAI.swift) |
+| Downloading models and checking the files | [LocalModels.swift](Sources/TypingAssistant/LocalModels.swift), [VoiceAssets.swift](Sources/TypingAssistant/Voice/VoiceAssets.swift) |
+
+If the code does not match this page, that is a bug. Report it as described in [SECURITY.md](SECURITY.md).

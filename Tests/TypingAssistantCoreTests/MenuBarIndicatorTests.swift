@@ -52,7 +52,7 @@ import TypingAssistantCore
   #expect(!quick.isEnabled)
   #expect(!items[2].isEnabled)
   #expect(!items[4].isEnabled)
-  #expect(items[3].title == "Auto-correct typing")
+  #expect(items[3].title == "Auto-fix wrong keyboard layout")
   #expect(items[1].title == "Capture Text to Clipboard…")
   #expect(items[1].keyEquivalent == "7")
   #expect(items[2].title == "Translate Screenshot…")
@@ -303,7 +303,7 @@ import TypingAssistantCore
   let capture = CaptureText(pasteboard: board)
   var spoken: [String] = []
   let delegate = AppDelegate(
-    captureText: capture, messages: MessageLog(announce: { spoken.append($0) }))
+    captureText: capture, messages: MessageLog(announce: { text, _ in spoken.append(text) }))
   defer {
     delegate.present(.hideNotice)
     delegate.settingsWindow.window.close()
@@ -397,6 +397,34 @@ import TypingAssistantCore
   }
 }
 
+@Test @MainActor func quickDraftSurvivesAnAppWithAssistanceOff() async throws {
+  let restore = preserveDefaults(["aiEnabled", "appOverrides"])
+  defer { restore() }
+  launchTestApp()
+  Preferences.setAIEnabled(true)
+  for app in ["test.off.one", "test.off.two"] { Preferences.setAssistantEnabled(false, for: app) }
+  let delegate = AppDelegate(
+    input: InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false }))
+  defer {
+    Preferences.setAIEnabled(false)
+    delegate.refreshTarget(bundle: "test.on")
+  }
+  delegate.present(
+    .showQuickActions(.quickActions, selection: nil, anchor: try topCenterTestAnchor()))
+  let panel = try #require(
+    NSApp.windows.first { $0.isVisible && $0.accessibilityIdentifier() == "ai.quick.window" })
+  let editor = try #require(panel.firstResponder as? NSTextView)
+  editor.insertText("Keep this draft", replacementRange: editor.selectedRange())
+  for app in ["test.off.one", "test.off.two"] {
+    delegate.refreshTarget(bundle: app)
+    #expect(!panel.isVisible)
+  }
+  delegate.refreshTarget(bundle: "test.on")
+  try await waitForQuickInput { panel.isVisible }
+  let kept = viewWithID("ai.quick.input", in: panel.contentView) as? NSTextView
+  #expect(kept?.string == "Keep this draft")
+}
+
 @Test @MainActor func disablingAssistancePrecedesSynchronousCaptureFeedback() throws {
   let restore = preserveDefaults(["appOverrides", "shortcut.layout"])
   defer { restore() }
@@ -419,4 +447,44 @@ import TypingAssistantCore
   #expect(passedThrough == true)
   #expect(capture.status == nil)
   #expect(input.activeBundle == destination && input.suspended)
+}
+
+@Test @MainActor func menuBarStatesDifferByShapeWithoutColor() throws {
+  func silhouette(_ state: MenuBarIndicator, shapes: Bool) throws -> [Bool] {
+    let image = MenuBarIcon.field(state).image(dark: false, shapes: shapes)
+    let map = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+    return (0..<map.pixelsHigh).flatMap { y in
+      // The dot only. The letter winks in some states, but that is a few pixels.
+      (map.pixelsWide * 17 / 26..<map.pixelsWide).map { x in
+        (map.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5
+      }
+    }
+  }
+  let states = [MenuBarIndicator.editable, .noField, .stopped]
+  let same = try states.map { try silhouette($0, shapes: false) }
+  #expect(same[0] == same[1] && same[1] == same[2])
+  let distinct = try states.map { try silhouette($0, shapes: true) }
+  #expect(distinct[0] != distinct[1] && distinct[1] != distinct[2] && distinct[0] != distinct[2])
+}
+
+@Test(arguments: [NSAppearance.Name.aqua, .darkAqua]) @MainActor
+func increasedContrastEdgesStandOutThreeToOne(name: NSAppearance.Name) throws {
+  func luminance(_ color: NSColor) -> Double {
+    func linear(_ value: CGFloat) -> Double {
+      value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent)
+      + 0.0722 * linear(color.blueComponent)
+  }
+  var contrast = 0.0
+  try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+    guard let back = NSColor.windowBackgroundColor.usingColorSpace(.sRGB),
+      let ink = NSColor.labelColor.usingColorSpace(.sRGB),
+      let edge = back.blended(
+        withFraction: ink.alphaComponent * PanelContrast.edge, of: ink.withAlphaComponent(1))
+    else { return }
+    let levels = [luminance(back), luminance(edge)].sorted()
+    contrast = (levels[1] + 0.05) / (levels[0] + 0.05)
+  }
+  #expect(contrast >= 3)
 }

@@ -74,7 +74,7 @@ import TypingAssistantCore
         return .unverified
       }
     }
-    if switchKeyboard { _ = environment.selectKeyboard(layout.opposite.rawValue) }
+    if switchKeyboard { _ = environment.selectKeyboard(Keyboard.sourceID(for: layout.opposite)) }
     return .replaced
   }
 

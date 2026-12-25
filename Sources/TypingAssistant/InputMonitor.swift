@@ -6,7 +6,7 @@ import os
 
 @MainActor final class InputMonitor {
   enum QuickMode: Sendable { case opening, menu, editor, picking }
-  enum QuickKey: Sendable { case left, right, confirm, paste }
+  enum QuickKey: Sendable { case left, right, confirm, paste, enter }
 
   private enum CapsShortcut: Sendable {
     case idle, held, restoring
@@ -85,12 +85,18 @@ import os
         }
       }
     }
+    /// The command that `quickMode` is opening for.
+    var openingAction: ShortcutAction?
     var quickOwner: UUID?
     var menuOwner: UUID?
     var pasteShortcut: UUID?
     var pendingQuickPaste = false
     var capturedKeys: [Int64: KeyCapture] = [:]
     var resultMenuTracking = false
+    var resultHasKeyboard = false
+    /// Pressed inside a panel of Pim and not released yet.
+    var panelKeys: Set<Int64> = []
+    var panelHasKeyboard: Bool { quickMode == .editor || resultHasKeyboard }
     var scrollTargets = ScrollTargets()
     var scrollGesture: ScrollOwner?
     var selectionPointer: SelectionPointer?
@@ -99,22 +105,30 @@ import os
     var lastDeliveryID = 0
     var discardThroughDeliveryID = 0
     var queuedInvalidationID: Int?
+    var queuedScrollID: Int?
     var pendingAutoInterruptionID: Int?
     var pendingTypingUnits = 0
 
     var capturesTyping: Bool { !paused && !ownAppFrontmost && !selectingScreenText }
     var awaitingQuickAction: Bool { queuedAction?.opening != nil || quickMode == .opening }
+    /// Translate and Rewrite open no chooser, so Tab right after them stays with the app.
+    var opensChooser: Bool {
+      if quickMode == .menu { return true }
+      let opening = quickMode == .opening ? openingAction : nil
+      return (queuedAction?.action ?? opening) == .quickActions
+    }
     var acceptsVoice: Bool {
       capturesTyping && quickMode == nil && !awaitingQuickAction && !dismissesAIOnEscape
     }
   }
 
   private enum Decision {
-    case pass, suppress, invalidate, dismissAI
+    case pass, suppress, invalidate, scroll, dismissAI
     case cancelScreenCapture(UUID)
     case quickKey(QuickKey, owner: UUID)
     case shortcutPaste(UUID, owner: UUID?)
     case resultScroll(UUID)
+    case enterResult
     case typing(mode: String)
     case action(ShortcutAction, restoreCapsLock: Bool? = nil)
   }
@@ -244,6 +258,8 @@ import os
           state.quickOwner = state.menuOwner
         } else if newValue == .editor {
           state.menuOwner = nil
+        } else if newValue == .opening {
+          state.openingAction = .quickActions
         }
         state.quickMode = newValue
         defer { state.pendingQuickPaste = false }
@@ -257,6 +273,12 @@ import os
     get { stateLock.withLock { $0.resultMenuTracking } }
     set { stateLock.withLock { $0.resultMenuTracking = newValue } }
   }
+  /// The user moved the keyboard into the result panel, so its keys are not typing.
+  var resultHasKeyboard: Bool {
+    get { stateLock.withLock { $0.resultHasKeyboard } }
+    set { stateLock.withLock { $0.resultHasKeyboard = newValue } }
+  }
+  var onEnterResult: @MainActor () -> Void = {}
   var onResultScroll: @MainActor (CGEvent, UUID) -> Void = { _, _ in }
   var scrollTargets: ScrollTargets {
     get { stateLock.withLock { $0.scrollTargets } }
@@ -302,13 +324,17 @@ import os
     }
   }
   var onInvalidate: @MainActor () -> Void = {}
+  var onAccessLost: @MainActor () -> Void = {}
+  var isWriting: @MainActor () -> Bool = { false }
 
   private nonisolated let stateLock: OSAllocatedUnfairLock<TapState>
   private nonisolated let tapLock = OSAllocatedUnfairLock<TapResources?>(initialState: nil)
   private let isOwnAppFrontmost: @MainActor () -> Bool
   private let voiceShortcuts: @MainActor () -> VoiceShortcuts?
   private nonisolated let secureInputEnabled: @Sendable () -> Bool
+  private nonisolated let mayRunTap: @Sendable () -> Bool
   private let readCapsLock: @MainActor () -> Bool
+  private let keyboardID: @MainActor () -> String?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
   private var appObservers: NotificationObservers?
 
@@ -322,7 +348,9 @@ import os
   }
 
   var hasPendingInput: Bool {
-    stateLock.withLock { $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil }
+    stateLock.withLock {
+      $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil || $0.queuedScrollID != nil
+    }
   }
 
   func trackPendingInput(for commands: CommandController) {
@@ -353,6 +381,8 @@ import os
     readCapsLock: @escaping @MainActor () -> Bool = {
       CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
     },
+    keyboardID: @escaping @MainActor () -> String? = { Keyboard.currentID },
+    mayRunTap: @escaping @Sendable () -> Bool = { InputMonitor.mayRunActiveTap() },
     restoreCapsLock: @escaping @Sendable (Bool) -> Void = { enabled in
       DispatchQueue.global(qos: .userInteractive).async { CapsLockDelay.restoreLock(enabled) }
     }
@@ -361,6 +391,8 @@ import os
     self.isOwnAppFrontmost = isOwnAppFrontmost
     self.voiceShortcuts = voiceShortcuts
     self.readCapsLock = readCapsLock
+    self.keyboardID = keyboardID
+    self.mayRunTap = mayRunTap
     self.restoreCapsLock = restoreCapsLock
     stateLock = OSAllocatedUnfairLock(initialState: TapState())
     refreshState(resetCapsLock: true)
@@ -478,6 +510,19 @@ import os
     return started
   }
 
+  /// Asks the window server, which knows about a revoke while `AXIsProcessTrusted` can still say
+  /// yes. The probe matches no real event and is removed at once.
+  nonisolated static func mayRunActiveTap() -> Bool {
+    guard AXIsProcessTrusted(),
+      let probe = CGEvent.tapCreate(
+        tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
+        eventsOfInterest: 1 << CGEventType.null.rawValue,
+        callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil)
+    else { return false }
+    CFMachPortInvalidate(probe)
+    return true
+  }
+
   func stop() {
     Self.teardownTap(tapLock: tapLock)
     resetDeliveries()
@@ -489,6 +534,7 @@ import os
     stateLock.withLock {
       $0.discardThroughDeliveryID = $0.lastDeliveryID
       $0.queuedInvalidationID = nil
+      $0.queuedScrollID = nil
       $0.pendingAutoInterruptionID = nil
       $0.pendingTypingUnits = 0
       $0.scrollGesture = nil
@@ -503,6 +549,7 @@ import os
         $0.capturedKeys = $0.capturedKeys.mapValues { _ in .command }
       } else {
         $0.capturedKeys.removeAll()
+        $0.panelKeys.removeAll()
       }
       $0.quickMode = nil
       $0.pendingQuickPaste = false
@@ -526,7 +573,11 @@ import os
         $0.pasteShortcut = nil
         $0.pendingQuickPaste = false
       }
-      enqueue(invalidates: true) { $0.onInvalidate() }
+      enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
+      guard mayRunTap() else {
+        DispatchQueue.main.async { [weak self] in self?.onAccessLost() }
+        return pass
+      }
       tapLock.withLock { resources in
         if let resources { CGEvent.tapEnable(tap: resources.tap, enable: true) }
       }
@@ -623,8 +674,9 @@ import os
         }
         let dismiss = moved && state.awaitsScrollAfterDrag
         if dismiss { state.awaitsScrollAfterDrag = false }
-        let invalidate = secureInput || state.hasActiveSessionWork || state.pendingTypingUnits > 0
-        return (invalidate ? .invalidate : .pass, dismiss)
+        if secureInput { return (.invalidate, dismiss) }
+        let matters = state.hasActiveSessionWork || state.pendingTypingUnits > 0
+        return (matters ? .scroll : .pass, dismiss)
       }
       if dismissSelection { enqueue { $0.onScrollAfterDrag() } }
     } else if !secureInput && (type == .keyDown || type == .keyUp || type == .flagsChanged) {
@@ -669,7 +721,10 @@ import os
     case .suppress:
       return nil
     case .invalidate:
-      enqueue(invalidates: true) { $0.onInvalidate() }
+      enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
+    case .scroll:
+      // Its own queue entry, so a scroll can never stand in for a click or key behind it.
+      enqueue(coalescing: \TapState.queuedScrollID) { if !$0.isWriting() { $0.onInvalidate() } }
     case .dismissAI:
       enqueue { monitor in
         monitor.onDismissAI()
@@ -710,6 +765,9 @@ import os
       }
       // Do not let the same gesture scroll the app behind the non-activating panel.
       return nil
+    case .enterResult:
+      enqueue { $0.onEnterResult() }
+      return nil
     case .action(let action, let lock):
       let id = action.isScreenCapture || action.isAI ? UUID() : nil
       stateLock.withLock { state in
@@ -731,6 +789,7 @@ import os
           monitor.stateLock.withLock { state in
             if state.queuedAction?.id == id, state.queuedAction?.opening == .queued {
               state.queuedAction?.opening = .delivering
+              state.openingAction = action
               if state.quickMode == nil { state.quickMode = .opening }
             }
           }
@@ -810,6 +869,17 @@ import os
     if type == .keyDown {
       if isRepeat, state.capturedKeys[key] != nil { return .suppress }
       state.capturedKeys[key] = nil
+    }
+    // Return can close its panel while it is held. The rest of the press is not for the app that
+    // gets the keyboard back, where it would replace the selected text.
+    if state.panelHasKeyboard {
+      if type == .keyDown { state.panelKeys.insert(key) }
+      if type == .keyUp { state.panelKeys.remove(key) }
+    } else if state.panelKeys.contains(key) {
+      if type == .keyUp || !isRepeat { state.panelKeys.remove(key) }
+      if type == .keyUp || isRepeat { return .suppress }
+    }
+    if type == .keyDown {
       if key == 49, state.selectingScreenText,
         modifiers.intersection([.maskControl, .maskCommand]).isEmpty
       {
@@ -825,6 +895,8 @@ import os
           case 124 where modifiers.isEmpty: .right
           case 36, 76: modifiers.isEmpty ? .confirm : nil
           case 9 where modifiers == .maskCommand: .paste
+          case 48 where modifiers.isEmpty && state.opensChooser: .enter
+          case 97 where modifiers == .maskControl && state.opensChooser: .enter
           default: nil
           }
         if let choice {
@@ -881,7 +953,7 @@ import os
     let shortcut = Shortcut(key: key, flags: modifiers)
     let matched = state.shortcuts.first { $0.shortcut == shortcut }
     // The editor owns its keystrokes. Do not feed its contents to Auto, Retype or Undo.
-    if state.quickMode == .editor, matched?.action.isAI != true, matched?.action != .captureText {
+    if state.panelHasKeyboard, matched?.action.isAI != true, matched?.action != .captureText {
       return .pass
     }
     if let matched, !state.paused,
@@ -913,6 +985,13 @@ import os
       state.capsShortcut = .idle
     }
     guard matched == nil, !state.paused, type == .keyDown else { return .pass }
+    // ⌃F6 is the macOS shortcut for the floating window. An app cannot offer it for a panel of Pim.
+    if key == 97, modifiers == .maskControl, state.scrollTargets.result != nil,
+      !state.ownAppFrontmost
+    {
+      state.capturedKeys[key] = .command
+      return isRepeat ? .suppress : .enterResult
+    }
     if state.capturesTyping,
       modifiers.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty,
       ![36, 48, 51, 53, 76, 117, 123, 124, 125, 126].contains(key)
@@ -925,7 +1004,11 @@ import os
   private func deliverTyping(_ event: CGEvent, mode: String) {
     // Unsupported layouts and empty translations still consume their place in the queue.
     defer { if pendingTypingUnits == 0 { onTypingQueueDrained() } }
-    guard let layout = Keyboard.currentID.flatMap(KeyboardLayout.init(rawValue:)) else { return }
+    guard let layout = keyboardID().flatMap(KeyboardLayout.init(sourceID:)) else {
+      // Text that Pim cannot follow now sits after the Typing run.
+      onInvalidate()
+      return
+    }
     let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags
     let translated =
@@ -936,21 +1019,27 @@ import os
         capsLock: flags.contains(.maskAlphaShift),
         in: layout)
       : nil
-    if let text = translated ?? NSEvent(cgEvent: event)?.characters, !text.isEmpty {
+    guard let text = translated ?? NSEvent(cgEvent: event)?.characters, !text.isEmpty
+    else { return }
+    // Home, End, Page Up and function keys produce only control codes and insert no text.
+    if text.unicodeScalars.allSatisfy({ $0.properties.generalCategory == .control }) {
+      onInvalidate()
+    } else {
       onTyping(text, layout, mode)
     }
   }
 
   private nonisolated func enqueue(
-    typingUnits: Int = 0, invalidates: Bool = false, shortcut: Bool = false,
+    typingUnits: Int = 0, coalescing queued: (WritableKeyPath<TapState, Int?> & Sendable)? = nil,
+    shortcut: Bool = false,
     _ deliver: @escaping @MainActor @Sendable (InputMonitor) -> Void
   ) {
     let deliveryID = stateLock.withLock { state -> Int? in
       // A shortcut breaks coalescing, but the earlier movement still awaits delivery.
-      guard !invalidates || state.queuedInvalidationID != state.lastDeliveryID else { return nil }
+      if let queued, state[keyPath: queued] == state.lastDeliveryID { return nil }
       state.lastDeliveryID += 1
-      if invalidates { state.queuedInvalidationID = state.lastDeliveryID }
-      if invalidates || shortcut { state.pendingAutoInterruptionID = state.lastDeliveryID }
+      if let queued { state[keyPath: queued] = state.lastDeliveryID }
+      if queued != nil || shortcut { state.pendingAutoInterruptionID = state.lastDeliveryID }
       state.pendingTypingUnits += typingUnits
       return state.lastDeliveryID
     }
@@ -959,7 +1048,7 @@ import os
       guard let self,
         self.stateLock.withLock({ state in
           guard deliveryID > state.discardThroughDeliveryID else { return false }
-          if state.queuedInvalidationID == deliveryID { state.queuedInvalidationID = nil }
+          if let queued, state[keyPath: queued] == deliveryID { state[keyPath: queued] = nil }
           if state.pendingAutoInterruptionID == deliveryID { state.pendingAutoInterruptionID = nil }
           state.pendingTypingUnits -= typingUnits
           return true

@@ -891,7 +891,11 @@ struct SettingsItem: Identifiable {
       let essentials: [SettingsItem] = [
         .init(
           id: .auto, title: S.autoFix.s, detail: S.autoFixSummary.s,
-          help: S.autoFixDetail.s, keywords: ["Manual", "Auto", S.autoFix.en, S.autoFix.th]),
+          help: S.autoFixDetail.s,
+          keywords: [
+            "Manual", "Auto", "Auto-correct", S.autoFix.en, S.autoFix.th,
+            "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ",
+          ]),
         .init(
           id: .shortcuts, title: S.shortcuts.s, keywords: [S.openShortcuts.s]),
         .init(
@@ -911,8 +915,9 @@ struct SettingsItem: Identifiable {
         help: S.perAppKeyboardDetail.s,
         keywords: [
           S.perAppAssistant.s, S.perAppKeyboardAdd.s, S.perAppKeyboardRow.s,
-          "terminal", "keyboard", "input source", "mode", "Last Used", "ABC", "Thai",
-          AppKeyboard.lastUsed.title,
+          "ผู้ช่วย", "Assistant", "assistance",
+          "terminal", "keyboard", "input source", "mode", "Last Used", "ABC", "U.S.",
+          "Thai", AppKeyboard.lastUsed.title,
         ] + apps + apps.map(Self.displayName))
       let system: [SettingsItem] = [
         .init(
@@ -992,10 +997,13 @@ struct SettingsItem: Identifiable {
       let floating: [SettingsItem] = [
         .init(
           id: .selectionButton,
-          title: Localized("แสดงปุ่ม Pim เมื่อเลือกข้อความ", "Show the Pim button on selection").s,
+          title: Localized(
+            "แสดงปุ่ม Pim เมื่อลากเลือกข้อความ",
+            "Show the Pim button when you drag to select"
+          ).s,
           help: Localized(
-            "กดปุ่มลอยเพื่อแปลหรือเรียบเรียงใหม่",
-            "Click the floating button to translate or rewrite the selection."
+            "กดปุ่ม Pim เพื่อแปลหรือเรียบเรียงใหม่",
+            "Click the Pim button to translate or rewrite."
           ).s,
           keywords: [
             "floating button", "Writing Tools", "ปุ่มลอย", "Show floating selection button",
@@ -1066,7 +1074,10 @@ struct SettingsItem: Identifiable {
       var modelItems: [SettingsItem] = [
         .init(
           id: .modelMode, title: Localized("เลือกโมเดล", "Model selection").s,
-          keywords: ["automatic", "อัตโนมัติ", "โหมดโมเดล", "On-device models", "โมเดลบนเครื่อง"]
+          keywords: [
+            "automatic", "อัตโนมัติ", "โหมดโมเดล", "On-device models", "โมเดลบนเครื่อง",
+            "Default (Apple)", "ค่าเริ่มต้น (Apple)", "Recommended", "แนะนำ",
+          ]
             + ModelMode.allCases.map(\.title)),
         .init(
           id: .ai, title: S.aiEnabled.s,
@@ -1100,7 +1111,7 @@ struct SettingsItem: Identifiable {
       }
       return [
         (modelItems[0].title, modelItems),
-        (Localized("ปุ่มลอยและผลลัพธ์", "Floating button & results").s, floating),
+        (Localized("ปุ่ม Pim และผลลัพธ์", "Pim button & results").s, floating),
         (Localized("ตัวเลือกข้อความ", "Text options").s, translationAndRewrite),
         (S.statusMessages.s, [noticeItem(.translation), noticeItem(.rewrite)]),
       ]
@@ -1183,8 +1194,8 @@ struct SettingsItem: Identifiable {
     let error =
       voiceRemovalFailed
       ? Localized(
-        "ย้ายไฟล์ไม่ได้ ต้องหยุดใช้งานและตรวจสอบไฟล์ให้ผ่านก่อน",
-        "Files must be idle and pass verification before they can be moved to the Trash."
+        "ย้ายไฟล์ไม่ได้ เพราะไฟล์กำลังใช้งานอยู่หรือไม่สมบูรณ์ ถ้ากำลังพิมพ์ด้วยเสียง ให้หยุดแล้วลองอีกครั้ง",
+        "Couldn’t move the files because they are in use or damaged. If you are dictating, stop and try again."
       ).s : nil
     return .init(
       id: .lomasubModel, title: VoiceEngine.lomasub.title,
@@ -1297,8 +1308,8 @@ struct SettingsItem: Identifiable {
         ).s
       case .captureText:
         Localized(
-          "ลากครอบข้อความเพื่อคัดลอกได้แม้ปิด AI Mode",
-          "Drag to copy text, even with AI Mode off."
+          "ลากครอบข้อความบนจอเพื่อคัดลอก ใช้ได้แม้ปิดคำสั่ง AI",
+          "Drag over text on the screen to copy it. Works even with AI commands off."
         ).s
       case .translation:
         Localized("ถ้าไม่ได้เลือกข้อความ จะเปิดคำสั่งด่วน", "Opens Quick Actions if nothing is selected.").s

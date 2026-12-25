@@ -157,6 +157,35 @@ import Foundation
       enable: { requestAccessibility(app, pid: pid) })
   }
 
+  typealias Answer = (status: AXError, value: CFTypeRef?)
+
+  /// Whether a password field has the focus, also true when the app gives no clear answer.
+  /// Unlike `AccessibilityText`, this reads while Secure Input is on: the kind of the field, never
+  /// its text.
+  public static func mayBeInPasswordField(pid: pid_t) -> Bool {
+    withIndicatorBudget {
+      mayBePassword(
+        bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+        focus: { AXUIElementCreateApplication(pid).attribute(kAXFocusedUIElementAttribute) },
+        subrole: { $0.attribute(kAXSubroleAttribute) })
+    }
+  }
+
+  static func mayBePassword(
+    bundle: String?, focus: () -> Answer, subrole: (AXUIElement) -> Answer
+  ) -> Bool {
+    // A terminal asks for passwords and keeps Secure Input on without a password field.
+    if AccessibilityText.isTerminal(bundle: bundle) { return true }
+    let absent: [AXError] = [.noValue, .attributeUnsupported]
+    let focus = focus()
+    guard focus.status == .success, let field = focus.value,
+      CFGetTypeID(field) == AXUIElementGetTypeID()
+    else { return !absent.contains(focus.status) }
+    let subrole = subrole(unsafeDowncast(field, to: AXUIElement.self))
+    guard subrole.status == .success else { return !absent.contains(subrole.status) }
+    return subrole.value as? String == kAXSecureTextFieldSubrole
+  }
+
   static func of(pid: pid_t, readFocus: () -> AXUIElement?, enable: () -> AXError) -> AXUIElement? {
     if let element = readFocus() { return element }
     guard processes[pid]?.activation == nil,

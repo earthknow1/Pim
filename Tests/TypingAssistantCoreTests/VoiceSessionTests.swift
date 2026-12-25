@@ -1,8 +1,8 @@
 import AppKit
 import Testing
-import TypingAssistantCore
 
 @testable import TypingAssistant
+@testable import TypingAssistantCore
 
 @Test @MainActor func voiceCancellationIgnoresLateResults() async throws {
   let field = TestField("Private draft 👩🏽‍💻 ")
@@ -20,6 +20,79 @@ import TypingAssistantCore
   for sample in ["Private", "ลับ", "10:30", "late result"] {
     #expect(!encoded.contains(sample))
   }
+}
+
+// The utterances and markers follow callback logs of on-device recognition with a pause in it.
+@Test @MainActor func appleVoiceKeepsEarlierSpeechAfterAPause() async throws {
+  let field = TestField("Note: ")
+  let voice = VoiceSession(field: field)
+  let id = try #require(voice.begin(engine: .apple))
+  var transcript = AppleTranscript()
+  let results: [(String, Range<TimeInterval>?)] = [
+    ("Check the pipeline", nil), ("Check the pipeline.", 0.3..<1.4), ("Then", nil),
+    ("Then merge it", nil),
+  ]
+  for (heard, spoken) in results {
+    await voice.receive(.partial(transcript.add(heard, spoken: spoken)), for: id)
+  }
+  await voice.receive(.final(transcript.add("Then merge it.", spoken: 3.2..<4)), for: id)
+  #expect(field.view.string == "Note: Check the pipeline. Then merge it.")
+  #expect(await voice.undo())
+  #expect(field.view.string == "Note: ")
+}
+
+@Test func appleTranscriptNeverRepeatsARevisedUtterance() {
+  var transcript = AppleTranscript()
+  for heard in ["ส่ง", "ส่งรายงาน", "ส่งรายงานวันนี้"] {
+    #expect(transcript.add(heard, spoken: 0.3..<1.4) == heard)
+  }
+  #expect(transcript.add("", spoken: 0.3..<1.4) == "ส่งรายงานวันนี้")
+  #expect(transcript.add("แล้วโทรหาผม", spoken: nil) == "ส่งรายงานวันนี้ แล้วโทรหาผม")
+  // The final result can change the last words, or drop some.
+  for final in ["แล้วโทรหาแม่", "แล้วโทร"] {
+    _ = transcript.add("แล้วโทรหาผม", spoken: 3.2..<4)
+    #expect(transcript.add(final, spoken: 3.2..<4.1) == "ส่งรายงานวันนี้ " + final)
+  }
+  // The next utterance can start with the same words. Only its time tells them apart.
+  #expect(transcript.add("แล้วโทรหาเขาด้วย", spoken: nil) == "ส่งรายงานวันนี้ แล้วโทรหาเขาด้วย")
+  #expect(
+    transcript.add("แล้วโทรหาเขาด้วย", spoken: 5..<5.8) == "ส่งรายงานวันนี้ แล้วโทร แล้วโทรหาเขาด้วย")
+  // An utterance too short for a partial result still counts.
+  #expect(transcript.add("ครับ", spoken: 6..<6.2) == "ส่งรายงานวันนี้ แล้วโทร แล้วโทรหาเขาด้วย ครับ")
+  // A repeated result counts once, also when its utterance has no length.
+  transcript = AppleTranscript()
+  for _ in 0..<2 { #expect(transcript.add("ครับ", spoken: 5..<5) == "ครับ") }
+}
+
+@Test(arguments: [false, true]) @MainActor
+func voiceKeepsListeningWhenTheAppAnswersTooLate(afterEdit: Bool) async throws {
+  let field = TestField("draft ")
+  let voice = VoiceSession(field: field)
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("first"), for: id)
+  if afterEdit { voice.followCaret() }
+  func check(late: Bool) {
+    FocusedElement.withInputBudget {
+      if late {
+        _ = FocusedElement.withTimeoutThresholds(command: .zero, input: .zero) {
+          FocusedElement.query(AXUIElementCreateApplication(999_995)) { .cannotComplete }
+        }
+      }
+      field.exposesContext = !late
+      voice.validateContext()
+      field.exposesContext = true
+    }
+  }
+  check(late: true)
+  try #require(voice.isActive)
+  check(late: false)
+  await voice.receive(.partial(afterEdit ? " second" : "first second"), for: id)
+  #expect(field.view.string == "draft first second")
+  field.origin = UUID()
+  check(late: true)
+  #expect(voice.isActive)
+  check(late: false)
+  #expect(!voice.isActive)
 }
 
 @Test @MainActor func voiceRevisesOnlyTheChangingSuffixAndIgnoresLateText() async throws {

@@ -125,6 +125,50 @@ func retypeEndsAtNavigationKeys(code: CGKeyCode) async throws {
   #expect(harness.events == 0)
 }
 
+@Test @MainActor func retypeForgetsTheRunWhenAnotherLayoutTypes() async throws {
+  let harness = RetypeHarness()
+  let controller = harness.controller()
+  harness.type("wmp", layout: .english, into: controller)
+  let monitor = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
+    keyboardID: { "com.apple.keylayout.Russian" })
+  monitor.onTyping = { text, layout, _ in controller.typed(text, layout: layout) }
+  monitor.onInvalidate = { controller.invalidate() }
+  let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+  event.flags = []
+  #expect(monitor.handle(.keyDown, event) != nil)
+  await withCheckedContinuation { continuation in
+    DispatchQueue.main.async { continuation.resume() }
+  }
+  harness.line += "ф"
+  #expect(await controller.perform(.layout) == .nothingToConvert)
+  #expect(harness.line == "wmpф")
+}
+
+/// U.S. and Canadian type like ABC, so their text belongs to the run.
+@Test(arguments: ["com.apple.keylayout.US", "com.apple.keylayout.Canadian"])
+@MainActor func retypeKeepsTheRunOnALayoutEqualToABC(id: String) async throws {
+  let harness = RetypeHarness()
+  let controller = harness.controller()
+  harness.type("wmp", layout: .english, into: controller)
+  let monitor = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
+    keyboardID: { id })
+  monitor.onTyping = { text, layout, _ in
+    harness.type(text, layout: layout, into: controller)
+  }
+  monitor.onInvalidate = { controller.invalidate() }
+  let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+  event.flags = []
+  #expect(monitor.handle(.keyDown, event) != nil)
+  await withCheckedContinuation { continuation in
+    DispatchQueue.main.async { continuation.resume() }
+  }
+  #expect(harness.line == "wmpa")
+  #expect(await controller.perform(.layout) == .replaced)
+  #expect(harness.line == "ไทยฟ")
+}
+
 @Test @MainActor func retypePostsNothingWhenItCannotCountOrTheAppChanged() async {
   // A Thai mark shares a cluster with its base; terminals disagree on what Backspace removes.
   let marks = RetypeHarness()

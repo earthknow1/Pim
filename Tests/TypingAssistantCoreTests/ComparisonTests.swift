@@ -166,7 +166,7 @@ import Testing
   let text = "Do not send the contract."
   let result = ResultComparison(action: .translation, original: text, answer: text, mode: .off)
   #expect(!result.isUnchanged && result.label == "Hide Original")
-  #expect(result.content.string.contains("Check the wording"))
+  #expect(result.content.string.contains("An instruction or condition may have changed"))
   #expect(result.content.string.contains(text))
   #expect(result.firstChange == nil)
   #expect(result.toggled().label == "Show Original")
@@ -200,4 +200,22 @@ import Testing
   let different = ResultComparison(
     action: .translation, original: original, answer: "รวมกัน", mode: .always)
   #expect(different.content.string == "Original\n\(original)\n\nTranslation\nรวมกัน")
+}
+
+@Test @MainActor func voiceOverHearsWhichWordsARewriteRemovedAndAdded() throws {
+  let display = ResultComparison(
+    action: .rewrite, original: "Send it on Friday", answer: "Send it on Monday", mode: .always
+  ).content
+  let spoken = ResultComparison.namingChanges(
+    NSAttributedString(string: display.string), from: display)
+  func name(of word: String) -> String? {
+    let range = (spoken.string as NSString).range(of: word)
+    let notes =
+      spoken.attribute(
+        .accessibilityAnnotationTextAttribute, at: range.location, effectiveRange: nil)
+      as? [[NSAccessibility.AnnotationAttributeKey: Any]]
+    return notes?.first?[.label] as? String
+  }
+  #expect(name(of: "Friday") == "Removed" && name(of: "Monday") == "Added")
+  #expect(name(of: "Send") == nil)
 }

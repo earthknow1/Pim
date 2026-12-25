@@ -117,7 +117,7 @@ import AppKit
   }
 
   private static func publish(_ board: NSPasteboard, _ item: NSPasteboardItem) -> Bool {
-    let claimed = board.prepareForNewContents(with: .currentHostOnly)
+    let claimed = board.prepareHostOnlyCopy()
     guard board.changeCount == claimed else { return false }
     if board.writeObjects([item]) { return true }
     guard board.changeCount == claimed, let data = item.data(forType: .string) else { return false }

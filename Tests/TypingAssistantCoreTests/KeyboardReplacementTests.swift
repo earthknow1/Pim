@@ -40,6 +40,25 @@ func keyboardCountTimeoutLeavesInsertionPointIntact(rejectsSelect: Bool) async t
   }
 }
 
+@Test @MainActor func aRefusedDirectWriteNoLongerCountsAsSubmitted() async throws {
+  let field = TestField("prefix wmp")
+  field.selectText("wmp")
+  let selected = try #require(field.context)
+  let tracker = RestoreSelection(selected)
+  tracker.step = .select(selected.selection)
+  tracker.began = true
+  var snapshot = TextSnapshot(context: selected, range: selected.selection, text: "wmp")
+  snapshot.restoreSelection = tracker
+  var began: Bool?
+  _ = await KeyboardReplacement.replace(
+    snapshot, with: "ไทย", field: field,
+    modifiers: {
+      if began == nil { began = tracker.began }
+      return []
+    }, post: { _ in false })
+  #expect(began == false)
+}
+
 @Test @MainActor func keyboardFinalReadFailureRestoresOwnedTemporarySelection() async throws {
   let field = TestField("wmp wmp")
   let original = try #require(field.context)
@@ -605,6 +624,10 @@ func keyboardChunksKeepSeparatorsWithGraphemes(text: String) throws {
     chunks.allSatisfy { chunk in
       chunk.utf16.count <= 16 && !chunk.allSatisfy { $0.isNewline || $0 == "\t" }
     })
+  // A separator in the middle never starts a chunk either.
+  let more = try #require(KeyboardReplacement.unicodeChunks(text + "more"))
+  #expect(more.joined() == text + "more")
+  #expect(more.allSatisfy { !$0.first!.isNewline && $0.first! != "\t" })
   let cluster = "a" + String(repeating: "\u{0301}", count: 15)
   #expect(KeyboardReplacement.unicodeChunks(cluster + "\n") == nil)
   #expect(KeyboardReplacement.unicodeChunks("a" + String(repeating: "\n", count: 16) + "b") == nil)

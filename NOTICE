@@ -1,0 +1,8 @@
+Pim
+Copyright 2026 The Pim authors
+
+The LICENSE file covers Pim's own code.
+It does not cover:
+- the data files en_words.txt, layout-thai.lm and layout-english.lm, see DATA-NOTICE.md beside them
+- works by others that Pim contains or uses, see THIRD_PARTY_NOTICES.md in the Resources folder
+- the name and the logo of Pim
