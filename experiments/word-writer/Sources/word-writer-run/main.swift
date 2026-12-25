@@ -16,6 +16,9 @@ let report = Report(part)
 let minutes = ["look": 20, "rehearsal": 30][part] ?? 52
 Machine.stop(after: .seconds(minutes * 60), report)
 NSApplication.shared.setActivationPolicy(.accessory)
+// macOS lets the timers of a program without a window come late. Then keys would miss their moment.
+let activity = ProcessInfo.processInfo.beginActivity(
+  options: [.userInitiated, .latencyCritical], reason: "Keys at exact times")
 Task { @MainActor in
   switch part {
   case "look": await Look(report).run()

@@ -42,7 +42,14 @@ final class Typist: @unchecked Sendable {
   private let hands: Hands
   private let queue = DispatchQueue(label: "typist", qos: .userInteractive)
   private let lock = NSLock()
-  private var log: [(name: String, time: Double)] = []
+  private var log: [Sent] = []
+
+  /// `late` is the time behind the plan, which a sleeping thread cannot always keep.
+  struct Sent {
+    let name: String
+    let time: Double
+    let late: Double
+  }
 
   init(_ hands: Hands) { self.hands = hands }
 
@@ -53,17 +60,18 @@ final class Typist: @unchecked Sendable {
         while true {
           let left = time - Machine.tick
           if left <= 0 { break }
-          if left > 2 { usleep(useconds_t((left - 1.5) * 1000)) }
+          // In short pieces, because macOS may stretch a long sleep.
+          if left > 2 { usleep(useconds_t(min(left - 1.5, 2) * 1000)) }
         }
         let start = Machine.tick
         step.send(hands)
-        lock.withLock { log.append((step.name, start)) }
+        lock.withLock { log.append(Sent(name: step.name, time: start, late: start - time)) }
       }
     }
   }
 
   /// Waits until everything has been sent, and forgets it.
-  func take() async -> [(name: String, time: Double)] {
+  func take() async -> [Sent] {
     await withCheckedContinuation { done in queue.async { done.resume() } }
     return lock.withLock {
       defer { log = [] }

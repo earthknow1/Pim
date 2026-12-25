@@ -128,6 +128,8 @@ import WordWriter
     var corrected = 0
     var notTyped = 0
     var gaps: [Double] = []
+    /// How much later than planned each key was sent.
+    var late: [Double] = []
 
     mutating func add(_ verdict: Verdict) {
       tries += 1
@@ -143,6 +145,7 @@ import WordWriter
         + "\(wrongWords) wrong words of the writer, \(corrected) with autocorrect at work, "
         + "\(notTyped) not started. Gap at most: \(spread(gaps)), "
         + "\(gaps.filter { $0 > 10 }.count) over 10 ms"
+        + (late.isEmpty ? "" : ". Keys later than planned: \(spread(late))")
     }
   }
 
@@ -225,6 +228,7 @@ import WordWriter
         }
       let answered = Machine.tick
       let sent = await typist.take()
+      count.late += sent.map(\.late)
       if helped { _ = await waitUntil(700) { open.text.contains(" the ") } }
       // Undo wants the old word back, so "right" and "refused" change places.
       let changed = after(steps, before.with(setting.sample.right, at: setting.place))
@@ -244,7 +248,9 @@ import WordWriter
         "if refused": refused.map(\.text), "after": last.text, "caret": last.caret,
         "caret wanted": right[0].caret + 1, "caret if refused": refused[0].caret + 1,
         "said": outcome.description,
-        "judged": verdict.rawValue, "sent": times(sent, from: start), "calls": field.calls,
+        "judged": verdict.rawValue, "calls": field.calls,
+        "sent": times(sent.map { ($0.name, $0.time) }, from: start),
+        "sent too late": sent.map { rounded($0.late) },
         "arrived": times(arrivals.take(), from: start), "command ends": rounded(answered - start),
       ]
       if field.calls > 0 {
