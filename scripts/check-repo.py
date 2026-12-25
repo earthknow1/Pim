@@ -26,7 +26,11 @@ USES_FILE = re.compile(
 )
 
 LINK = re.compile(r"\]\(([^)\s]+)\)")
-SCRIPT = re.compile(r"(?<![\w/.-])scripts/[\w./-]+\.(?:sh|py|swift)\b")
+# A plain text file directly in .scratch is one that the reader makes for a check by hand.
+FILE = re.compile(
+    r"(?<![\w/.$}-])(?!\.scratch/[\w-]+\.txt)"
+    r"(?:scripts|docs|Sources|Tests|rust|\.scratch|\.github)/[\w./+@-]*\w\.[A-Za-z]{1,8}\b"
+)
 # Every place that says on which macOS Pim starts.
 MINIMUM = {
     "Package.swift": r"\.macOS\(\.v(\d+)\)",
@@ -206,11 +210,12 @@ def link_errors(root, name, text, names):
                     yield f"{name}:{number}: {target} has no heading #{anchor}; use the heading it has now"
 
 
-def script_errors(name, text, names):
+def file_errors(name, text, names):
+    """A comment or a guide that names a file has to name one that the reader has."""
     for number, line in enumerate(text.splitlines(), 1):
-        for script in SCRIPT.findall(line):
-            if script not in names:
-                yield f"{name}:{number}: {script} does not exist; name the script that does this now"
+        for file in FILE.findall(line):
+            if file not in names:
+                yield f"{name}:{number}: {file} is not in the repository; name a file that is, or write here what it says"
 
 
 def version_errors(root, names):
@@ -345,17 +350,18 @@ def errors(root=ROOT):
             yield from plan_errors(root, name, known)
         script = name.endswith((".sh", ".command"))
         workflow = name.startswith(".github/workflows/")
-        if not (script or workflow or name.endswith(".md")):
+        if not name.endswith((".md", ".py", ".rs", ".sh", ".command", ".swift", ".toml", ".yml")):
             continue
         text = (root / name).read_text(encoding="utf-8")
+        # The tests of scripts write files of their own, and Langslip comes with its notice.
+        if not name.startswith("scripts/test-") and "/Langslip/" not in name:
+            yield from file_errors(name, text, known)
         if workflow:
             yield from workflow_errors(name, text)
         if workflow or script:
             yield from download_errors(name, text)
-        yield from test_command_errors(name, text, tests)
-        # The tests of scripts write scripts of their own, and Langslip comes with its notice.
-        if not name.startswith("scripts/test-") and "/Langslip/" not in name:
-            yield from script_errors(name, text, known)
+        if workflow or script or name.endswith(".md"):
+            yield from test_command_errors(name, text, tests)
         if name.endswith(".md"):
             yield from link_errors(root, name, text, known)
             yield from decision_errors(name, text, known)

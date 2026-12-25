@@ -8,7 +8,7 @@ import Testing
 // cut to the read window), so one harness scores any engine behind that API. Prints a report and
 // compares both Auto timing choices against the same held-out corpus.
 //
-//   TA_LAYOUT_EVAL=1 sh scripts/test.sh -c release -Xswiftc -enable-testing --filter layoutEvaluation
+//   TA_LAYOUT_EVAL=1 TA_CORPORA=<folder> sh scripts/test.sh -c release -Xswiftc -enable-testing --filter layoutEvaluation
 //
 // Env: TA_CORPORA   corpus root holding th/*.txt and en/*.txt (one document per line)
 //      TA_EVAL_SPLIT test (bucket 0, default) or dev (bucket 1); buckets 2-9 are training text
@@ -16,13 +16,10 @@ import Testing
 //      TA_EVAL_OUT   also write the report to this path
 
 private let environment = ProcessInfo.processInfo.environment
-private let defaultCorpora = URL(fileURLWithPath: #filePath)
-  .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-  .appendingPathComponent(".scratch/ngram-handoff/corpora").path
 
 @Test(.enabled(if: environment["TA_LAYOUT_EVAL"] == "1"))
 @MainActor func layoutEvaluation() throws {
-  let root = environment["TA_CORPORA"] ?? defaultCorpora
+  let root = try #require(environment["TA_CORPORA"], "Set TA_CORPORA to the folder of the corpora")
   let bucketWanted: UInt64 = environment["TA_EVAL_SPLIT"] == "dev" ? 1 : 0
   let perFile = Int(environment["TA_EVAL_LINES"] ?? "") ?? 300
   if let value = environment["TA_AUTO_MARGIN"].flatMap(Double.init) {

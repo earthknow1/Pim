@@ -145,7 +145,21 @@ class RepositoryTests(unittest.TestCase):
         ):
             with self.subTest(link=link):
                 self.assert_refused("docs/guide.md", f"\n[a]({link})\n", "docs/guide.md:2", part)
-        self.assert_refused("docs/guide.md", "Run `sh scripts/gone.sh`.\n", "scripts/gone.sh does not exist")
+
+    def test_refuses_the_name_of_a_file_that_nobody_has(self):
+        self.write("docs/guide.md", (
+            "`scripts/test.sh`, scripts/*.sh, docs/<name>.md, /opt/x/scripts/a.sh and $HOME/docs/a.md\n"
+            "`pbpaste > .scratch/result.txt`\n"))
+        self.write("scripts/test-a.py", "write('docs/made-by-the-test.md')\n")
+        self.assertEqual(list(errors(self.root)), [])
+        for name, text in (
+            ("docs/guide.md", "Run `sh scripts/gone.sh`.\n"),
+            ("Sources/A.swift", "// Measured in .scratch/2026-12/result.md\n"),
+            ("scripts/run.py", "# See docs/gone.md.\n"),
+        ):
+            with self.subTest(name=name):
+                self.assert_refused(name, text, f"{name}:1", "is not in the repository")
+                self.write(name, "")
 
     def test_refuses_different_minimum_versions(self):
         self.write("Package.swift", "platforms: [.macOS(.v14)],\n")
