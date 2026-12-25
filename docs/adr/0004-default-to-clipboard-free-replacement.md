@@ -10,7 +10,7 @@ superseded-by: 0008
 หลักการคงค่าที่ผู้ใช้เลือก การไม่เขียนซ้ำ และเหตุผลเรื่อง Clipboard ยังคงอยู่.
 
 ADR 0003 เลือก Compatibility เป็นวิธีมาตรฐานเพราะเชื่อว่ารองรับช่องได้กว้างกว่า.
-หลักฐานถึงวันที่ 2026-09-14 คือ TextEdit, Codex และ Claude app ใช้ Clipboard-free replacement ได้ผ่าน range API ตาม [probe ของ Claude app](https://github.com/earthknow1/typing-assistant/blob/818c923de888b90358f4e2cad0383fa0646c91ce/.scratch/typing-assistant/test-runs/2026-09-14-claude-app-probe/report.md) และ [post-mortem ของ Codex](../post-mortems/2026-09-11-codex-range-replacement.md).
+หลักฐานถึงวันที่ 2026-09-14 คือ TextEdit, Codex และ Claude app ใช้ Clipboard-free replacement ได้ผ่าน range API ตาม probe ของ Claude app และ post-mortem ของ Codex.
 วิธีมาตรฐานยังเป็นวิธีเดียวที่ยืนยันผลไม่ได้และ Undo ต้องพึ่งคำสั่ง Undo ของแอปปลายทาง จึงไม่ตรงกับความหมายของ Undo ใน glossary.
 วิธีมาตรฐานยังวางข้อความบน clipboard ของระบบชั่วขณะ ซึ่งแอปจัดการ clipboard ตัวอื่นอ่านได้.
 

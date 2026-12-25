@@ -133,7 +133,7 @@ Earth เลือกแผงลอยจากภาพ Apple Writing Tools �
 ใช้ตาคู่เมื่อปิด Pim เฉพาะแอปหรือระบบเริ่มไม่ได้ และเปลี่ยนจุดเป็นขีดคู่พร้อมตาคู่เมื่อพักทุกแอป.
 เมื่อคัดลอกข้อความจากหน้าจอสำเร็จ ให้ตัว P แสดงเครื่องหมายถูกสีเขียวกับข้อความสั้นตามภาษาของแอป แล้วคืนจุดสถานะเดิม.
 แสดงเฉพาะสถานะในเมนูบาร์โดยไม่เปิดกล่องลอยหรือเผยข้อความที่คัดลอก.
-[ภาพใน README](docs/design/pim.png) ใช้ตัวอักษร [`type-wink`](https://github.com/earthknow1/typing-assistant/blob/818c923de888b90358f4e2cad0383fa0646c91ce/docs/design/icon-concepts.html#identity) บนพื้น Oat `#F5F1E7` พร้อมข้อความสี Charcoal `#242226` และ Cherry.
+[ภาพใน README](docs/design/pim.png) ใช้ตัวอักษร `type-wink` บนพื้น Oat `#F5F1E7` พร้อมข้อความสี Charcoal `#242226` และ Cherry.
 [โลโก้คำว่า Pim](Sources/TypingAssistant/Settings/PimWordmark.swift) ใช้เส้นจาก `type-wink` สี Cherry ในโหมดสว่างและ Blush ในโหมดมืด.
 วางโลโก้กว้าง 65 pt แทนชื่อแอปในหัวข้อคู่มือตั้งค่าสิทธิ์ใต้ไอคอน System Settings และให้อ่านออกเสียงเป็นหัวข้อเดียว.
 ท้าย sidebar ใช้โลโก้กว้าง 43 pt เว้น 6 pt ก่อนเลขเวอร์ชัน โดยคลิกที่โลโก้หรือเลขเวอร์ชันเพื่อคัดลอกเวอร์ชันกับเลขบิลด์ได้.
@@ -170,7 +170,6 @@ Earth เลือกแผงลอยจากภาพ Apple Writing Tools �
 ### Hierarchy
 
 ค่าอ้างอิงในส่วนหัวใช้แสดงตัวอย่าง ส่วนโค้ด macOS ใช้ [SettingsStyle](Sources/TypingAssistant/SettingsWindow.swift) เป็นแหล่งกำหนดบทบาทฟอนต์ ขนาด และระยะ.
-ดู [ตัวอย่างการใช้งาน](design-system/components/README.md) สำหรับพฤติกรรมของแต่ละส่วน.
 - **Settings Page Title** หัวข้อหน้าปัจจุบันใน Settings.
 - **Settings Card Title** หัวข้อใน card อ่านได้เต็มบรรทัดที่ความกว้างเริ่มต้น.
 - **Popover Header** ชื่อคำสั่งภาษาอังกฤษด้านบนหน้าต่างผล AI.

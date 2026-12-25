@@ -9,7 +9,7 @@ status: superseded by 0017
 
 terminal เช่น WezTerm เปิดเผย focus เป็น `AXWindow` ที่ไม่มี `AXSelectedTextRange` แอปจึงอ่านตำแหน่งพิมพ์ Selection และช่วงต้นทางไม่ได้.
 ทุกวิธีเขียนผลตาม [ADR 0008](0008-let-the-app-choose-the-write-method.md) ต้องอ่านอย่างน้อยหนึ่งอย่างในนั้น คำสั่งจึงจบที่สถานะ `noInsertionPoint` เสมอ.
-[spec กู้การใช้งานจริง](../../.scratch/real-use-recovery/spec.md) เคยตัดเส้นทางที่ตรวจผลไม่ได้ออกจากขอบเขต และให้ Per-app keyboard language กันไว้ก่อน.
+spec กู้การใช้งานจริง เคยตัดเส้นทางที่ตรวจผลไม่ได้ออกจากขอบเขต และให้ Per-app keyboard language กันไว้ก่อน.
 Earth พิมพ์ใน terminal เป็นหลักและสลับเป็น Thai เองระหว่างทาง การกันไว้ก่อนจึงไม่พอ และเมื่อ 2026-09-20 Earth เลือกให้แก้ย้อนหลังได้โดยรับข้อจำกัดด้านล่าง.
 
 จึงเพิ่ม Retype ใน `RetypeController`.
