@@ -50,14 +50,14 @@ import Foundation
     let caret = NSMaxRange(selection)
     guard let count, let selected = field.selectedMarkers, caret <= count else { return .none }
     let end = selected.end
+    let isAtEnd = caret == count
+    // A plain text box shows its breaks as characters, so every index in it has one place.
+    if field.hasElements == false, isAtEnd || step(after: end, in: field).map({ $0 > 0 }) == true {
+      return .any
+    }
     guard NSMaxRange(target) <= caret else { return .none }
     guard caret > 0 else {
       return isFree(end, count: count, in: field) ? .any : .none
-    }
-    let isAtEnd = caret == count
-    // A plain text box shows its breaks as characters.
-    if field.hasElements == false, isAtEnd || step(after: end, in: field).map({ $0 > 0 }) == true {
-      return .any
     }
     guard let ownStart = field.previousParagraphStart(before: end),
       let sinceStart = field.length(from: ownStart, to: end), sinceStart > 0

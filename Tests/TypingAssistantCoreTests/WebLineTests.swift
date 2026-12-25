@@ -610,6 +610,20 @@ func undoWaitsForTheCaret(lines: [String], caretLine: Int) async {
   #expect(page.lines == lines)
 }
 
+/// Every index of a plain text box has one place, so there the caret may be anywhere.
+@Test(arguments: [0, 3, 8]) @MainActor
+func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
+  for lines in [[raw], [raw, "last"]] {
+    let page = ChromePage(textBox: lines.joined(separator: "\n"))
+    page.placeCaret(0, raw.utf16.count)
+    let commands = CommandController(field: page)
+    #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+    page.placeCaret(0, min(caret, page.lines.joined(separator: "\n").utf16.count))
+    #expect(await commands.undo() == .undone)
+    #expect(page.lines == lines)
+  }
+}
+
 @Test @MainActor func undoKeepsWhatWasTypedAfterTheWord() async {
   let page = ChromePage([["first"], [raw]])
   page.placeCaret(1)
