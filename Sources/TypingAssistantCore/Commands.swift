@@ -1593,17 +1593,29 @@ extension TextAccess {
     return await restore(context, repeating: nil)
   }
 
-  private func restore(_ context: TextContext, repeating action: RepeatAction?) async
-    -> CommandStatus
-  {
-    guard let undo, !undo.restoring else { return .noUndo }
+  /// The notice and the command must agree about what a terminal can undo or redo.
+  package var canOfferRestore: Bool {
+    guard let undo, !undo.restoring else { return false }
+    return (try? restoreText(undo)) != nil
+  }
+
+  private func restoreText(_ undo: UndoRecord) throws(CommandStatus) -> FieldText {
     guard !field.isTerminal || Command.countableInTerminal(undo.after.text) else {
-      return .terminalMarks
+      throw .terminalMarks
     }
     // A terminal prompt is one line, so a break at the edge of the old text stays behind.
     let original =
       field.isTerminal ? undo.before.trimmingCharacters(in: .newlines) : undo.before
-    guard let before = FieldText(original, for: field) else { return .failed }
+    guard let before = FieldText(original, for: field) else { throw .failed }
+    return before
+  }
+
+  private func restore(_ context: TextContext, repeating action: RepeatAction?) async
+    -> CommandStatus
+  {
+    guard let undo, !undo.restoring else { return .noUndo }
+    let before: FieldText
+    do { before = try restoreText(undo) } catch { return error }
     let lifetime = undoLifetime
     let token = generation
     guard let count = verifiedUndoCount(undo, at: context.selection), lifetime == undoLifetime
@@ -1620,7 +1632,7 @@ extension TextAccess {
       action == nil
       ? .bestEffort(
         Self.selectionAfterUndo(
-          context.selection, result: undo.after.range, restored: original.utf16.count))
+          context.selection, result: undo.after.range, restored: before.string.utf16.count))
       : .endOfResult
     let selection = RestoreSelection(context)
     let source = TextSnapshot(context: context, range: undo.after.range, text: undo.after.text)

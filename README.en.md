@@ -27,6 +27,7 @@ Pim fixes the last word, or the whole sentence if all of it was typed on the wro
 To choose the part yourself, select it first and then press the shortcut.
 
 If the result is not what you wanted, press ⇧⌫ again before typing anything else and the original comes back.
+In Terminal, Pim cannot undo a correction that contains combining marks, such as `สวัสดี`, because it could delete more than the word.
 If you have already typed on, press ⌃⌥⌘6 instead. Both work for 60 seconds, and in some apps neither can ([rough edges](#rough-edges)).
 
 Be careful pressing it when the text was already right: Pim converts the last word to the other keyboard. Pressing it again brings the word back.

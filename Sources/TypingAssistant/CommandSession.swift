@@ -569,6 +569,10 @@ import TypingAssistantCore
 
   private func announceReplacement(by action: ShortcutAction, anchor: AIResultAnchor?) {
     guard showsNotice(action) else { return }
+    guard commands.canOfferRestore else {
+      showNotice(CommandStatus.replaced.message, .done, anchor: anchor)
+      return
+    }
     showNotice(
       S.confirmation(CommandStatus.replaced.message, S.undoHint, Preferences.shortcut(.undo)),
       .undoable, anchor: anchor)
@@ -1078,10 +1082,10 @@ import TypingAssistantCore
         let extended = usedMethod != .standard && commands.replacedBeyondLastWordSpan
         if regularNotices && !retyped && (action != .layout || extended || result == .undone) {
           let shortcut = Preferences.shortcut(commands.canRepeatLayout ? .layout : .undo)
-          if result == .replaced {
+          if result == .replaced, commands.canOfferRestore || compatibility.hasSelectionUndo {
             showNotice(
               S.confirmation(result.message, S.undoHint, shortcut), .undoable, anchor: anchor)
-          } else if commands.canRepeatLayout {
+          } else if result == .undone, commands.canRepeatLayout, commands.canOfferRestore {
             showNotice(S.confirmation(result.message, S.redoHint, shortcut), .done, anchor: anchor)
           } else {
             showNotice(result.message, .done, anchor: anchor)

@@ -1559,6 +1559,7 @@ func undoNeverPressesReturnAtATerminalPrompt(
   h.field.selectText(original)
   await h.perform(.rewrite)
   #expect(h.text == "echo two")
+  #expect(h.session.showsUndoNotice == (status == .undone))
   await h.perform(.undo)
   #expect(h.text == text)
   #expect(h.statuses.last == status.message)
@@ -6809,4 +6810,16 @@ func repeatingAnAIShortcutLeavesProtectedCopiesAlone(mark: String) async {
   #expect(h.notice == S.protectedCopy.s && h.events.last?.status == "blocked")
   h.session.copyAIResult()
   #expect(h.copiedResult == "คำแปล")
+}
+
+@Test @MainActor func aTerminalDoesNotOfferAnUndoItCannotPerform() async {
+  let h = SessionHarness("pim% l;ylfu8iy[ ;yoouhwxwsoc]h;")
+  defer { h.close() }
+  h.useWritableTerminal()
+  await h.perform(.layout)
+  #expect(h.text == "pim% สวัสดีครับ วันนี้ไปไหนแล้ว")
+  #expect(h.notice == CommandStatus.replaced.message)
+  await h.perform(.undo)
+  #expect(h.notice == CommandStatus.terminalMarks.message)
+  #expect(h.text == "pim% สวัสดีครับ วันนี้ไปไหนแล้ว")
 }
