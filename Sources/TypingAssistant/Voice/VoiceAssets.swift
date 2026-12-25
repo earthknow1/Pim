@@ -40,6 +40,16 @@ enum VoiceAssetStatus: Sendable, Equatable {
   /// The pinned addresses, one for each file.
   static var sources: [URL] { manifest.map { source.appending(path: $0.name) } }
 
+  private static func root(in models: URL) -> URL { models.appending(path: "Voice/Lomasub") }
+
+  /// The folders of all versions, also of those that an earlier Pim loaded. They are put together
+  /// by name, because a listing of URLs hides a link on the way.
+  static func folders(in models: URL) -> [URL] {
+    let root = root(in: models)
+    let names = try? FileManager.default.contentsOfDirectory(atPath: root.path)
+    return (names ?? []).map { root.appending(path: $0) }
+  }
+
   private let directory: URL
   private let source: URL
   private let files: [VoiceAsset]
@@ -100,7 +110,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
   }
 
   init(
-    directory: URL = LocalModelStore.defaultDirectory.appending(path: "Voice/Lomasub/\(revision)"),
+    directory: URL = root(in: LocalModelStore.defaultDirectory).appending(path: revision),
     files: [VoiceAsset] = manifest, source: URL = source,
     fetch: @escaping Fetch = { try await $0.run { _ in } },
     trash: @escaping (URL) throws -> Void = {

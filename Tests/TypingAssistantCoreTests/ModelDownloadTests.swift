@@ -562,6 +562,37 @@ func aFileWithASecondNameIsNotWrittenThrough(begunByPim: Bool) async throws {
   }
 }
 
+/// A copy that the user made is not Pim's to remove, and neither is a file behind a link.
+@Test @MainActor func theCleanUpLooksOnlyWherePimKeepsItsDownloads() async throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let models = root.appending(path: "models")
+  let voice = models.appending(path: "Voice/Lomasub")
+  let removed = [models, voice.appending(path: "old")]
+  let kept = [
+    models.appending(path: "backup"), voice.appending(path: "old/backup"),
+    root.appending(path: "elsewhere/Lomasub/old"),
+  ]
+  let linked = root.appending(path: "linked")
+  for folder in removed + kept + [linked] {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  }
+  try body.write(to: partialFile(models))
+  try markAsBegun(partialFile(models), url: URL(string: "http://127.0.0.1/old.gguf")!)
+  for folder in [removed[1]] + kept {
+    try FileManager.default.copyItem(at: partialFile(models), to: partialFile(folder))
+  }
+  try FileManager.default.createSymbolicLink(
+    at: voice.appending(path: "linked"), withDestinationURL: kept[2])
+  try FileManager.default.createSymbolicLink(
+    at: linked.appending(path: "Voice"), withDestinationURL: root.appending(path: "elsewhere"))
+  for folder in [models, linked] {
+    await LocalModelStore(directory: folder).removeUnusedDownloads()
+  }
+  #expect(removed.filter { ModelFileStamp(partialFile($0)) != nil } == [])
+  #expect(kept.filter { ModelFileStamp(partialFile($0)) == nil } == [])
+}
+
 /// Hugging Face sends every request on to another host, with a link that expires and a tag of its own.
 @Test @MainActor func aRedirectKeepsThePlaceInTheModelFile() async throws {
   let storage = try await DownloadServer { index, request in

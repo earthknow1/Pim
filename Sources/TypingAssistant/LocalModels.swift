@@ -443,8 +443,10 @@ struct LocalModel: Equatable, Sendable {
   /// Only auto-clean reproducible downloads. Imported packs have no download URL.
   func removeUnusedDownloads() async {
     if hasModelDirectory {
-      ModelDownload.removeStale(
-        in: directory, wanted: LocalModel.catalog.map(\.url) + VoiceAssets.sources)
+      let wanted = LocalModel.catalog.map(\.url) + VoiceAssets.sources
+      for folder in [directory] + VoiceAssets.folders(in: directory) {
+        ModelDownload.removeStale(in: folder, wanted: wanted)
+      }
     }
     await removeUnused { isSavedForCustom($0) }
   }

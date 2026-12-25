@@ -102,11 +102,14 @@ struct ModelDownload: Sendable {
     try trash(partial)
   }
 
-  /// A partial file for a version that Pim no longer offers can never be finished.
-  static func removeStale(in root: URL, wanted: [URL]) {
+  /// A partial file for a version that Pim no longer offers can never be finished. Only the folder
+  /// itself counts: what lies deeper is a copy of the user, and a link leads somewhere else.
+  static func removeStale(in folder: URL, wanted: [URL]) {
+    guard ModelFileStamp.safeDirectory(folder) else { return }
     let wanted = Set(wanted.map(\.absoluteString))
-    let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
-    while let file = files?.nextObject() as? URL {
+    let files = try? FileManager.default.contentsOfDirectory(
+      at: folder, includingPropertiesForKeys: nil)
+    for file in files ?? [] {
       guard file.lastPathComponent.hasPrefix(prefix), tag(of: file) != nil,
         let lock = try? lock(file)
       else { continue }
