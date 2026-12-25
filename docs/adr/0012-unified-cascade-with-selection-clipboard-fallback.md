@@ -26,3 +26,10 @@ Selection Clipboard Fallback ต้อง snapshot pasteboard type (UTI) ทุ�
 
 event tap ของ `InputMonitor` ย้ายไปรันบน background `Thread` ระดับ `.userInteractive` แยกจาก main run loop โดยอ่านเฉพาะ state snapshot ที่ล็อกด้วย `OSAllocatedUnfairLock` และไม่เรียก AX IPC หรือ AppKit ใน callback.
 การตั้งค่า Caps Lock no-delay (`hidutil`) เปลี่ยนค่าเริ่มต้นเป็นเปิดไว้ ทำงานแบบ asynchronous และสมัครฟังการตื่นจาก sleep กับการต่อคีย์บอร์ด HID เพื่อบังคับใช้ค่าใหม่อัตโนมัติ.
+
+## เพิ่มเติม 2026-12-25: ไม่แก้ผิดที่
+
+- `KeyboardFocus` ถามระบบว่าแอปไหนรับคีย์บอร์ดอยู่ ทุกครั้งที่เลือกช่องและอีกครั้งก่อนเขียน เพราะ macOS ยังบอกชื่อแอปข้างหลังเมื่อ Spotlight เปิดอยู่ ถ้าไม่มีคำตอบ ตอบช้า หรือเป็น process ลูกของแอปหน้า ให้ถือว่าแอปหน้ารับคีย์บอร์ดตามเดิม
+- การพิมพ์ทำให้ Selection หายไป จึงไม่ส่ง `⌘C` ถ้าสิ่งล่าสุดที่ผู้ใช้ทำคือพิมพ์ ยกเว้น terminal ที่ชั้นที่ 4 ใช้ได้
+- ข้อความที่คัดลอกมาอาจเป็นทั้งบรรทัดที่ editor คัดลอกเองเมื่อไม่มี Selection จึงไม่วางเมื่อ Zed หรือ editor ของ VS Code บอกไว้ในคลิปบอร์ด หรือเมื่อได้หนึ่งบรรทัดพร้อมตัวขึ้นบรรทัดใหม่โดยช่องไม่ได้รายงาน Selection
+- ใน terminal ที่อ่านเคอร์เซอร์ได้ ไม่แก้คำไทยที่มีสระบนล่างหรือวรรณยุกต์ ตามข้อจำกัดเดียวกับ [ADR 0009](0009-retype-the-typing-run-without-readback.md) และไม่แปลง prompt เปล่า
