@@ -1122,6 +1122,8 @@ func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool, closes: Bool) async
   #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: true))
   #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, behindPanel: true))
   #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: false))
+  #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, isSilent: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, isSilent: true))
 }
 
 /// macOS can be slow to name the focused app. A letter typed meanwhile would replace the source.

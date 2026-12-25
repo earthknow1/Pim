@@ -412,6 +412,7 @@ struct TextReplacement {
 
   public var isTerminal: Bool { Self.isTerminal(pid: pid) }
   public var keyboardIsElsewhere: Bool { KeyboardFocus.isElsewhere }
+  public var isSilent: Bool { FocusedElement.isCommandCoolingDown(pid: pid) }
 
   /// Inspects focus and capability once. Only commands may test the source with a text read.
   public func inspectForCommand(selectionOnly: Bool = false, captureContext: Bool = false) -> (
@@ -550,7 +551,9 @@ struct TextReplacement {
       // open or close between the two questions, so either answer counts.
       let wasBehindPanel: Bool = if case .behindPanel = probed { true } else { false }
       let behindPanel = sameUnprotectedApp && (wasBehindPanel || KeyboardFocus.isElsewhere)
-      if Self.shouldForgetFocus(sameUnprotectedApp: sameUnprotectedApp, behindPanel: behindPanel) {
+      if Self.shouldForgetFocus(
+        sameUnprotectedApp: sameUnprotectedApp, behindPanel: behindPanel, isSilent: isSilent)
+      {
         // A synchronous focus notification would cancel the command before it can fall back.
         forget()
       }
@@ -585,8 +588,10 @@ struct TextReplacement {
     return TextContext(origin: origin, selection: selection)
   }
 
-  static func shouldForgetFocus(sameUnprotectedApp: Bool, behindPanel: Bool = false) -> Bool {
-    !sameUnprotectedApp || !(behindPanel || FocusedElement.timedOutInCurrentBudget)
+  static func shouldForgetFocus(
+    sameUnprotectedApp: Bool, behindPanel: Bool = false, isSilent: Bool = false
+  ) -> Bool {
+    !sameUnprotectedApp || !(behindPanel || isSilent || FocusedElement.timedOutInCurrentBudget)
   }
 
   private func cacheDOMIdentity(_ element: AXUIElement) {

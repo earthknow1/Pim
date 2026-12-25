@@ -325,6 +325,9 @@ public struct TextReadObserver {
   var isTerminal: Bool { get }
   /// Whether a panel of another app hides the field for now.
   var keyboardIsElsewhere: Bool { get }
+  /// Whether Pim asks nothing for a moment, because the app of the field did not answer. A read
+  /// that fails now says nothing about the text.
+  var isSilent: Bool { get }
   var keyboardID: String { get }
   /// Let an active write validate the context already queried by the adapter.
   func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String?
@@ -513,6 +516,7 @@ enum ReplacementReadback {
 
 extension TextAccess {
   public var keyboardIsElsewhere: Bool { false }
+  public var isSilent: Bool { false }
   public func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? { nil }
   public func refusal(toPasteOver context: TextContext) -> CommandStatus? { nil }
   public func keepsLine(_ context: TextContext) async -> Bool { true }

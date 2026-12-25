@@ -43,6 +43,11 @@ import Testing
   /// How many times Pim still asks before the page has time again. Nil for as long as it is set.
   var slowChecks: Int? = 0
   private(set) var questions = 0
+  enum Moment { case beforeWrite, inCheck, afterWrite }
+  /// When the page falls silent in the next write, and for how long.
+  var silence: (moment: Moment, length: Duration)?
+  private(set) var silentUntil = ContinuousClock.now
+  var isSilent: Bool { .now < silentUntil }
   enum MarkerSetter { case works, refuses, doesNothing }
   var markerSetter = MarkerSetter.works
   var refusesKeys = false
@@ -283,6 +288,7 @@ import Testing
   // MARK: Text access, with the writers that the app has
 
   var context: TextContext? {
+    guard !isSilent else { return nil }
     let (from, to) = (index(start), index(end))
     return TextContext(origin: origin, selection: NSRange(location: from, length: to - from))
   }
@@ -325,10 +331,20 @@ import Testing
     return true
   }
 
+  func fallSilent(for length: Duration) { silentUntil = .now + length }
+
+  private func fallSilent(at moment: Moment) -> Bool {
+    guard let silence, silence.moment == moment else { return false }
+    self.silence = nil
+    fallSilent(for: silence.length)
+    return true
+  }
+
   private func writer(
     for snapshot: TextSnapshot, with text: String, within limit: Duration = WebLine.timeLimit
   ) -> WebLine.Writer {
     if let refusal { return .refused(refusal) }
+    if fallSilent(at: .inCheck) { return .refused(.noFieldAnswer) }
     guard checksLines else { return .any }
     let start = ContinuousClock.now
     questions = 0
@@ -383,6 +399,7 @@ import Testing
     evidence: ReplacementEvidence, mayBegin: @MainActor (NSRange) -> Bool
   ) async -> WriteResult {
     let text = text.string
+    _ = fallSilent(at: .beforeWrite)
     guard evidence.confirm(matches(snapshot)) else { return .notStarted }
     // The same order as in `AccessibilityText.replace`.
     let (writer, change) = plan(for: snapshot, with: text)
@@ -437,6 +454,7 @@ import Testing
         self.type(text)
         // Chrome leaves the result selected.
         self.start = start
+        _ = self.fallSilent(at: .afterWrite)
         return (.success, true)
       },
       readback: { range, text, caret in
@@ -1115,6 +1133,125 @@ func aDictationThatHasToStopKeepsItsUndo(isSlow: Bool) async throws {
   (page.slowChecks, page.refusal) = (0, nil)
   #expect(await voice.undo())
   #expect(page.lines == ["note "])
+}
+
+/// After a question that hangs, Pim asks the whole app nothing for two seconds, so it cannot read
+/// the field either.
+@Test(arguments: [ChromePage.Moment.beforeWrite, .inCheck], [false, true]) @MainActor
+func aPageThatFallsSilentDoesNotEndDictation(moment: ChromePage.Moment, isLast: Bool) async throws {
+  for page in [ChromePage(textBox: "note "), ChromePage([["first"], ["note "]])] {
+    page.isForDictation = true
+    page.placeCaret(page.lines.count - 1)
+    let before = page.lines
+    let voice = VoiceSession(field: page)
+    let id = try #require(voice.begin(engine: .apple))
+    await voice.receive(.partial("ลอง"), for: id)
+    if !isLast { page.silence = (moment, .milliseconds(250)) }
+    await voice.receive(.partial("ลองดู"), for: id)
+    #expect(voice.isActive && voice.failure == nil)
+    if isLast { page.silence = (moment, .milliseconds(250)) }
+    await voice.receive(.final("ลองดูนะ"), for: id)
+    #expect(page.lines == before.dropLast() + ["note ลองดูนะ"])
+    #expect(!voice.isActive && voice.failure == nil)
+    #expect(await voice.undo())
+    #expect(page.lines == before)
+  }
+}
+
+@Test(arguments: [ChromePage.Moment.beforeWrite, .inCheck]) @MainActor
+func aPageThatStaysSilentKeepsTheUndo(moment: ChromePage.Moment) async throws {
+  let page = ChromePage(textBox: "note ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let voice = VoiceSession(field: page, patience: .milliseconds(150))
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("ลอง"), for: id)
+  page.silence = (moment, .milliseconds(600))
+  await voice.receive(.final("ลองดู"), for: id)
+  #expect(!voice.isActive && voice.failure == .fieldStoppedAnswering)
+  // Nothing says that the text has changed, so an Undo that comes too early is not the last one.
+  #expect(voice.canUndo)
+  #expect(await !voice.undo())
+  try await Task.sleep(until: page.silentUntil, clock: .continuous)
+  #expect(page.lines == ["note ลอง"])
+  #expect(await voice.undo())
+  #expect(page.lines == ["note "])
+}
+
+/// No answer says nothing about the focus. A field with a new identity would end the dictation.
+@Test(
+  .enabled(if: NSWorkspace.shared.frontmostApplication != nil && !IsSecureEventInputEnabled()))
+@MainActor func theAppKeepsAFieldThatFallsSilent() throws {
+  let app = try #require(NSWorkspace.shared.frontmostApplication)
+  let pid = app.processIdentifier
+  defer { FocusedElement.clearCache(for: pid) }
+  let target = AccessibilityText.Field(
+    element: silentField(in: .init()).element, app: app, role: kAXTextAreaRole, secure: false,
+    enabled: true, selection: silentSelection)
+  let access = ControlAccessCheck(
+    trusted: { true }, trustedForAllApps: { true }, mayPostEvents: { true })
+  try ControlAccess.$check.withValue(access) {
+    let field = AccessibilityText()
+    @MainActor func context() -> TextContext? {
+      FocusedElement.withInputBudget { field.context(after: .editable(target, silentSelection)) }
+    }
+    let before = try #require(context())
+    #expect(!field.isSilent)
+    _ = FocusedElement.withTimeoutThresholds(command: .zero, input: .zero) {
+      FocusedElement.query(AXUIElementCreateApplication(pid)) { .cannotComplete }
+    }
+    #expect(field.isSilent)
+    #expect(field.context(after: .none) == nil)
+    #expect(field.isSilent)
+    FocusedElement.clearCache(for: pid)
+    #expect(!field.isSilent)
+    #expect(context() == before)
+  }
+}
+
+/// The words went out, and the page falls silent before Pim sees them.
+@Test @MainActor func aPageThatFallsSilentAfterAWriteIsNamed() async throws {
+  let page = ChromePage(textBox: "note ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let voice = VoiceSession(field: page)
+  let id = try #require(voice.begin(engine: .apple))
+  page.silence = (.afterWrite, .seconds(1))
+  await voice.receive(.partial("ลอง"), for: id)
+  #expect(!voice.isActive && voice.failure == .fieldStoppedAnswering)
+  #expect(page.lines == ["note ลอง"])
+}
+
+@Test @MainActor func speechAfterAnEditWaitsForASilentPage() async throws {
+  let page = ChromePage(textBox: "note ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let voice = VoiceSession(field: page)
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("ลอง"), for: id)
+  page.type("!")
+  page.fallSilent(for: .milliseconds(250))
+  voice.followCaret()
+  #expect(voice.isActive)
+  await voice.receive(.final("ดู"), for: id)
+  #expect(page.lines == ["note ลอง!ดู"] && voice.failure == nil)
+}
+
+/// Keys that cannot go out end the dictation, not its Undo.
+@Test @MainActor func aWriteThatDoesNotStartKeepsTheUndo() async throws {
+  let page = ChromePage([["first"], ["note "]])
+  page.isForDictation = true
+  page.placeCaret(1)
+  let voice = VoiceSession(field: page)
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("ลอง"), for: id)
+  page.refusesKeys = true
+  await voice.receive(.final("ลองดู"), for: id)
+  #expect(!voice.isActive && voice.failure == nil)
+  #expect(page.lines == ["first", "note ลอง"])
+  page.refusesKeys = false
+  #expect(await voice.undo())
+  #expect(page.lines == ["first", "note "])
 }
 
 @Test @MainActor func onlyChromiumIsAsked() {
