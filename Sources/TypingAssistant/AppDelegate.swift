@@ -273,6 +273,9 @@ import notify
       guard let self else { return }
       input.awaitsRegion = waits
       if waits {
+        // A menu command that VoiceOver or Voice Control presses sends no key, and the suggestion
+        // line must not end up in the picture.
+        input.note(.interruption)
         updateEscapeCapture()
         sayWithoutWindow(Announcement.capture(copying: screenshot.destination.copiesText))
       } else {

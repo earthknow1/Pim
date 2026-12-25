@@ -355,8 +355,8 @@ struct PermissionSetupView: View {
         "Pim asks for the microphone and Screen Recording when you first use them."
       ).s
       : Localized(
-        "Pim แก้ข้อความบน Mac เครื่องนี้ ไม่ส่งออกไปไหน และไม่บันทึกสิ่งที่คุณพิมพ์",
-        "Pim fixes text on this Mac. It never sends or saves what you type."
+        "Pim แก้ข้อความบน Mac เครื่องนี้ ไม่ส่งออกไปไหน และไม่บันทึกสิ่งที่คุณพิมพ์ เว้นแต่คุณอนุญาตเอง",
+        "Pim fixes text on this Mac. It never sends what you type, and saves it only if you say so."
       ).s
   }
 

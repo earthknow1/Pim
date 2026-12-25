@@ -600,6 +600,12 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
     },
     { _ = monitor.handle(.tapDisabledByTimeout, click) },
     { monitor.activateApp(enabled: true, bundle: "another.app") },
+    // Return belongs to a screen capture.
+    {
+      monitor.awaitsRegion = true
+      press(36)
+      monitor.awaitsRegion = false
+    },
   ]
   monitor.note(.interruption)
   for (index, end) in ends.enumerated() {

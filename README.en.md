@@ -116,7 +116,8 @@ Pim sees the keys you press in every app where it is on. It has to wait for its 
 
 - **It remembers only what you typed since the last space.** Thai has no spaces between words, so that can be a whole sentence. It stays in memory and is dropped when you start a new word, click, switch app, or type nothing for 60 seconds.
 - **It reads the text field when you ask it to:** only the current line before the insertion point, up to 512 characters, or only what you selected. With Auto-fix on, it reads each time you pause, to see whether a word is finished.
-- **It does not save your text to a file**, except words you add yourself to the exception list or the glossary.
+- **It does not save your text to a file**, except words you add yourself to the exception list or the glossary, and words you allow Labs to keep.
+- **Labs remembers and reads more than this.** It is off until you turn it on. See [Labs](PRIVACY.en.md#labs).
 - **It does not send your text or your usage anywhere.** Pim itself goes online only when you click to download an optional model. macOS may fetch Apple's language files, and Apple may record which app asked for which languages, but not the text.
 - **It keeps usage counts and a diagnostic log on your Mac:** which command, in which app, when, and whether it worked. There is no text in them. The log is kept for 30 days, and you can turn it off in Settings. The counts stay until you clear them.
 - **Password fields:** Pim stops when macOS says a field is for a password. If an app does not tell macOS, Pim cannot tell either.

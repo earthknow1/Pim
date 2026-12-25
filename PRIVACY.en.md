@@ -34,6 +34,7 @@ To check a password field in a website or app you use, click in it and look at t
 
 **What Pim cannot protect** is a password typed where the app has not told macOS that it is secret, for example a field that shows the password, or some terminal programs.
 To Pim that looks like ordinary typing. Like any other text it can stay in memory until you start a new word or type nothing for 60 seconds, but Pim does not save it to a file or send it anywhere.
+With [Labs](#labs) on, it can stay across words until one of the moments named there, and Pim writes a word to a file only if you press Wrong on it and have agreed to keep such words.
 If you often use an app like that, turn Pim off for it from the P menu.
 
 ## Clipboard

@@ -955,7 +955,7 @@ import os
       && flags.intersection(Shortcut.modifierMask).isEmpty:
       break
     case .invalidate where type != .scrollWheel: return .interruption
-    case .action: return .interruption
+    case .action, .captureWindow: return .interruption
     default: return nil
     }
     // Globe shortcuts type nothing. What another program posts, nobody typed, and it can be a whole

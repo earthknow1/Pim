@@ -17,6 +17,14 @@ import TypingAssistantCore
     case closedField
     case silentField
     case listening, nothingWrong, shown
+
+    /// How it went in a field, and not how far Labs is on its way to one.
+    var isAboutAField: Bool {
+      switch self {
+      case .off, .loading, .noEngine, .noLayouts, .waiting: false
+      case .closedField, .silentField, .listening, .nothingWrong, .shown: true
+      }
+    }
   }
 
   enum Event: Int { case shown, right, wrong }

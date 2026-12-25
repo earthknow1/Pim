@@ -1,9 +1,9 @@
 {
   "source": "Sources/TypingAssistantCore/KeyHistory.swift",
-  "boundary": "From a key in the event tap to the questions rebuilt at the next rest. Pim hands over no key table and opens no field, so no key is noted and no question leaves this file yet.",
-  "noLogReason": "The switch is off and no command reaches the history. A line for each key or rest would also say when and how much somebody types, so the change that switches it on may only record that it is on.",
+  "boundary": "From a key in the event tap to the questions rebuilt at the next rest. Pim hands over a key table and opens a field only while the Labs switch is on, see labs-suggestions.json.",
+  "noLogReason": "Labs uses the history without a command. A line for each key or rest would say when and how much somebody types, so Settings only shows that the switch is on.",
   "metadata": [],
-  "privacy": "At most 1,024 keys of the text being typed, in memory only. They are forgotten after a click, a shortcut, another app, Pause, keys that a program sends, or a minute, and never noted in a closed field or during Secure Input. A write through Accessibility sends no key, so the change that switches this on has to report each one. The file imports nothing, so it cannot reach a disk, a log or the network, and printing a value shows only its name.",
+  "privacy": "At most 1,024 keys of the text being typed, in memory only. They are forgotten after a click, a shortcut, another app, Pause, keys that a program sends, or a minute, and never noted in a closed field or during Secure Input. A write through Accessibility sends no key, so Labs compares the history with the field at each rest. The file imports nothing, so it cannot reach a disk, a log or the network, and printing a value shows only its name.",
   "test": "Tests/TypingAssistantCoreTests/KeyHistoryTests.swift#keyHistoryLeavesNoTrace",
   "verification": "Type invented sentences in both layouts key by key and compare the engine's answers at each rest with those of live watching. Then print a filled history, a batch, its replay and a question, search the source for ways out, and check that no letter is left in the memory of the history after forgetting."
 }

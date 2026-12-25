@@ -268,6 +268,23 @@ import os
     #expect(!FileManager.default.fileExists(atPath: desk.folder.path))
   }
 
+  @Test func theLastResultStaysReadableInSettings() async throws {
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    await desk.turnOn()
+    await desk.typeWrongWord()
+    #expect(desk.record.status == .shown)
+    // The click into Settings, and then Pim itself is in front.
+    desk.front = nil
+    Self.happen("click", at: desk)
+    Self.happen("own app", at: desk)
+    #expect(await desk.wait { desk.display.content == nil })
+    await desk.settle()
+    #expect(desk.record.status == .shown)
+    Self.happen("lock", at: desk)
+    #expect(await desk.wait { desk.record.status == .waiting })
+  }
+
   @Test func comesBackAfterTheScreenIsUnlocked() async throws {
     let desk = PretendDesk()
     defer { desk.clear() }

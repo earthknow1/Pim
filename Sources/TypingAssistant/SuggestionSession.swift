@@ -325,7 +325,8 @@ import TypingAssistantCore
   /// The app needs a moment to move the caret or the focus. Several clicks and keys share one look.
   private func lookSoon() {
     look?.cancel()
-    record.status = .waiting
+    // A click into Settings ends the suggestion too, and there somebody reads how it went.
+    if !away.isEmpty || input.suspended || !record.status.isAboutAField { record.status = .waiting }
     guard input.keyHistory.withLock({ $0 != nil }) else { return }
     look = Task { [weak self, parts] in
       for delay in [0.1, 1, 1, 1] {

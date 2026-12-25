@@ -211,8 +211,8 @@ enum S {
     "Fixes a word after you press Space and pause briefly. When this is off, the shortcut still works."
   )
   static let autoFixDetail = Localized(
-    "Pim ตรวจคำบน Mac และไม่บันทึกสิ่งที่พิมพ์ลงเครื่อง จำไว้ชั่วคราวเพื่อแก้และคืนข้อความ แล้วลืมภายใน 60 วินาทีหลังหยุดพิมพ์ ใช้ได้แม้ปิด AI",
-    "Pim checks words on this Mac and doesn’t save what you type. It keeps recent typing in memory to fix and undo, and forgets it within 60 seconds after you stop. Works with AI off."
+    "การแก้อัตโนมัติตรวจคำบน Mac และไม่บันทึกสิ่งที่พิมพ์ลงเครื่อง จำไว้ชั่วคราวเพื่อแก้และคืนข้อความ แล้วลืมภายใน 60 วินาทีหลังหยุดพิมพ์ ใช้ได้แม้ปิด AI",
+    "Auto-fix checks words on this Mac and doesn’t save what you type. It keeps recent typing in memory to fix and undo, and forgets it within 60 seconds after you stop. Works with AI off."
   )
 
   static let aiEnabled = Localized("เปิดใช้คำสั่ง AI", "Enable AI commands")
