@@ -23,6 +23,7 @@ CORE_SOURCE = "Sources/TypingAssistantCore/Resources"
 CORE_FILES = (
     "en_words.txt", "layout-english.lm", "layout-thai.lm", "Langslip/langslip.js",
     "DATA-NOTICE.md", "RightType-LICENSE.txt", "Langslip/LICENSE.txt", "Langslip/NOTICE.md",
+    "LayoutEngine/engine.bin", "LayoutEngine/NOTICE.txt",
 )
 # Copied by the build scripts. MLX is only in the build for Apple silicon.
 LICENCES = ("Rust-COPYRIGHT-library.html", "llama.cpp-LICENSE.txt", "llama.cpp-jsonhpp-LICENSE.txt")

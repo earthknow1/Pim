@@ -2,10 +2,10 @@
 use std::{ptr, slice, str};
 use typing_assistant_core::{ffi::View, layout_engine_ffi::*};
 
-const DATA: &str = concat!(
+const DATA: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/Sources/TypingAssistantCore/Resources/LayoutEngine/engine.bin"
-);
+));
 const PIECES: [&str; 30] = [
     "l;ylfu",
     "สวัสดี",
@@ -62,7 +62,7 @@ impl Random {
 
 #[test]
 fn random_questions_never_harm_the_c_interface() {
-    let data = std::fs::read(DATA).unwrap();
+    let data = DATA.to_vec();
     // SAFETY: the view borrows live memory.
     let engine = Shared(unsafe { ta_layout_engine_new(view(&data)) });
     assert!(!engine.0.is_null());

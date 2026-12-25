@@ -187,7 +187,7 @@ let onlyHere: [OnlyHere] = [
       "Data(contentsOf:", "NSData(contentsOf:", "String(contentsOf:", "NSImage(contentsOf:",
       "XMLParser(contentsOf:", "NSImage(byReferencing:", "URL.lines", ".resourceBytes",
     ],
-    files: ["RustBridge.swift", "SmartFix.swift"],
+    files: ["LayoutEngine.swift", "RustBridge.swift", "SmartFix.swift"],
     instead: "Take the bytes as a parameter. With a web address this call goes online."),
   OnlyHere(
     names: [
@@ -256,7 +256,8 @@ let onlyHere: [OnlyHere] = [
   OnlyHere(
     names: ["@unchecked"],
     files: [
-      "InputMonitor.swift", "ModelDownload.swift", "RustBridge.swift", "VoiceCapture.swift",
+      "InputMonitor.swift", "LayoutEngine.swift", "ModelDownload.swift", "RustBridge.swift",
+      "VoiceCapture.swift",
     ],
     instead: "Use an actor, @MainActor or a lock that owns the value, so the compiler can check it."
   ),
