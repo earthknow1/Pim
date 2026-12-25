@@ -1476,7 +1476,7 @@ func aTerminalKeepsThaiWithMarks(line: String) async {
 }
 
 /// Nothing is typed yet, so the text before the cursor is the prompt itself.
-@Test(arguments: ["pim% ", "~ ❯ ", "$ "]) @MainActor
+@Test(arguments: ["pim% ", "~ ❯ ", "$ ", "pim%", "sh-3.2$", "root#", "C:>", "~ ❯"]) @MainActor
 func aTerminalKeepsItsEmptyPrompt(prompt: String) async {
   let h = SessionHarness(prompt)
   defer { h.close() }
@@ -1490,6 +1490,8 @@ func aTerminalKeepsItsEmptyPrompt(prompt: String) async {
   ("pim% I said l;ylfu", "pim% I said สวัสดี", false),
   ("pim% l;ylfu8iy[ ;yoouhwxwsoc]h;", "pim% สวัสดีครับ วันนี้ไปไหนแล้ว", false),
   ("pim% I said l;ylfu ", "pim% I said สวัสดี ", true),
+  ("pim% l;ylfu", "pim% สวัสดี", true),
+  ("pim% x]k;k>", "pim% ปลาวาฬ", true),
 ]) @MainActor
 func aTerminalStillConvertsEnglishText(line: String, result: String, typed: Bool) async {
   let h = SessionHarness(line)

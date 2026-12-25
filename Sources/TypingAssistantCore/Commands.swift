@@ -1403,8 +1403,11 @@ extension TextAccess {
         return unavailable()
       }
       guard check(window.snapshot.context), confirmSource() else { return .stale }
-      // A prompt ends in a space too. With nothing typed behind it, it is all there is to convert.
-      if field.isTerminal, !typedWord, window.snapshot.text.last?.isWhitespace == true {
+      // A prompt ends in a space or in one of these signs. With nothing typed behind it, it is all
+      // there is to convert.
+      if field.isTerminal, !typedWord, let last = window.snapshot.text.last,
+        last.isWhitespace || "%$#>❯".contains(last)
+      {
         return .nothingToConvert
       }
       guard
