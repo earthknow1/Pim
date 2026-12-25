@@ -13,6 +13,11 @@ public enum ControlAccess: Equatable, Sendable {
   /// Asks macOS each time. Apple calls the answer advisory and says that it can change at any time.
   public static var current: Self { check.answer }
   public static var isFull: Bool { current == .allApps }
+
+  public static func request() {
+    guard let prompt = ControlAccessCheck.constant("kAXTrustedCheckOptionPrompt") else { return }
+    _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+  }
 }
 
 public struct ControlAccessCheck: Sendable {
@@ -50,7 +55,7 @@ public struct ControlAccessCheck: Sendable {
     mayPostEvents: { CGPreflightPostEventAccess() })
 
   static func allAppsQuestion(
-    constant: (String) -> String? = constant
+    constant: (String) -> CFString? = constant
   ) -> (@Sendable () -> Bool)? {
     guard let target = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
       let allApps = constant("kAXTrustedCheckTargetAllApplications")
@@ -61,8 +66,11 @@ public struct ControlAccessCheck: Sendable {
 
   /// Looked up by name, so that Pim builds with an SDK from before macOS 27.3 and runs on older
   /// systems.
-  static func constant(_ name: String) -> String? {
+  static func constant(_ name: String) -> CFString? {
     let everyLoadedImage = UnsafeMutableRawPointer(bitPattern: -2)
-    return dlsym(everyLoadedImage, name)?.load(as: AnyObject?.self) as? String
+    guard let value = dlsym(everyLoadedImage, name)?.load(as: CFTypeRef?.self),
+      CFGetTypeID(value) == CFStringGetTypeID()
+    else { return nil }
+    return unsafeDowncast(value, to: CFString.self)
   }
 }

@@ -21,11 +21,24 @@ struct Localized {
 
 /// Shared strings. Copy used by a single view can live next to that view.
 enum S {
+  /// macOS 27.3 moved the permission to a page with another name and other steps. The Thai text
+  /// keeps Apple’s English names until the Thai ones are known.
+  @TaskLocal static var accessMoved: Bool = {
+    if #available(macOS 27.3, *) { true } else { false }
+  }()
+
   // Menu bar and status
   static let ready = Localized("พร้อมทำงาน", "Ready")
-  static let needsAccessibility = Localized(
-    "เปิดสิทธิ์การช่วยการเข้าถึงให้ Pim ในการตั้งค่าระบบ เพื่อใช้ปุ่มลัดและแก้ข้อความ",
-    "Allow Accessibility for Pim in System Settings to use shortcuts and edit text.")
+  static var needsAccessibility: Localized {
+    accessMoved
+      ? Localized(
+        "เพิ่ม Pim ใน System & App Protection Override ที่การตั้งค่าระบบ เพื่อใช้ปุ่มลัดและแก้ข้อความ",
+        "Add Pim to System & App Protection Override in System Settings to use shortcuts and edit text."
+      )
+      : Localized(
+        "เปิดสิทธิ์การช่วยการเข้าถึงให้ Pim ในการตั้งค่าระบบ เพื่อใช้ปุ่มลัดและแก้ข้อความ",
+        "Allow Accessibility for Pim in System Settings to use shortcuts and edit text.")
+  }
   /// Only macOS 27.3 and later can give access to single apps, so this uses its button names.
   static let someAppsOnly = Localized(
     "อนุญาต Pim ไว้แค่บางแอป ปุ่มลัดจึงใช้ไม่ได้ ในการตั้งค่าระบบ ให้ลบ Pim ด้วยปุ่ม − แล้วเพิ่มใหม่ โดยเลือก Override System Protections",
@@ -36,8 +49,12 @@ enum S {
   }
   static let pause = Localized("พัก Pim", "Pause Pim")
   static let resume = Localized("ใช้ Pim ต่อ", "Resume Pim")
-  static let openPermissionMenu = Localized(
-    "เปิดการตั้งค่าการช่วยการเข้าถึง…", "Open Accessibility Settings…")
+  static var openPermissionMenu: Localized {
+    accessMoved
+      ? Localized(
+        "เปิด System & App Protection Override…", "Open System & App Protection Override…")
+      : Localized("เปิดการตั้งค่าการช่วยการเข้าถึง…", "Open Accessibility Settings…")
+  }
   static let retry = Localized("ลองเริ่ม Pim อีกครั้ง", "Retry starting Pim")
   static let stopped = Localized(
     "Pim ยังรับปุ่มลัดไม่ได้ กด “ลองเริ่ม Pim อีกครั้ง” ในเมนู Pim",
@@ -223,10 +240,27 @@ enum S {
   static let loginFailed = Localized(
     "ตั้งค่าให้เปิด Pim เมื่อเข้าสู่ระบบไม่ได้ ตรวจว่า Pim อยู่ใน Applications แล้วลองอีกครั้ง",
     "Couldn’t set up Open at Login. Check that Pim is in Applications and try again.")
-  static let permissionGroup = Localized("การช่วยการเข้าถึง", "Accessibility")
-  static let permissionDetail = Localized(
-    "ใช้ปุ่มลัด อ่านและแก้ข้อความในแอปอื่น",
-    "Use shortcuts and read and edit text in other apps.")
+  static var permissionGroup: Localized {
+    accessMoved
+      ? Localized("System & App Protection Override", "System & App Protection Override")
+      : Localized("การช่วยการเข้าถึง", "Accessibility")
+  }
+  static var permissionDetail: Localized {
+    accessMoved
+      ? Localized(
+        "ให้ Pim ควบคุม Mac ได้ทั้งเครื่อง เห็นทุกปุ่มที่กดและข้อมูลในทุกแอป Pim ต้องใช้เพื่อรับปุ่มลัดและแก้ข้อความตรงที่คุณพิมพ์",
+        "Lets Pim control your whole Mac and see every key you press and the data in every app. Pim needs this to catch its shortcuts and fix text where you type."
+      )
+      : Localized(
+        "ใช้ปุ่มลัด อ่านและแก้ข้อความในแอปอื่น",
+        "Use shortcuts and read and edit text in other apps.")
+  }
+  static let addPim = Localized(
+    "กด + เลือก Pim แล้วกด Override System Protections",
+    "Click +, choose Pim, then click Override System Protections.")
+  static let addPimAgain = Localized(
+    "ลบ Pim ด้วยปุ่ม − แล้วเพิ่มใหม่ โดยเลือก Override System Protections",
+    "Remove Pim with −, then add it again and choose Override System Protections.")
   static let screenPermission = Localized("การบันทึกหน้าจอ", "Screen Recording")
   static let screenPermissionDetail = Localized(
     "แปลหรือคัดลอกข้อความเฉพาะบริเวณที่ลากเลือกบน Mac โดยไม่บันทึกภาพ",

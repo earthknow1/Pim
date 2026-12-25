@@ -506,7 +506,11 @@ struct SettingsView: View {
       permissionControls(
         id: "permission", granted: model.trusted, someApps: model.access == .someApps,
         requestTitle: S.openPermission.s,
-        manageLabel: Localized("จัดการสิทธิ์การช่วยการเข้าถึง", "Manage Accessibility permission").s,
+        manageLabel: S.accessMoved
+          ? Localized(
+            "จัดการ System & App Protection Override", "Manage System & App Protection Override"
+          ).s
+          : Localized("จัดการสิทธิ์การช่วยการเข้าถึง", "Manage Accessibility permission").s,
         action: model.openPermission)
     case .screenPermission:
       permissionControls(
@@ -736,10 +740,12 @@ struct SettingsView: View {
           Text(
             status == .someApps
               ? S.someAppsOnly.s
-              : Localized(
-                "เปิดใช้ Pim ในการตั้งค่าระบบ แล้วกลับมาที่นี่",
-                "Turn on Pim in System Settings, then return here."
-              ).s
+              : S.accessMoved
+                ? S.addPim.s
+                : Localized(
+                  "เปิดใช้ Pim ในการตั้งค่าระบบ แล้วกลับมาที่นี่",
+                  "Turn on Pim in System Settings, then return here."
+                ).s
           ).settingsDetail().accessibilityIdentifier("permission.steps")
           if model.awaitingPermission {
             Spacer(minLength: 0)

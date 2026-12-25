@@ -120,6 +120,7 @@ struct SettingsItem: Identifiable {
   var onEnable: () -> String = { "" }
   @ObservationIgnored var inputStatus: () -> (running: Bool, paused: Bool) = { (true, false) }
   @ObservationIgnored var readAccess: () -> ControlAccess = { ControlAccess.current }
+  @ObservationIgnored var requestAccess: () -> Void = { ControlAccess.request() }
   @ObservationIgnored var openSystemSettings: () -> Void = {
     NSWorkspace.shared.open(
       URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
@@ -697,7 +698,10 @@ struct SettingsItem: Identifiable {
   }
 
   func openPermission() {
-    awaitingPermission = readAccess() != .allApps
+    let access = readAccess()
+    awaitingPermission = access != .allApps
+    // From macOS 27.3 this shows no question. It lists Pim under Recently Requested.
+    if S.accessMoved, access == .missing { requestAccess() }
     openSystemSettings()
     if awaitingPermission { onPermissionGuide(.accessibility) }
   }
