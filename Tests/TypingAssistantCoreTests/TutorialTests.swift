@@ -186,7 +186,7 @@ import TypingAssistantCore
   let model = SettingsModel()
   var trusted = false
   var running = false
-  model.readAccess = { trusted }
+  model.readAccess = { trusted ? .allApps : .missing }
   model.inputStatus = { (running, false) }
   model.readScreenAccess = { false }
   model.openSystemSettings = { Issue.record("Unexpected Accessibility settings") }

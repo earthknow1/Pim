@@ -62,6 +62,7 @@ _Avoid_: การคัดลอกทั้งบรรทัดเมื่�
 
 **Accessibility permission**:
 สิทธิ์ macOS ที่จำเป็นสำหรับ Layout conversion และ AI commands ซึ่งทำงานกับข้อความในแอปอื่น.
+ตั้งแต่ macOS 27.3 หน้าตั้งค่าของสิทธิ์นี้ชื่อ System & App Protection Override และ Pim ต้องได้สิทธิ์กับทุกแอป (Override System Protections) ไม่ใช่แค่บางแอป (Choose Apps).
 เป็นคนละเรื่องกับการอนุญาตให้ประมวลผลโมเดลในเครื่อง.
 _Avoid_: สวิตช์ไม่ใช้ Clipboard, เปิดใช้การแปล, สิทธิ์เฉพาะวิธีไม่ใช้ Clipboard
 

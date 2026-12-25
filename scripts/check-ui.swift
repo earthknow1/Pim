@@ -126,12 +126,12 @@ let onlyHere: [OnlyHere] = [
   OnlyHere(
     names: [
       "AXIsProcessTrusted", "AXIsProcessTrustedWithOptions", "CGPreflightPostEventAccess",
-      ".processTrusted(",
     ],
-    files: [
-      "AccessibilityText.swift", "AppDelegate.swift", "CompatibilityController.swift",
-      "InputMonitor.swift", "SettingsModel.swift",
-    ],
+    files: ["ControlAccess.swift"],
+    instead: "Ask ControlAccess. A grant for some apps alone cannot run the keyboard listener."
+  ),
+  OnlyHere(
+    names: [".processTrusted("], files: ["CompatibilityController.swift"],
     instead: "Take the answer from the caller. Every part must hear when the permission goes away."
   ),
   OnlyHere(
@@ -261,7 +261,7 @@ let onlyHere: [OnlyHere] = [
     instead: "Use an actor, @MainActor or a lock that owns the value, so the compiler can check it."
   ),
   OnlyHere(
-    names: ["nonisolated(unsafe)"], files: ["RecognizedLine.swift"],
+    names: ["nonisolated(unsafe)"], files: ["ControlAccess.swift", "RecognizedLine.swift"],
     instead: "Use an actor, @MainActor or a lock that owns the value, so the compiler can check it."
   ),
   OnlyHere(

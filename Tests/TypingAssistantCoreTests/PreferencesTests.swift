@@ -1695,7 +1695,9 @@ func disabledTapStaysOffWithoutPermission(event: CGEventType, allowed: Bool) asy
   var stops = 0
   var canStart = false
   func recover(_ trigger: InputRecovery.Trigger, trusted: Bool) -> String? {
-    recovery.enable(monitor, on: trigger, trusted: trusted, running: running, bundle: nil) {
+    recovery.enable(
+      monitor, on: trigger, access: trusted ? .allApps : .missing, running: running, bundle: nil
+    ) {
       starts += 1
       running = canStart
       return running
@@ -1756,7 +1758,9 @@ func disabledTapStaysOffWithoutPermission(event: CGEventType, allowed: Bool) asy
   var works = true
   var trusted = true
   func recover(_ trigger: InputRecovery.Trigger) -> String? {
-    recovery.enable(monitor, on: trigger, trusted: trusted, running: running, bundle: nil) {
+    recovery.enable(
+      monitor, on: trigger, access: trusted ? .allApps : .missing, running: running, bundle: nil
+    ) {
       starts += 1
       running = works && !refused
       return !refused
@@ -1885,7 +1889,7 @@ func aNewListenerClosesAChooserWhoseReturnWouldReachTheEditor(accessLost: Bool) 
     restoreCapsLock: { enabled in restorations.withLock { $0.append(enabled) } })
   var recovery = InputRecovery()
   func resume() -> String? {
-    recovery.enable(monitor, on: .request, trusted: true, running: true, bundle: nil) {
+    recovery.enable(monitor, on: .request, access: .allApps, running: true, bundle: nil) {
       Issue.record("Resume must reuse the active tap")
       return false
     } stop: {

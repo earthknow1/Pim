@@ -359,10 +359,10 @@ struct TextReplacement {
   /// Warms Electron's AX tree asynchronously before preflight without blocking the main thread.
   public func warmFocusAsync() async {
     warmedFocus = nil
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let pid = KeyboardFocus.pid
+    guard ControlAccess.isFull, !IsSecureEventInputEnabled(), let pid = KeyboardFocus.pid
     else { return }
     guard let element = await FocusedElement.ofAsync(pid: pid), !Task.isCancelled,
-      AXIsProcessTrusted(), !IsSecureEventInputEnabled(), KeyboardFocus.pid == pid
+      ControlAccess.isFull, !IsSecureEventInputEnabled(), KeyboardFocus.pid == pid
     else { return }
     warmedFocus = (pid, element, .now)
   }
@@ -416,7 +416,7 @@ struct TextReplacement {
   ) {
     let warm = warmedFocus
     warmedFocus = nil
-    guard AXIsProcessTrusted() else { return (false, nil, false) }
+    guard ControlAccess.isFull else { return (false, nil, false) }
     guard !IsSecureEventInputEnabled() else { return (true, nil, false) }
     guard let app = KeyboardFocus.app else { return (false, nil, false) }
     let recent = warm.flatMap { cache in
@@ -536,7 +536,7 @@ struct TextReplacement {
     guard case .editable(let field, let selection) = probed else {
       let secure: Bool = if case .secure = probed { true } else { false }
       let sameUnprotectedApp =
-        AXIsProcessTrusted() && !IsSecureEventInputEnabled()
+        ControlAccess.isFull && !IsSecureEventInputEnabled()
         && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !secure
       // The field is still there while a panel has the keyboard, and so is its Undo. The panel can
       // open or close between the two questions, so either answer counts.
@@ -601,7 +601,7 @@ struct TextReplacement {
   }
 
   package var focusedWindowFrame: CGRect? {
-    guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else {
+    guard ControlAccess.isFull, let app = NSWorkspace.shared.frontmostApplication else {
       return nil
     }
     let application = AXUIElementCreateApplication(app.processIdentifier)
@@ -732,7 +732,7 @@ struct TextReplacement {
     includeText: Bool = false, matching original: DragSelection? = nil,
     dragEndpoints: (CGPoint, CGPoint)? = nil
   ) -> AISelectionAccess {
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(), let app = KeyboardFocus.app
+    guard ControlAccess.isFull, !IsSecureEventInputEnabled(), let app = KeyboardFocus.app
     else { return .init() }
     let pid = app.processIdentifier
     let application = AXUIElementCreateApplication(pid)
@@ -1146,7 +1146,7 @@ struct TextReplacement {
   }
 
   private func probe() -> Probe {
-    guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication != nil else {
+    guard ControlAccess.isFull, NSWorkspace.shared.frontmostApplication != nil else {
       return .none
     }
     guard !IsSecureEventInputEnabled() else { return .secure }
@@ -1173,7 +1173,7 @@ struct TextReplacement {
   private func textField(
     prefetched: (NSRunningApplication, AXUIElement)? = nil, includingCount: Bool = false
   ) -> Field? {
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+    guard ControlAccess.isFull, !IsSecureEventInputEnabled(),
       let app = prefetched?.0 ?? app,
       let target = prefetched?.1 ?? FocusedElement.of(pid: app.processIdentifier)
     else { return nil }
@@ -1263,7 +1263,7 @@ struct TextReplacement {
   }
 
   public func holds(_ snapshot: TextSnapshot) -> Bool {
-    guard AXIsProcessTrusted(), let element = element(in: snapshot.context.origin) else {
+    guard ControlAccess.isFull, let element = element(in: snapshot.context.origin) else {
       return false
     }
     let (status, subrole) = element.attribute(kAXSubroleAttribute)

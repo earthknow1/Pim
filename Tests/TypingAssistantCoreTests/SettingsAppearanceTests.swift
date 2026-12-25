@@ -49,7 +49,7 @@ import Testing
   var running = false
   var trusted = false
   model.inputStatus = { (running, paused) }
-  model.readAccess = { trusted }
+  model.readAccess = { trusted ? .allApps : .missing }
   model.onEnable = {
     attempts += 1
     return S.ready.s
@@ -117,7 +117,7 @@ import Testing
   var granted = false
   var requests = 0
   var opens = 0
-  model.readAccess = { true }
+  model.readAccess = { .allApps }
   model.inputStatus = { (false, true) }
   model.onEnable = {
     Issue.record("Screen Recording actions must not resume keyboard handling")

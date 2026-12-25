@@ -4,7 +4,7 @@ import Carbon
 import TypingAssistantCore
 
 @MainActor struct ReplacementEnvironment {
-  var processTrusted: () -> Bool = { AXIsProcessTrusted() }
+  var processTrusted: () -> Bool = { ControlAccess.isFull }
   var secureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
   /// Nil while a panel of another app has the keyboard, although macOS still names a front app.
   var frontmostPID: () -> pid_t? = { KeyboardFocus.pid }

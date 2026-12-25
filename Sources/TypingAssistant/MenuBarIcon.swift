@@ -118,7 +118,7 @@ enum MenuBarIcon: Equatable {
           shapes
             ? "<circle cx=\"22\" cy=\"9\" r=\"2.6\" stroke=\"\(ink)\" fill=\"none\" stroke-width=\"1.3\"/>"
             : dot("#929298")
-        case .needsAccessibility, .stopped:
+        case .needsAccessibility, .someAppsOnly, .stopped:
           shapes
             ? """
             <path d="M19.6 6.6l4.8 4.8m0-4.8l-4.8 4.8" stroke="#F5234B" fill="none"
@@ -211,6 +211,7 @@ enum MenuBarIcon: Equatable {
       case .paused: S.paused.s
       case .disabledInApp: S.disabledInApp.s
       case .needsAccessibility: S.needsAccessibility.s
+      case .someAppsOnly: S.someAppsOnly.s
       case .stopped: S.stopped.s
       }
     }

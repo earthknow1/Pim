@@ -348,8 +348,9 @@ import TypingAssistantCore
     var trusted = false
     var running = false
     var paused = false
-    model.readAccess = { trusted }
+    model.readAccess = { trusted ? .allApps : .missing }
     model.inputStatus = { (running, paused) }
+    model.requestAccess = {}
     model.openSystemSettings = { opened += 1 }
     model.onShowPermissionSetup = { setups += 1 }
     model.onEnable = {
@@ -437,7 +438,7 @@ import TypingAssistantCore
     var granted = false
     var requests = 0
     var opens = 0
-    model.readAccess = { true }
+    model.readAccess = { .allApps }
     model.readScreenAccess = { granted }
     model.requestScreenAccess = { requests += 1 }
     model.openScreenSettings = { opens += 1 }
