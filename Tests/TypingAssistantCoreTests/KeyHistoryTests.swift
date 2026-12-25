@@ -1,6 +1,8 @@
+import CoreGraphics
 import Foundation
 import Testing
 
+@testable import TypingAssistant
 @testable import TypingAssistantCore
 
 /// The two layouts of a US keyboard, so that these tests do not depend on what is installed.
@@ -536,4 +538,91 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
     "UserDefaults", "FileManager", "write(", "Pasteboard", "Task", "static var",
   ]
   for way in ways { #expect(!code.contains(way), "KeyHistory.swift contains \(way)") }
+}
+
+@Test @MainActor func inputMonitorNotesKeysOnlyWithATableAndNeverInSecureInput() throws {
+  final class Flag: @unchecked Sendable { var isOn = false }
+  let secure = Flag()
+  let monitor = InputMonitor(
+    secureInputEnabled: { secure.isOn }, isOwnAppFrontmost: { false }, keyTable: table)
+  let off = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
+  monitor.note(.layout(.english))
+  // Another program posted it unless its sender is 0, as for a real key.
+  func press(
+    _ key: CGKeyCode, _ flags: CGEventFlags = [], mark: Int64 = 0, sender: Int64 = 0
+  ) throws {
+    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
+    event.flags = flags
+    event.setIntegerValueField(.eventSourceUserData, value: mark)
+    event.setIntegerValueField(.eventSourceUnixProcessID, value: sender)
+    _ = monitor.handle(.keyDown, event)
+    _ = off.handle(.keyDown, event)
+  }
+  func count() -> Int? { monitor.keyHistory.withLock { $0?.count } }
+  func typeThree() throws { for key in [4, 14, 37] as [CGKeyCode] { try press(key) } }
+
+  try typeThree()
+  #expect(count() == 0, "nobody has opened a field yet")
+  monitor.note(.field(isOpen: true))
+  try typeThree()
+  #expect(count() == 3)
+  try press(51)
+  #expect(count() == 2)
+  try press(4, .maskShift)
+  #expect(count() == 3)
+  let letter = monitor.keyHistory.withLock { history -> String? in
+    let batch = history?.batch(at: .now + .seconds(1))
+    return batch?.replay(before: "heH", mode: .suggest).questions.last.map(layouts)
+  }
+  #expect(letter == "eee")
+  let scroll = try #require(
+    CGEvent(
+      scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
+  _ = monitor.handle(.scrollWheel, scroll)
+  #expect(count() == 3)
+  try press(36)
+  // A program can post a whole word as one key, here the key of the letter A.
+  let word = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+  word.keyboardSetUnicodeString(stringLength: 4, unicodeString: Array("visa".utf16))
+  word.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+
+  // Paste, Return, Tab, an arrow, Escape, other ways to delete, a Globe shortcut, a posted word, a
+  // posted letter, keys that Pim sends, a click, Pause, a tap that was off, another app.
+  let click = try #require(
+    CGEvent(
+      mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero,
+      mouseButton: .left))
+  let ends: [() throws -> Void] = [
+    { try press(9, .maskCommand) }, { try press(36) }, { try press(48) }, { try press(123) },
+    { try press(53) }, { try press(51, .maskAlternate) }, { try press(51, .maskShift) },
+    { try press(4, .maskSecondaryFn) }, { _ = monitor.handle(.keyDown, word) },
+    { try press(4, sender: 4242) }, { try press(51, mark: KeyboardReplacement.eventMarker) },
+    { _ = monitor.handle(.leftMouseDown, click) },
+    {
+      monitor.paused = true
+      monitor.paused = false
+    },
+    { _ = monitor.handle(.tapDisabledByTimeout, click) },
+    { monitor.activateApp(enabled: true, bundle: "another.app") },
+  ]
+  for (index, end) in ends.enumerated() {
+    try typeThree()
+    #expect(count() == 3, "before \(index)")
+    try end()
+    #expect(count() == 0, "after \(index)")
+  }
+
+  // The field of the new app is closed until somebody has looked at it.
+  try typeThree()
+  #expect(count() == 0)
+  monitor.note(.field(isOpen: true))
+  try typeThree()
+  #expect(count() == 3)
+  secure.isOn = true
+  try press(4)
+  #expect(count() == 0)
+  try typeThree()
+  try press(51)
+  #expect(count() == 0)
+  #expect(off.keyHistory.withLock { $0 == nil })
 }

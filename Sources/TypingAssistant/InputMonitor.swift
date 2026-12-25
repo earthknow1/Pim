@@ -310,6 +310,8 @@ import os
     activeBundle = bundle
     // Queued key events belong to the previous target.
     resetDeliveries(keepHeldKeys: keepHeldKeys)
+    // Closed until somebody has looked at the field of the new app.
+    note(.field(isOpen: false))
     refreshState()
   }
   var hasActiveSessionWork: Bool {
@@ -340,6 +342,9 @@ import os
   private enum AccentedWord { case awaitsLetter, open }
   private var accentedWord: AccentedWord?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
+  /// The keys of the text being typed, for the Auto and Suggest engine. Pim itself hands over no
+  /// key table yet, and without one nothing is ever noted.
+  nonisolated let keyHistory: OSAllocatedUnfairLock<KeyHistory?>
   private var appObservers: NotificationObservers?
 
   var capsLocked: Bool {
@@ -399,7 +404,8 @@ import os
     mayRunTap: @escaping @Sendable () -> Bool = { InputMonitor.mayRunActiveTap() },
     restoreCapsLock: @escaping @Sendable (Bool) -> Void = { enabled in
       DispatchQueue.global(qos: .userInteractive).async { CapsLockDelay.restoreLock(enabled) }
-    }
+    },
+    keyTable: KeyTable? = nil
   ) {
     self.secureInputEnabled = secureInputEnabled
     self.isOwnAppFrontmost = isOwnAppFrontmost
@@ -408,6 +414,10 @@ import os
     self.keyboardID = keyboardID
     self.mayRunTap = mayRunTap
     self.restoreCapsLock = restoreCapsLock
+    keyHistory = OSAllocatedUnfairLock(
+      initialState: keyTable.map {
+        KeyHistory(table: $0, layout: Keyboard.currentID.flatMap(KeyboardLayout.init(rawValue:)))
+      })
     stateLock = OSAllocatedUnfairLock(initialState: TapState())
     refreshState(resetCapsLock: true)
     appObservers = NotificationObservers(
@@ -460,6 +470,7 @@ import os
       state.voice.shortcuts = voiceKeys
     }
     if pausedNow || ownFrontmost || voiceKeys == nil { interruptVoice() }
+    if pausedNow || ownFrontmost { note(.interruption) }
   }
 
   func start() -> Bool {
@@ -547,6 +558,7 @@ import os
   private func resetDeliveries(keepHeldKeys: Bool = false) {
     interruptVoice()
     accentedWord = nil
+    note(.interruption)
     stateLock.withLock {
       $0.discardThroughDeliveryID = $0.lastDeliveryID
       $0.queuedInvalidationID = nil
@@ -578,10 +590,12 @@ import os
   ) -> Unmanaged<CGEvent>? {
     let pass = Unmanaged.passUnretained(event)
     if event.getIntegerValueField(.eventSourceUserData) == KeyboardReplacement.eventMarker {
+      note(.interruption)
       return pass
     }
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       invalidateVoiceFromTap()
+      note(.interruption)
       stateLock.withLock {
         $0.selectionPointer = nil
         $0.capturedEscape = false
@@ -601,6 +615,7 @@ import os
     }
     if Preferences.isRecording {
       invalidateVoiceFromTap()
+      note(.interruption)
       return pass
     }
 
@@ -724,12 +739,19 @@ import os
           }
         }
       }
+      if voice.effect != nil || voice.suppress { note(.interruption) }
       if voice.suppress { return nil }
       decision = stateLock.withLock {
         Self.decideKey(type, key: key, flags: flags, isRepeat: isRepeat, now: now, state: &$0)
       }
     } else {
       decision = .invalidate
+    }
+    if keyHistory.withLock({ $0 != nil }),
+      let noted = Self.noted(type, event, decision, secureInput: secureInput)
+    {
+      // Under this lock Pause either comes first or forgets the key again.
+      stateLock.withLock { if !$0.paused { note(noted, at: now) } }
     }
     switch decision {
     case .pass:
@@ -850,6 +872,41 @@ import os
       enqueue(typingUnits: max(actualLength, 1)) { $0.deliverTyping(boxed.event, mode: mode) }
     }
     return pass
+  }
+
+  nonisolated func note(_ event: KeyHistory.Event, at now: ContinuousClock.Instant = .now) {
+    keyHistory.withLock { $0?.note(event, at: now) }
+  }
+
+  /// What the key history learns from an event, nil when the event does not concern the text.
+  private nonisolated static func noted(
+    _ type: CGEventType, _ event: CGEvent, _ decision: Decision, secureInput: Bool
+  ) -> KeyHistory.Event? {
+    let backspace: Int64 = 51
+    let key = event.getIntegerValueField(.keyboardEventKeycode)
+    let flags = event.flags
+    switch decision {
+    case .typing: break
+    case .invalidate
+    where type == .keyDown && key == backspace && !secureInput
+      && flags.intersection(Shortcut.modifierMask).isEmpty:
+      break
+    case .invalidate where type != .scrollWheel: return .interruption
+    case .action: return .interruption
+    default: return nil
+    }
+    // Globe shortcuts type nothing. What another program posts, nobody typed, and it can be a whole
+    // word as one key.
+    var length = 0
+    event.keyboardGetUnicodeString(
+      maxStringLength: 0, actualStringLength: &length, unicodeString: nil)
+    guard !flags.contains(.maskSecondaryFn), length <= 1,
+      event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+    else { return .interruption }
+    return .key(
+      UInt16(truncatingIfNeeded: key), shift: flags.contains(.maskShift),
+      capsLock: flags.contains(.maskAlphaShift),
+      isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
   }
 
   private nonisolated static func scrollOwner(
