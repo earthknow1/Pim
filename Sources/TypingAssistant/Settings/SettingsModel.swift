@@ -900,7 +900,8 @@ struct SettingsItem: Identifiable {
           id: .shortcuts, title: S.shortcuts.s, keywords: [S.openShortcuts.s]),
         .init(
           id: .caps, title: S.capsLock.s,
-          detail: capsSetting.failed ? S.capsLockFailed.s : nil, help: S.capsLockDetail.s,
+          detail: (capsSetting.failed ? S.capsLockFailed : S.capsLockSummary).s,
+          help: S.capsLockDetail.s,
           keywords: ["Caps Lock"]),
       ]
       let apps = configuredApps

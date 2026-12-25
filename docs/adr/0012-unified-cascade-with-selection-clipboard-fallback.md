@@ -27,3 +27,4 @@ Selection Clipboard Fallback ต้อง snapshot pasteboard type (UTI) ทุ�
 
 event tap ของ `InputMonitor` ย้ายไปรันบน background `Thread` ระดับ `.userInteractive` แยกจาก main run loop โดยอ่านเฉพาะ state snapshot ที่ล็อกด้วย `OSAllocatedUnfairLock` และไม่เรียก AX IPC หรือ AppKit ใน callback.
 การตั้งค่า Caps Lock no-delay (`hidutil`) เปลี่ยนค่าเริ่มต้นเป็นเปิดไว้ ทำงานแบบ asynchronous และสมัครฟังการตื่นจาก sleep กับการต่อคีย์บอร์ด HID เพื่อบังคับใช้ค่าใหม่อัตโนมัติ.
+แอปจดค่าเดิมไว้ก่อนเปลี่ยนและคืนให้เมื่อออก ถ้าค่าในเครื่องไม่ใช่ค่าที่แอปตั้ง ถือว่าผู้ใช้เปลี่ยนเองและไม่แตะ.

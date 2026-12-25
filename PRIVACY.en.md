@@ -63,7 +63,7 @@ When you press Copy in a result window, or copy text from the screen, that text 
 
 | What | Where | How long |
 | --- | --- | --- |
-| Settings, shortcuts, per-app rules, and the exceptions and glossary words you add | The app's macOS preferences, named `dev.earthknow.TypingAssistant` | Until you change them or [delete them](#turning-it-off-and-removing-it) |
+| Settings, shortcuts, per-app rules, the exceptions and glossary words you add, and the old Caps Lock value that Pim will put back, with an ID of the time the Mac was last started | The app's macOS preferences, named `dev.earthknow.TypingAssistant` | Until you change them or [delete them](#turning-it-off-and-removing-it) |
 | Counts of which command was used, in which app, by which method and with what outcome | The same place | Until you clear them in Settings |
 | Diagnostic log, used to find out why a command failed | `~/Library/Logs/Pim/` | 30 days, at most 1 MiB a day |
 | Optional models, if you download or import any | `~/Library/Application Support/dev.earthknow.TypingAssistant/Models/` | Until you move them to the Trash in Settings |
@@ -96,7 +96,7 @@ When you use Apple's systems, that part is Apple's code and Pim cannot inspect i
 
 ## What Pim changes besides text
 
-- **Caps Lock.** Pim shortens the delay on this key for the whole Mac from the first launch. Quitting does not restore it. To restore it, turn off **Reduce Caps Lock delay** in Settings → General before you remove Pim.
+- **Caps Lock.** Pim shortens the delay on this key for the whole Mac from the first launch, and puts the old value back when you quit. If you change the value another way while Pim is open, your change stays. If Pim closes unexpectedly, the old value returns the next time you open and quit Pim, or when you restart the Mac. If you do not want this at all, turn off **Reduce Caps Lock delay** in Settings → General.
 - **Keyboard language.** Pim switches it after a fix, or when you enter an app you made a rule for.
 - **Apps built with Electron or Chromium.** Pim asks them to turn on their accessibility information, so that it can read the field you are typing in.
 
@@ -110,13 +110,13 @@ When you use Apple's systems, that part is Apple's code and Pim cannot inspect i
 
 To remove Pim completely:
 
-1. Click the P in the menu bar and choose **Settings…**. Under **General**, turn off **Reduce Caps Lock delay**, and **Open Pim at login** if it is on.
-2. Click the P again and choose **Quit Pim**. Then move Pim from the Applications folder to the Trash.
+1. Click the P in the menu bar and choose **Settings…**. Under **General**, turn off **Open Pim at login** if it is on.
+2. Click the P again and choose **Quit Pim**, which also puts the old Caps Lock delay back. Then move Pim from the Applications folder to the Trash.
 3. In Finder choose **Go → Go to Folder…** and enter `~/Library/Logs`. Move the `Pim` folder you find there to the Trash. Do the same with the folder `dev.earthknow.TypingAssistant` in `~/Library/Application Support`. It holds optional models and may not exist.
 4. Open Terminal, paste `defaults delete dev.earthknow.TypingAssistant` and press Return. This deletes your settings, usage counts, exceptions and glossary. It prints nothing when it works.
 5. In System Settings → Privacy & Security, remove Pim from Accessibility and from any other permission you gave it.
 
-If you removed Pim before turning off the Caps Lock setting, this restores it:
+If Pim did not quit properly before you removed it, restart the Mac, or run this to get the normal Caps Lock delay back:
 
 ```sh
 hidutil property --set '{"CapsLockDelayOverride":-1}'

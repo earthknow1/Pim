@@ -278,9 +278,9 @@ import notify
 
     Task { await models.removeUnusedDownloads() }
     CapsLockDelay.startObserving(setting: settingsWindow.model.capsSetting)
-    if Preferences.capsLockNoDelay {
-      Task { _ = await CapsLockDelay.applyAsync(enabled: true) }
-    }
+    // The permission window marks the first launch later on.
+    CapsLockDelay.start(
+      enabled: Preferences.capsLockNoDelay, ranBefore: !PermissionSetup.firstLaunch())
 
     installMainMenu()
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -1354,6 +1354,7 @@ import notify
     models.cancelAll()
     selectionRefresh?.cancel()
     CapsLockDelay.stopObserving()
+    CapsLockDelay.giveBackBeforeQuitting()
     input.stop()
     session.invalidate()
     contextCheck.stop()
