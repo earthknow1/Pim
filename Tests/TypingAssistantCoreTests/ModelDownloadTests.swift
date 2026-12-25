@@ -689,6 +689,24 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
     }
   }
 
+  @Test @MainActor func lowSpaceDoesNotHideADamagedVoiceFile() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try syntheticModel(50_000, seed: 3).write(to: root.appending(path: "tokenizer.json"))
+    try Data(body.reversed()).write(to: root.appending(path: "model.safetensors"))
+    let assets = voiceAssets(root, URL(filePath: "/nonexistent"), free: 0)
+    await #expect(throws: VoiceSpeechError.modelUnavailable) {
+      _ = try await assets.verifiedDirectory()
+    }
+    #expect(assets.status == .failed)
+    await assets.prepare().value
+    #expect(assets.status == .spaceNeeded)
+    let retry = assets.prepare()
+    assets.cancel()
+    await retry.value
+    #expect(assets.status == .failed && !assets.beginUse())
+  }
+
   @Test @MainActor func voiceDownloadContinuesCancelsAndRemovesLikeAModel() async throws {
     try await withServer { index, request in
       let tokenizer = request.path == "/tokenizer.json"

@@ -48,6 +48,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
   private let trash: (URL) throws -> Void
   private let availableCapacity: ModelDownload.Capacity
   private var abandoned = false
+  private var needsRepair = false
   private(set) var status = VoiceAssetStatus.notInstalled
   private var job: Task<Void, Never>?
   private var users = 0
@@ -139,8 +140,9 @@ enum VoiceAssetStatus: Sendable, Equatable {
     guard status != .unsupported, !isBusy else { return Task {} }
     let previous = status
     status = .downloading
+    // Low space says nothing about a file that was already found damaged.
+    needsRepair = previous == .failed || previous == .spaceNeeded && needsRepair
     let work = Task {
-      var needsRepair = previous == .failed
       defer {
         job = nil
         if abandoned { for file in files { download(for: file).discard() } }
