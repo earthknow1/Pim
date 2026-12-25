@@ -1388,6 +1388,31 @@ func typingWithoutAReadableCursorNeverPastesTheLine(allowsRetype: Bool) async {
   #expect(h.clipboard.pastedText == ["สวัสดี"])
 }
 
+/// A completion can select text right after typing. The field reports the range but not the words.
+@Test(arguments: [false, true]) @MainActor
+func aKnownSelectionAfterTypingIsStillConverted(moves: Bool) async {
+  let h = SessionHarness("I said wmp")
+  defer { h.close() }
+  h.session.typed("wmp", layout: .english, mode: "Manual")
+  h.field.selectText("wmp")
+  h.session.textDidChange()
+  h.field.canReadRange = false
+  h.blocked = .unavailable
+  h.inspectLayout = { [unowned h] in h.field.context }
+  h.allowsClipboardFallback = true
+  h.clipboard.fallbackSelection = "wmp"
+  h.clipboard.selectedRange = NSRange(location: 7, length: 3)
+  if moves {
+    h.clipboard.pasteboard.onWrite = { [unowned h] in
+      h.clipboard.selectedRange = NSRange(location: 0, length: 3)
+    }
+  }
+  await h.perform(.layout)
+  #expect(h.clipboard.copies == 1)
+  #expect(h.clipboard.pastedText == (moves ? [] : ["ไทย"]))
+  #expect(h.statuses.last == (moves ? CommandStatus.stale : .replaced).message)
+}
+
 /// A terminal can expose its output as selected text, but writes land at the prompt.
 @Test(
   arguments: [

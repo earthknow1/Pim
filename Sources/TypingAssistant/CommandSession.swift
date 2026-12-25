@@ -342,7 +342,9 @@ import TypingAssistantCore
     // Typing ends a Selection. What Copy returned now would be a whole line, as in many code
     // editors. Where Pim may use Backspace it still asks, but only a terminal, which keeps its
     // highlighted output while a person types, gets a Paste.
-    guard target.allowsClipboardFallback, target.retype || !typedLast
+    // A completion can still select text, and then the field reports the range.
+    let hasKnownSelection = (target.layoutContext?.selection.length ?? 0) > 0
+    guard target.allowsClipboardFallback, target.retype || !typedLast || hasKnownSelection
     else { return (primaryStatus, target.method) }
 
     let copyCount = target.retype ? compatibility.pasteboardChangeCount : nil
