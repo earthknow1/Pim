@@ -6,7 +6,10 @@ import TypingAssistantCore
 @MainActor final class AIFloatingPanel: NSPanel {
   /// AppKit gives the keyboard of a window that goes away to the next one it can find.
   private static var releasesKeyboard = false
-  override var canBecomeKey: Bool { !Self.releasesKeyboard }
+  /// VoiceOver moves into a panel that appears and makes it key, which takes the typing away from
+  /// the app in front. So a panel refuses until Pim or a click hands the keyboard over.
+  private var mayTakeKeyboard = false
+  override var canBecomeKey: Bool { mayTakeKeyboard && !Self.releasesKeyboard }
   override var canBecomeMain: Bool { false }
   var dismiss: () -> Void = {}
   var handleKeyDown: ((NSEvent) -> Bool)?
@@ -55,6 +58,7 @@ import TypingAssistantCore
   }
 
   override func orderFrontRegardless() {
+    if !isKeyWindow { mayTakeKeyboard = false }
     super.orderFrontRegardless()
     onPlacementChange()
   }
@@ -73,7 +77,12 @@ import TypingAssistantCore
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown, handleKeyDown?(event) == true { return }
+    let couldTakeKeyboard = mayTakeKeyboard
+    let isClick = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+    if isClick { mayTakeKeyboard = true }
     super.sendEvent(event)
+    // A click on a button leaves the keyboard where it is.
+    if isClick, !isKeyWindow { mayTakeKeyboard = couldTakeKeyboard }
   }
 
   func present(bubbleFrame target: NSRect, below foreground: NSWindow? = nil) {
@@ -119,6 +128,7 @@ import TypingAssistantCore
   func hideImmediately() {
     animationGeneration += 1
     orderOut(nil)
+    mayTakeKeyboard = false
     alphaValue = 1
   }
 
@@ -131,9 +141,10 @@ import TypingAssistantCore
   /// AppKit can also pick this panel itself, when another one closes.
   private(set) var wasGivenKeyboard = false
 
-  override func makeKeyAndOrderFront(_ sender: Any?) {
+  func takeKeyboard() {
+    mayTakeKeyboard = true
     wasGivenKeyboard = true
-    super.makeKeyAndOrderFront(sender)
+    makeKeyAndOrderFront(nil)
   }
 
   override func resignKey() {
@@ -958,7 +969,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
     case .hidden, .loading: return
     }
     guard panel.isVisible else { return }
-    panel.makeKeyAndOrderFront(nil)
+    panel.takeKeyboard()
     // Start in the text of a new answer. SwiftUI would start at the first button.
     guard enteredTextID != mountedTextID, let text = scrollView?.documentView, text.window === panel
     else { return }

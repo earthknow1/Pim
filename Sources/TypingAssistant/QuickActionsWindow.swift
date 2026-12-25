@@ -586,14 +586,14 @@ extension View {
   private func enterMenu() {
     guard isMenu else { return }
     menuHasKeyboard = true
-    panel.makeKeyAndOrderFront(nil)
+    panel.takeKeyboard()
     keyboardMode = .editor
   }
 
   private func focusDraft() {
     // Becoming key can synchronously deliver a queued Paste and release the editor for arrows.
     if model.phase == .editing, let editor { panel.makeFirstResponder(editor) }
-    panel.makeKeyAndOrderFront(nil)
+    panel.takeKeyboard()
     panel.focusText(resultScroll)
     keyboardMode = .editor
   }

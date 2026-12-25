@@ -45,6 +45,66 @@ import Testing
   #expect(!panel.isVisible && changes == [true, false])
 }
 
+/// VoiceOver makes a panel key when it moves into it, and typing would no longer reach the app.
+@Test @MainActor func onlyPimGivesAPanelTheKeyboard() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let window = AIResultWindow(panel: panel)
+  defer { window.hide() }
+  window.show(
+    .init(
+      action: .rewrite, text: "Send the report.", anchor: try topCenterTestAnchor(),
+      canReplace: true))
+  try await waitForQuickInput {
+    (viewWithID("ai.result.text", in: panel.contentView) as? NSTextView)?.window === panel
+  }
+  func othersAsk() async throws {
+    panel.makeKey()
+    panel.makeKeyAndOrderFront(nil)
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try await othersAsk()
+  #expect(!window.hasKeyboard && panel.isVisible)
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  panel.releaseKeyboard()
+  try await othersAsk()
+  #expect(!window.hasKeyboard && panel.isVisible)
+}
+
+/// Selecting text to copy it needs the keyboard, a button does not. A click on a real text view
+/// would run an event loop inside the test, and its end also ends the test process.
+@Test @MainActor func aClickTakesTheKeyboardOnlyWhereItIsNeeded() async throws {
+  final class Target: NSView {
+    var needsKeyboard = false
+    override var needsPanelToBecomeKey: Bool { needsKeyboard }
+    override var acceptsFirstResponder: Bool { needsKeyboard }
+    override func mouseDown(with event: NSEvent) {}
+  }
+  launchTestApp()
+  let panel = makeTestPanel()
+  defer { panel.hideImmediately() }
+  panel.setFrame(NSRect(x: 200, y: 200, width: 200, height: 100), display: false)
+  let target = Target(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+  panel.contentView = target
+  panel.orderFrontRegardless()
+  func click() throws {
+    panel.sendEvent(
+      try #require(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: NSPoint(x: 100, y: 50), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+          context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+  }
+  try click()
+  panel.makeKey()
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(!panel.isKeyWindow)
+  target.needsKeyboard = true
+  try click()
+  try await waitForQuickInput { panel.isKeyWindow }
+}
+
 @Test @MainActor func replaceFromTheKeyboardGivesItBackFirst() async throws {
   launchTestApp()
   let panel = makeTestPanel()
