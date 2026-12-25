@@ -362,10 +362,24 @@ actor DiagnosticLog {
 
   func hasFiles() -> Bool { ((try? managedFiles()) ?? []).isEmpty == false }
 
-  /// Deletes every daily file of Pim, and nothing else that is in the folder.
-  func removeAll() async throws {
+  func removalFolder() -> ModelFileStamp.DirectoryID? {
+    guard let folder = ModelFileStamp.DirectoryID(directory), hasFiles(),
+      ModelFileStamp.DirectoryID(directory) == folder
+    else { return nil }
+    return folder
+  }
+
+  /// The confirmation belongs to this directory, even if the path is reused later.
+  func removeAll(in offered: ModelFileStamp.DirectoryID? = nil) async throws {
     await settle()
-    for (file, _) in try managedFiles() { try FileManager.default.removeItem(at: file) }
+    guard let folder = ModelFileStamp.DirectoryID(directory), offered == nil || offered == folder
+    else { throw CocoaError(.fileWriteInvalidFileName) }
+    for (file, _) in try managedFiles() {
+      guard ModelFileStamp.DirectoryID(directory) == folder else {
+        throw CocoaError(.fileWriteInvalidFileName)
+      }
+      try FileManager.default.removeItem(at: file)
+    }
   }
 
   private func day(_ date: Date) -> String { String(date.ISO8601Format().prefix(10)) }

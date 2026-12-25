@@ -1427,7 +1427,8 @@ extension ShortcutAction {
 /// The switch in Settings. Files from before stay until the person decides about them.
 @MainActor @Observable final class DiagnosticLogSetting {
   private(set) var enabled: Bool
-  private(set) var offersRemoval = false
+  private var offeredFolder: ModelFileStamp.DirectoryID?
+  var offersRemoval: Bool { offeredFolder != nil }
   private(set) var failed = false
   @ObservationIgnored private let log: DiagnosticLog
   @ObservationIgnored private let defaults: UserDefaults
@@ -1440,7 +1441,7 @@ extension ShortcutAction {
 
   /// Stop taking events immediately. Show Off only after the last write has returned.
   func set(_ value: Bool) async {
-    offersRemoval = false
+    offeredFolder = nil
     failed = false
     Preferences.setWritesDiagnosticLog(value, defaults: defaults)
     if value {
@@ -1449,18 +1450,19 @@ extension ShortcutAction {
     }
     log.invalidatePendingEvents()
     await log.settle()
-    let hasFiles = await log.hasFiles()
+    let folder = await log.removalFolder()
     guard !Preferences.writesDiagnosticLog(defaults: defaults) else { return }
     enabled = false
-    offersRemoval = hasFiles
+    offeredFolder = folder
   }
 
-  func keepFiles() { offersRemoval = false }
+  func keepFiles() { offeredFolder = nil }
 
   func removeFiles() async {
     do {
-      try await log.removeAll()
-      offersRemoval = false
+      guard let offeredFolder else { return }
+      try await log.removeAll(in: offeredFolder)
+      self.offeredFolder = nil
     } catch {
       failed = true
     }

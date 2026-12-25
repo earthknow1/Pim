@@ -731,3 +731,37 @@ func switchingOffWaitsForTheCurrentLogWriteAndDropsWaitingEvents(reopen: Bool) a
   let contents = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
   #expect(!contents.contains("test.queued"))
 }
+
+@Test(arguments: [false, true]) @MainActor
+func deletingTheLogRefusesAChangedFolder(link: Bool) async throws {
+  let fm = FileManager.default
+  let root = try makeTemporaryDirectory()
+  let suite = "Log.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer {
+    defaults.removePersistentDomain(forName: suite)
+    try? fm.removeItem(at: root)
+  }
+  let folder = root.appending(path: "Pim")
+  let old = root.appending(path: "old")
+  let archive = root.appending(path: "archive")
+  let name = "events-2026-12-01.jsonl"
+  for dir in [folder, archive] {
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data("keep".utf8).write(to: dir.appending(path: name))
+  }
+  let setting = DiagnosticLogSetting(log: DiagnosticLog(directory: folder), defaults: defaults)
+  await setting.set(false)
+  try #require(setting.offersRemoval)
+  try fm.moveItem(at: folder, to: old)
+  if link {
+    try fm.createSymbolicLink(at: folder, withDestinationURL: archive)
+  } else {
+    try fm.moveItem(at: archive, to: folder)
+  }
+  await setting.removeFiles()
+  #expect(setting.failed && setting.offersRemoval)
+  for dir in [old, folder] {
+    #expect(fm.fileExists(atPath: dir.appending(path: name).path))
+  }
+}
