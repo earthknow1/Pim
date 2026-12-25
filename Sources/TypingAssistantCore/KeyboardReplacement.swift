@@ -225,9 +225,21 @@ import AppKit
           from: before, until: .now.advanced(by: .milliseconds(500)), context: { field.context })
       else { return .sourceChanged }
       guard after != before else { return await abort() }
-      guard (write.range.location..<selection.location).contains(after.selection.location),
+      guard after.selection.location < selection.location,
         NSMaxRange(after.selection) == NSMaxRange(write.range)
       else { return .sourceChanged }
+      if after.selection.location < write.range.location {
+        // A mark at the start of a line takes the line break in front of it into the selection.
+        let extra = NSRange(
+          location: after.selection.location,
+          length: write.range.location - after.selection.location)
+        let text = field.read(extra, in: origin) { evidence.confirm($0 == after) }
+        if let text, text.allSatisfy(\.isNewline) {
+          temporary = .arrows(after)
+          _ = await abort()
+        }
+        return .sourceChanged
+      }
       selection = after.selection
       temporary = .arrows(after)
       guard step == .posted, !Task.isCancelled else { return await abort() }

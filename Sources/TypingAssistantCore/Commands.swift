@@ -256,8 +256,14 @@ public struct TextSnapshot: Sendable {
   }
 
   private func grows(_ selection: NSRange) -> Bool {
-    guard case .select(let target, _) = step, target.length > 0 else { return false }
-    return selection.location == target.location && selection.length > target.length
+    switch step {
+    case .select(let target, _):
+      target.length > 0 && selection.location == target.location
+        && selection.length > target.length
+    case .extend(_, let target):
+      NSMaxRange(selection) == NSMaxRange(target) && selection.location < target.location
+    default: false
+    }
   }
 
   private func accepts(_ selection: NSRange) -> Bool {

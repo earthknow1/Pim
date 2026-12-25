@@ -1455,11 +1455,6 @@ extension TextWorld {
       } else if command.missedAnswer {
         // Written down in `aMissedAnswerLeavesNoSelectionBehind`.
         known("no answer while the selection of Pim is there", command)
-      } else if startsWithBreakAndMark(
-        field.units[clamped(field.selection, to: field.units.count)])
-      {
-        // Written down in `aMarkBehindALineBreakLeavesNoSelectionBehind`.
-        known("the selection of Pim took a line break in front of a mark", command)
       } else {
         fault("L1", "\(command.name) leaves its own selection behind")
       }
