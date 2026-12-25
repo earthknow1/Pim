@@ -518,11 +518,17 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
     return items
   }
 
-  func copiedString() -> String? { string(forType: .string) }
+  private(set) var reads = 0
+  func copiedString() -> String? {
+    reads += 1
+    return string(forType: .string)
+  }
 
   var holdsProtectedCopy: Bool {
     items.contains { NSPasteboard.isProtected($0.map(\.0)) }
   }
+
+  var hasPublishedTypes: Bool { !items.isEmpty && items.allSatisfy { !$0.isEmpty } }
 
   var rejectsWrites = false
 
@@ -868,4 +874,27 @@ func aCopiedPasswordNeverEntersTheClipboardRepair(mark: String, hasSelection: Bo
   board.declareTypes([.string, .init("org.nspasteboard.ConcealedType")], owner: nil)
   board.setString("synthetic", forType: .string)
   #expect(board.holdsProtectedCopy)
+}
+
+@Test(arguments: [
+  "org.nspasteboard.ConcealedType", "com.agilebits.onepassword",
+  "org.nspasteboard.TransientType", "de.petermaurer.TransientPasteboardType",
+  "com.typeit4me.clipping", "Pasteboard generator type", "unknown",
+]) @MainActor
+func aNewProtectedOrUnreadableCopyIsNeverClaimed(mark: String) async {
+  let h = CompatibilityHarness()
+  let board = h.pasteboard
+  board.setString("previous", forType: .string)
+  h.fallbackSelection = nil
+  h.onCopyAttempt = {
+    board.clearContents()
+    if mark != "unknown" {
+      board.setString("wmp", forType: .string)
+      board.setData(Data(), forType: .init(mark))
+    }
+  }
+  let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+  #expect(status == .clipboardProtected)
+  #expect(board.changeCount == 1 && board.restores == 0 && board.reads == 0)
+  #expect(h.pastedText.isEmpty && h.postedFlags.count == 2)
 }

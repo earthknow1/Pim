@@ -57,6 +57,7 @@ import TypingAssistantCore
   func data(forType type: NSPasteboard.PasteboardType) -> Data?
   /// Whether something on the clipboard is marked as secret or as there for a moment only.
   var holdsProtectedCopy: Bool { get }
+  var hasPublishedTypes: Bool { get }
   func writeString(_ text: FieldText, replacing revision: Int) -> (claimed: Int, written: Bool)?
   /// The clipboard version Pim last limited to this Mac. The option itself cannot be read back.
   var hostOnlyChangeCount: Int? { get }
@@ -84,6 +85,13 @@ extension NSPasteboard: CompatibilityPasteboard {
   var holdsProtectedCopy: Bool {
     Self.isProtected(types ?? [])
       || pasteboardItems?.contains { Self.isProtected($0.types) } == true
+  }
+
+  var hasPublishedTypes: Bool {
+    guard let types, !types.isEmpty, let items = pasteboardItems, !items.isEmpty else {
+      return false
+    }
+    return items.allSatisfy { !$0.types.isEmpty }
   }
 
   func copiedString() -> String? {
@@ -216,8 +224,16 @@ extension NSPasteboard: CompatibilityPasteboard {
     let hostOnly = pasteboard.hostOnlyChangeCount == beforeCount
     guard stillCurrent() else { return .stale }
     var ownedCount: Int?
+    var wroteReplacement = false
+    func ordinaryCopy(_ revision: Int) -> Bool {
+      pasteboard.changeCount == revision && pasteboard.hasPublishedTypes
+        && !pasteboard.holdsProtectedCopy && pasteboard.changeCount == revision
+    }
     defer {
-      if let ownedCount, pasteboard.changeCount == ownedCount {
+      // Pim marks its own replacement transient. Only the incoming copy must be ordinary.
+      if let ownedCount, pasteboard.changeCount == ownedCount,
+        wroteReplacement || ordinaryCopy(ownedCount)
+      {
         pasteboard.restore(saved, replacing: ownedCount, hostOnly: hostOnly)
       }
     }
@@ -238,6 +254,8 @@ extension NSPasteboard: CompatibilityPasteboard {
     // After an app switch the first change can be a copy that the user made there. Keep it, even
     // if that leaves a very late copy of ours on the clipboard.
     guard fromTarget else { return .stale }
+    // Another owner may have made the only copy while the target ignored the shortcut.
+    guard ordinaryCopy(copiedCount) else { return .clipboardProtected }
     ownedCount = copiedCount
     let source = pasteboard.copiedString()
     guard stillCurrent(source) else { return .stale }
@@ -268,9 +286,11 @@ extension NSPasteboard: CompatibilityPasteboard {
     }
     guard selectionFallbackIsCurrent(token, pid: pid), pasteboard.changeCount == copiedCount
     else { return .stale }
+    guard ordinaryCopy(copiedCount) else { return .clipboardProtected }
     guard let write = pasteboard.writeString(result, replacing: copiedCount) else {
       return pasteboard.changeCount == copiedCount ? .failed : .stale
     }
+    wroteReplacement = true
     ownedCount = write.claimed
     guard write.written else { return .failed }
     let originalKeyboard = targetKeyboard != nil ? environment.keyboardID() : nil
