@@ -6790,3 +6790,23 @@ private func focusQuestionsNeverExposeATemporarySelection(way: WriteWay) async t
   #expect(questions > 0)
   #expect(h.text == "I said ไทย")
 }
+
+@Test(arguments: ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]) @MainActor
+func repeatingAnAIShortcutLeavesProtectedCopiesAlone(mark: String) async {
+  let h = SessionHarness("page") { _, _, _ in "คำแปล" }
+  defer { h.close() }
+  h.canReplaceAI = { false }
+  h.readableSelection = "Read this article"
+  h.hasSelection = true
+  await h.session.handle(.translation, invocation: .shortcut).value
+  h.session.contextChanged()
+  let board = h.clipboard.pasteboard
+  board.setString("synthetic", forType: .string)
+  board.setData(Data(), forType: .init(mark))
+  await h.session.handle(.translation, invocation: .shortcut).value
+  #expect(h.copiedResult == nil && h.aiResult?.text == "คำแปล")
+  #expect(board.holdsProtectedCopy)
+  #expect(h.notice == S.protectedCopy.s && h.events.last?.status == "blocked")
+  h.session.copyAIResult()
+  #expect(h.copiedResult == "คำแปล")
+}

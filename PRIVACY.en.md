@@ -57,7 +57,9 @@ The copy in step 2 is made by the app you are in, so Pim cannot mark it. A clipb
 
 If you do not want this in a particular app, turn Pim off for that app.
 
-When you press Copy in a result window, or copy text from the screen, that text goes on this Mac's clipboard and is not shared with your other devices. Clipboard history apps can still see it.
+Repeating a shortcut to copy a result leaves a marked password or temporary item on the clipboard.
+Clicking Copy in a result window or copying text from the screen deliberately replaces the clipboard, including marked items.
+That text stays on this Mac and is not shared with your other devices. Clipboard history apps can still see it.
 
 ## What is on disk
 

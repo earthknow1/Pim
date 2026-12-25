@@ -756,12 +756,17 @@ import TypingAssistantCore
     }
   }
 
-  func copyAIResult() {
+  func copyAIResult(repeatedShortcut: Bool = false) {
     guard !showsAIProgress, let presentedAI else { return }
     let trace = presentedAI.trace.next(.copy)
     guard !compatibility.clipboardCaptureInFlight else {
       trace.end(.busy)
       showNotice(S.copiedTextBusy.s, anchor: presentedAI.result.anchor)
+      return
+    }
+    if repeatedShortcut && !compatibility.canReplaceClipboard {
+      trace.end(.blocked)
+      showNotice(S.protectedCopy.s, anchor: presentedAI.result.anchor)
       return
     }
     if copyResult(presentedAI.result.text) {
@@ -898,7 +903,7 @@ import TypingAssistantCore
       if presentedAI?.result.id == shown.result.id, current?.selectionOrigin == origin,
         current?.readableSelection?.utf16.elementsEqual(shown.source.text.utf16) == true
       {
-        if !unseen { copyAIResult() }
+        if !unseen { copyAIResult(repeatedShortcut: true) }
         syncActiveWork()
       } else {
         await run(action, settings: settings, anchor: anchor, invocation: .shortcut).value

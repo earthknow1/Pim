@@ -149,6 +149,10 @@ extension NSPasteboard: CompatibilityPasteboard {
   private var clipboardCaptures = 0
   var clipboardCaptureInFlight: Bool { clipboardCaptures > 0 }
   var pasteboardChangeCount: Int { pasteboard.changeCount }
+  var canReplaceClipboard: Bool {
+    let revision = pasteboard.changeCount
+    return !pasteboard.holdsProtectedCopy && pasteboard.changeCount == revision
+  }
   private let pasteboard: any CompatibilityPasteboard
   private let environment: ReplacementEnvironment
 
@@ -217,7 +221,7 @@ extension NSPasteboard: CompatibilityPasteboard {
 
     let beforeCount = pasteboard.changeCount
     // Whatever was copied before comes back after Paste, and a page that reads late gets it.
-    guard !pasteboard.holdsProtectedCopy else { return .clipboardProtected }
+    guard canReplaceClipboard else { return .clipboardProtected }
     clipboardCaptures += 1
     defer { clipboardCaptures -= 1 }
     let saved = pasteboard.snapshot()
