@@ -117,6 +117,8 @@ public struct TextSnapshot: Sendable {
   var autoWindow: AutoWindow?
   var layoutWrite: LayoutWrite?
   var isAutoCorrection: Bool { autoWindow != nil }
+  /// Undo and Redo bring back a text that was there. It is no answer of a model.
+  var bringsBackText = false
 
   func allowsParagraphStart(_ current: @autoclosure () -> Int?) -> Bool {
     guard let autoWindow else { return true }
@@ -1673,7 +1675,8 @@ extension TextAccess {
           context.selection, result: undo.after.range, restored: before.string.utf16.count))
       : .endOfResult
     let selection = RestoreSelection(context)
-    let source = TextSnapshot(context: context, range: undo.after.range, text: undo.after.text)
+    var source = TextSnapshot(context: context, range: undo.after.range, text: undo.after.text)
+    source.bringsBackText = true
     let evidence = ReplacementEvidence(
       hasPendingInput: { self.hasPendingInput() },
       commandIsCurrent: {

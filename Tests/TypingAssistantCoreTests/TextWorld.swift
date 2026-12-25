@@ -1543,14 +1543,6 @@ extension TextWorld {
               before: source.dropFirst(same).string, after: after.dropFirst(same).string,
               author: command.number, undone: change.undone, verified: change.verified))
         }
-        if command.action == .layout, source.string == change.before,
-          wanted.first?.isNewline == true,
-          old.allSatisfy({ $0.author.command != nil }), actual == wanted.drop(while: \.isNewline)
-        {
-          // Written down in `theRepeatKeyKeepsTheFirstLineBreak`.
-          known("the repeat key drops the first line break", command)
-          return .open
-        }
         if source.string == change.before
           ? wanted.hasPrefix(actual) || actual.isEmpty
           : actual.isEmpty && change.before.hasSuffix(source.string)

@@ -22,7 +22,9 @@ import AppKit
     checkKeyboard: @MainActor () -> Bool = { true },
     mayBegin: @MainActor (NSRange) -> Bool = { _ in true }, post: @MainActor (CGEvent) -> Bool
   ) async -> WriteResult {
-    let isAnswer = !forDictation && caret == .endOfResult && snapshot.layoutWrite == nil
+    let isAnswer =
+      !forDictation && caret == .endOfResult && snapshot.layoutWrite == nil
+      && !snapshot.bringsBackText
     let text = isAnswer ? withoutLeadingBreak(text) : text
     let accepts =
       forDictation
