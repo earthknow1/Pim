@@ -407,12 +407,8 @@ import Foundation
   func children(of element: AXUIElement) -> (count: Int, last: AXUIElement?)? {
     guard let count = element.childCount else { return nil }
     guard count > 0 else { return (0, nil) }
-    var found: CFArray?
-    let status = FocusedElement.query(element) {
-      AXUIElementCopyAttributeValues(
-        element, kAXChildrenAttribute as CFString, count - 1, 1, &found)
-    }
-    guard status == .success, let last = (found as? [AXUIElement])?.last else { return nil }
+    guard let last = Self.element(element.value(kAXChildrenAttribute, at: count - 1))
+    else { return nil }
     return (count, last)
   }
 
