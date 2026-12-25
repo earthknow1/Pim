@@ -6311,3 +6311,40 @@ func aCopiedPasswordStopsTheFixAndTheNoticeSaysWhy(terminal: Bool) async {
   #expect(h.text == "rewritten")
   #expect(h.clipboard.pasteboard.changeCount == revision && h.clipboard.postedFlags.isEmpty)
 }
+
+@Test(arguments: [
+  ("Please pay at https://example.com/a", "Pay at https://example.com/a, please"),
+  ("Mail anna@example.com about it", "Write to anna@example.com about it"),
+  // The same links in other places, which the check of the answer allows.
+  ("Mine: a.example.com. Theirs: b.example.com.", "Mine: b.example.com. Theirs: a.example.com."),
+  // Names that the link detector of macOS does not know.
+  ("Report on my-bank.app today", "Today, report on my-bank.app"),
+  // Only the answer has one.
+  ("Please log in first", "Please log in at my-bank.app first"),
+  ("ส่งงานให้ด้วย", "ส่งงานให้ด้วยที่ billing.shop"),
+]) @MainActor
+func aRewriteWithALinkIsShownBeforeItReplaces(source: String, answer: String) async {
+  let h = SessionHarness(source) { _, _, _ in answer }
+  defer { h.close() }
+  h.resultMode = .replaceWhenPossible
+  h.field.selectText(source)
+  await h.perform(.rewrite)
+  #expect(h.text == source)
+  #expect(h.aiResult?.text == answer && h.aiResult?.canReplace == true)
+  #expect(h.statuses == [CommandStatus.resultReady.message])
+  // The person can still use it, and undo it.
+  await h.session.replaceAIResult()
+  #expect(h.text == answer)
+  await h.perform(.undo)
+  #expect(h.text == source)
+}
+
+@Test @MainActor func aRewriteWithoutALinkStillReplacesAtOnce() async {
+  let h = SessionHarness("Pls send 3.5 kg by 10.30 a.m.") { _, _, _ in
+    "Please send 3.5 kg by 10.30 a.m."
+  }
+  defer { h.close() }
+  h.field.selectText("Pls send 3.5 kg by 10.30 a.m.")
+  await h.perform(.rewrite)
+  #expect(h.text == "Please send 3.5 kg by 10.30 a.m." && h.aiResult == nil)
+}

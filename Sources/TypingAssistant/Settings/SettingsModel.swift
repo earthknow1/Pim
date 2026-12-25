@@ -1056,10 +1056,13 @@ struct SettingsItem: Identifiable {
           id: .resultMode(.rewrite),
           title: Localized("หลังเรียบเรียงใหม่", "After rewriting").s,
           detail: Localized(
-            "หากแทนที่ไม่ได้ Pim จะแสดงผลให้คัดลอก",
-            "If replacement isn’t available, you can still copy the result."
+            "ถ้าเห็นลิงก์หรืออีเมลในข้อความ Pim จะให้ดูผลก่อนเสมอ ถ้าแทนที่ไม่ได้ ยังคัดลอกผลได้",
+            "If the text shows a link or an email address, Pim always lets you see the result first. If it can’t replace the text, you can still copy the result."
           ).s,
-          keywords: ["Rewrite result behavior", "วิธีใช้ผล Rewrite", "Replace", "Suggest", "Preview"]),
+          keywords: [
+            "Rewrite result behavior", "วิธีใช้ผล Rewrite", "Replace", "Suggest", "Preview", "link",
+            "ลิงก์",
+          ]),
         .init(
           id: .comparison(.rewrite),
           title: Localized("แสดงส่วนที่แก้ไข", "Show changes").s,
