@@ -127,7 +127,7 @@ struct LocalModel: Equatable, Sendable {
 
   init(
     directory: URL = LocalModelStore.defaultDirectory,
-    helperURL: URL = LocalModelStore.bundledHelperURL,
+    helperURL: URL = BundledHelper.localModel.url,
     chinda4Fingerprint: (bytes: Int64, sha256: String) = (
       LocalModel.chinda4.bytes, LocalModel.chinda4.sha256
     ),
@@ -143,10 +143,6 @@ struct LocalModel: Equatable, Sendable {
     URL.applicationSupportDirectory
       .appendingPathComponent("dev.earthknow.TypingAssistant", isDirectory: true)
       .appendingPathComponent("Models", isDirectory: true)
-  }
-
-  private static var bundledHelperURL: URL {
-    Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TypingAssistantModel")
   }
 
   var runtimeAvailable: Bool { FileManager.default.isExecutableFile(atPath: helperURL.path) }

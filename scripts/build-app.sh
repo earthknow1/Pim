@@ -46,10 +46,11 @@ cp "$binary_dir/PimOCR" "$app_dir/Contents/Helpers/PimOCR"
 # SwiftPM's debug symbols list every object file by its path in the builder's home folder.
 xcrun strip -S "$app_dir/Contents/MacOS/TypingAssistant" "$app_dir/Contents/Helpers/PimOCR"
 codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant.OCR \
-  "$app_dir/Contents/Helpers/PimOCR"
+  --options runtime "$app_dir/Contents/Helpers/PimOCR"
 codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant.LocalModel \
-  "$app_dir/Contents/Helpers/TypingAssistantModel"
-codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant "$app_dir"
+  --options runtime "$app_dir/Contents/Helpers/TypingAssistantModel"
+codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant \
+  --options runtime --entitlements Resources/Pim.entitlements "$app_dir"
 codesign --verify --strict --deep "$app_dir"
 python3 scripts/check-bundle.py "$app_dir"
 if [ -z "${CODE_SIGN_IDENTITY:-}" ] && [ "${sign_identity:--}" != - ]; then
@@ -59,4 +60,16 @@ if [ -z "${CODE_SIGN_IDENTITY:-}" ] && [ "${sign_identity:--}" != - ]; then
     exit 1
   fi
 fi
+# Pim refuses to start a helper that lacks the hardened runtime or comes from another team.
+team=$(codesign -dvv "$app_dir" 2>&1 | grep '^TeamIdentifier=')
+for code in "$app_dir" "$app_dir"/Contents/Helpers/*; do
+  details=$(codesign -dvv "$code" 2>&1)
+  case $details in
+    *'flags='*'runtime)'*"$team"*) ;;
+    *)
+      echo "error: expected the hardened runtime and $team in $code" >&2
+      exit 1
+      ;;
+  esac
+done
 printf '%s\n' "$app_dir"

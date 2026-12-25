@@ -155,7 +155,9 @@ enum LocalModelRunner {
       }
       try state.withLock {
         if $0.cancelled { throw CancellationError() }
-        do { try process.run() } catch { throw CommandStatus.modelUnavailable }
+        do { try BundledHelper.localModel.run(process) } catch {
+          throw CommandStatus.modelUnavailable
+        }
         $0.process = process
       }
       defer {

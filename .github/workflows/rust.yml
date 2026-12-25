@@ -98,6 +98,10 @@ jobs:
             description=$(plutil -extract "$key" raw -o - "$contents/Info.plist")
             test -n "$description"
           done
+          # Without this entitlement the hardened runtime refuses the microphone without asking.
+          microphone=$(codesign -d --entitlements - --xml dist/Pim.app \
+            | plutil -extract 'com\.apple\.security\.device\.audio-input' raw -o - -)
+          test "$microphone" = true
           if [ "$(uname -m)" = arm64 ]; then
             test -s "$contents/Frameworks/mlx.metallib"
             "$contents/Helpers/PimLomasub" --self-test
