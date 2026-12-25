@@ -61,7 +61,8 @@ struct ModelFileStamp: Equatable, Sendable {
       path: "Preserved-\(UUID())-\(destination.lastPathComponent)")
   }
 
-  /// Stage on the destination volume so a verified replacement can be swapped atomically.
+  /// Verify the download where it lies, so quitting during the check loses nothing. Then stage it
+  /// beside the destination, so a verified replacement can be swapped atomically.
   @MainActor static func installDownload(
     _ download: URL, to destination: URL, preserving existing: Self?,
     verify: (URL, Self) async throws -> Void
@@ -71,17 +72,25 @@ struct ModelFileStamp: Equatable, Sendable {
       throw CocoaError(.fileWriteInvalidFileName)
     }
     try Task.checkCancellation()
+    guard let stamp = Self(download) else { throw CocoaError(.fileReadNoSuchFile) }
+    do {
+      try await verify(download, stamp)
+    } catch {
+      if !Task.isCancelled, Self(download) == stamp {
+        try? FileManager.default.removeItem(at: download)
+      }
+      throw error
+    }
+    try Task.checkCancellation()
     let staged = stagingURL(for: destination)
     try FileManager.default.moveItem(at: download, to: staged)
-    guard let stamp = Self(staged) else { throw CocoaError(.fileReadNoSuchFile) }
     do {
-      try await verify(staged, stamp)
-      try Task.checkCancellation()
-      try stamp.publish(staged, to: destination, preserving: existing)
+      guard let moved = Self(staged), moved.device == stamp.device, moved.inode == stamp.inode,
+        moved.bytes == stamp.bytes
+      else { throw CocoaError(.fileReadCorruptFile) }
+      try moved.publish(staged, to: destination, preserving: existing)
     } catch {
-      if safeDirectory(directory), Self(staged) == stamp {
-        try? FileManager.default.removeItem(at: staged)
-      }
+      try? FileManager.default.moveItem(at: staged, to: download)
       throw error
     }
     guard let installed = Self(destination), installed.device == stamp.device,

@@ -1,0 +1,422 @@
+import Foundation
+import Testing
+import TypingAssistantCore
+import os
+
+@testable import TypingAssistant
+
+private let body = syntheticModel(400_000)
+
+private func fixture(_ url: URL, _ body: Data = body) -> LocalModel {
+  LocalModel(
+    id: "fixture", title: "Fixture", url: url, bytes: Int64(body.count), sha256: hexDigest(body))
+}
+
+/// The real downloader with short waits.
+@MainActor private func modelStore(
+  _ root: URL, silence: TimeInterval = 1, outage: Duration = .seconds(5)
+) -> LocalModelStore {
+  LocalModelStore(directory: root) { download, progress in
+    var download = download
+    download.patience.silence = silence
+    download.patience.outage = outage
+    download.patience.pause = .milliseconds(50)
+    download.patience.spaceCheck = 100_000
+    return try await download.run(progress: progress)
+  }
+}
+
+private func partialFile(_ root: URL) -> URL { root.appending(path: "Partial-fixture.gguf") }
+
+private func files(_ root: URL) -> [String]? {
+  try? FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+}
+
+private func installed(_ root: URL) -> Data? {
+  try? Data(contentsOf: root.appending(path: "fixture.gguf"))
+}
+
+@MainActor private func withServer(
+  _ reply: @escaping @Sendable (Int, DownloadServer.Request) -> DownloadServer.Reply,
+  test: (DownloadServer, URL) async throws -> Void
+) async throws {
+  let server = try await DownloadServer(reply)
+  defer { server.stop() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  try await test(server, root)
+}
+
+/// Start a download, wait until part of it is on disk and quit Pim.
+@MainActor private func quitHalfway(_ server: DownloadServer, _ root: URL) async throws {
+  let store = modelStore(root)
+  let model = fixture(server.url)
+  let install = store.install(model)
+  try await waitForQuickInput { store.partialBytes(model) >= 100_000 }
+  store.cancelAll()
+  await install.value
+}
+
+@Test @MainActor func modelDownloadHasNoTimeLimitWhileDataArrives() async throws {
+  try await withServer { _, _ in
+    .init(body: body, pause: .milliseconds(100))
+  } test: { server, root in
+    let store = modelStore(root, silence: 1)
+    let took = await ContinuousClock().measure { await store.install(fixture(server.url)).value }
+    #expect(store.state(of: fixture(server.url)) == .installed)
+    #expect(took > .seconds(2) && server.requests.count == 1)
+  }
+}
+
+@Test @MainActor func modelDownloadContinuesAfterLostAndSilentConnections() async throws {
+  try await withServer { index, _ in
+    switch index {
+    case 0: .init(body: body, cut: 100_000)
+    case 1: .init(body: body, stall: 50_000)
+    case 2: .init(body: body, status: 503)
+    default: .init(body: body)
+    }
+  } test: { server, root in
+    let store = modelStore(root)
+    let took = await ContinuousClock().measure { await store.install(fixture(server.url)).value }
+    // The silent connection stays open for 20 seconds.
+    #expect(store.state(of: fixture(server.url)) == .installed && took < .seconds(10))
+    #expect(
+      server.requests.map(\.range) == [nil, "bytes=100000-", "bytes=150000-", "bytes=150000-"])
+    #expect(server.bytesSent == body.count)
+    #expect(files(root) == ["fixture.gguf"])
+    #expect(installed(root) == body)
+  }
+}
+
+@Test @MainActor func modelDownloadContinuesAfterPimWasQuit() async throws {
+  try await withServer { index, _ in
+    .init(body: body, pause: .milliseconds(index == 0 ? 50 : 0))
+  } test: { server, root in
+    try await quitHalfway(server, root)
+    let model = fixture(server.url)
+    let store = modelStore(root)
+    let kept = store.partialBytes(model)
+    #expect(kept >= 100_000 && kept < Int64(body.count))
+    #expect(store.state(of: model) == .available && store.installedURL(for: model) == nil)
+    await #expect(throws: CommandStatus.modelUnavailable) {
+      try await store.verifiedURL(for: model)
+    }
+    let install = store.install(model)
+    #expect(store.state(of: model) == .downloading(Double(kept) / Double(body.count)))
+    await install.value
+    #expect(store.state(of: model) == .installed)
+    #expect(server.requests.map(\.range) == [nil, "bytes=\(kept)-"])
+    #expect(files(root) == ["fixture.gguf"])
+  }
+}
+
+@Test @MainActor func quittingDuringTheCheckKeepsTheWholeDownload() async throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let download = partialFile(root)
+  try body.write(to: download)
+  let destination = root.appending(path: "fixture.gguf")
+  let work = Task { @MainActor in
+    try await ModelFileStamp.installDownload(download, to: destination, preserving: nil) { _, _ in
+      try await Task.sleep(for: .seconds(5))
+    }
+  }
+  try await Task.sleep(for: .milliseconds(50))
+  work.cancel()
+  await #expect(throws: CancellationError.self) { try await work.value }
+  #expect(files(root) == ["Partial-fixture.gguf"])
+}
+
+@Test(arguments: [false, true]) @MainActor
+func aChangedModelFileNeverMixesWithTheOldOne(serverIgnoresIfRange: Bool) async throws {
+  let old = syntheticModel(400_000, seed: 9)
+  try await withServer { index, request in
+    if index == 0 { return .init(body: old, etag: "\"v1\"", cut: 250_000) }
+    var reply = DownloadServer.Reply(body: body, etag: "\"v2\"")
+    if serverIgnoresIfRange, request.range != nil {
+      reply.status = 206
+      reply.body = body.suffix(from: 250_000)
+      reply.headers["Content-Range"] = "bytes 250000-399999/400000"
+    }
+    return reply
+  } test: { server, root in
+    let store = modelStore(root)
+    await store.install(fixture(server.url)).value
+    #expect(store.state(of: fixture(server.url)) == .installed)
+    #expect(installed(root) == body)
+    #expect(server.requests.map(\.range).prefix(2) == [nil, "bytes=250000-"])
+  }
+}
+
+@Test @MainActor func aWrongPartOfTheModelFileIsNotAppended() async throws {
+  try await withServer { index, request in
+    var reply = DownloadServer.Reply(body: body, cut: index == 0 ? 250_000 : nil)
+    if request.range != nil {
+      reply.status = 206
+      reply.headers["Content-Range"] = "bytes 0-399999/400000"
+    }
+    return reply
+  } test: { server, root in
+    let store = modelStore(root)
+    await store.install(fixture(server.url)).value
+    #expect(store.state(of: fixture(server.url)) == .installed)
+    #expect(server.requests.map(\.range) == [nil, "bytes=250000-", nil])
+  }
+}
+
+@Test(arguments: ["\"v1\"", "W/\"v1\"", nil]) @MainActor
+func aServerThatCannotResumeStartsAgainButNotForEver(etag: String?) async throws {
+  try await withServer { index, _ in
+    .init(body: body, etag: etag, ranges: false, cut: index < 5 ? 200_000 : nil)
+  } test: { server, root in
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    await store.install(model).value
+    #expect(store.state(of: model) == .failed)
+    #expect(server.requests.count == 5)
+    #expect(server.requests.last?.range == (etag == "\"v1\"" ? "bytes=200000-" : nil))
+    await store.install(model).value
+    #expect(store.state(of: model) == .installed)
+  }
+}
+
+@Test @MainActor func modelDownloadGivesUpAfterALongOutageAndKeepsItsBytes() async throws {
+  try await withServer { index, _ in
+    index == 0 ? .init(body: body, cut: 200_000) : .init(body: body, status: 503)
+  } test: { server, root in
+    let store = modelStore(root, outage: .milliseconds(600))
+    let model = fixture(server.url)
+    let took = await ContinuousClock().measure { await store.install(model).value }
+    #expect(store.state(of: model) == .failed && store.partialBytes(model) == 200_000)
+    let tries = server.requests.count
+    #expect(tries > 2 && took < .seconds(4))
+    // A new click gets its answer at once instead of waiting through the outage again.
+    await store.install(model).value
+    #expect(store.state(of: model) == .failed && store.partialBytes(model) == 200_000)
+    #expect(server.requests.count == tries + 1)
+  }
+}
+
+@Test @MainActor func aRefusedModelDownloadEndsWithoutRetry() async throws {
+  try await withServer { index, _ in
+    index == 0 ? .init(body: body, cut: 200_000) : .init(body: body, status: 404)
+  } test: { server, root in
+    let store = modelStore(root)
+    await store.install(fixture(server.url)).value
+    #expect(store.state(of: fixture(server.url)) == .failed && server.requests.count == 2)
+  }
+}
+
+@Test @MainActor func aModelOfTheWrongLengthIsNotLoaded() async throws {
+  try await withServer { _, _ in
+    .init(body: syntheticModel(500_000), pause: .milliseconds(20))
+  } test: { server, root in
+    let store = modelStore(root)
+    await store.install(fixture(server.url)).value
+    #expect(store.state(of: fixture(server.url)) == .failed && server.bytesSent < 200_000)
+    #expect(files(root) == [])
+  }
+}
+
+@Test(arguments: [300_000, 900_000]) @MainActor
+func aServerThatHidesAWrongLengthIsStopped(count: Int) async throws {
+  try await withServer { _, _ in
+    .init(body: syntheticModel(count), length: -1, pause: .milliseconds(10))
+  } test: { server, root in
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    await store.install(model).value
+    #expect(store.state(of: model) == .failed && server.requests.count == 1)
+    #expect(store.partialBytes(model) == (count < body.count ? Int64(count) : 0))
+    #expect(store.installedURL(for: model) == nil && server.bytesSent < 700_000)
+  }
+}
+
+@Test @MainActor func aModelWithTheWrongContentLeavesNothingBehind() async throws {
+  try await withServer { index, _ in
+    .init(body: index == 0 ? syntheticModel(400_000, seed: 9) : body)
+  } test: { server, root in
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    await store.install(model).value
+    #expect(store.state(of: model) == .failed)
+    #expect(files(root) == [])
+    await store.install(model).value
+    #expect(store.state(of: model) == .installed && server.requests.last?.range == nil)
+  }
+}
+
+@Test @MainActor func cancellingOrRemovingAModelRemovesItsPartialFile() async throws {
+  try await withServer { _, _ in
+    .init(body: body, pause: .milliseconds(50))
+  } test: { server, root in
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    let install = store.install(model)
+    try await waitForQuickInput { store.partialBytes(model) >= 100_000 }
+    store.cancel(model)
+    await install.value
+    #expect(store.state(of: model) == .available && store.partialBytes(model) == 0)
+    #expect(files(root) == [])
+
+    try await quitHalfway(server, root)
+    let trashed = root.appending(path: "trashed")
+    let removed = try await store.remove(model) {
+      try FileManager.default.moveItem(at: $0, to: trashed)
+    }
+    #expect(removed && store.partialBytes(model) == 0)
+    #expect(files(root) == ["trashed"])
+  }
+}
+
+@Test func cancellingAtTheStartAlwaysEndsTheDownload() async throws {
+  let server = try await DownloadServer { _, _ in .init(body: body, stall: 0) }
+  defer { server.stop() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let ended = OSAllocatedUnfairLock(initialState: 0)
+  let count = 1000
+  for index in 0..<count {
+    let download = ModelDownload(
+      url: server.url, bytes: 10, destination: root.appending(path: "\(index)"))
+    let work = Task.detached {
+      _ = try? await download.run { _ in }
+      ended.withLock { $0 += 1 }
+    }
+    Task.detached { work.cancel() }
+  }
+  try await waitForQuickInput(timeout: .seconds(15)) { ended.withLock { $0 } == count }
+}
+
+@Test @MainActor func movingAnUnfinishedDownloadToTheTrashClearsItsFailure() async throws {
+  try await withServer { index, _ in
+    index % 2 == 0 ? .init(body: body, cut: 200_000) : .init(body: body, status: 404)
+  } test: { server, root in
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    let trashed = root.appending(path: "trashed")
+    await store.install(model).value
+    #expect(store.state(of: model) == .failed && store.partialBytes(model) == 200_000)
+    let removed = try await store.remove(model) {
+      try FileManager.default.moveItem(at: $0, to: trashed)
+    }
+    #expect(removed && store.state(of: model) == .available)
+
+    // The same after a retry that the user cancels. A damaged model keeps its warning.
+    for damaged in [false, true] {
+      if damaged { try Data("GG".utf8).write(to: root.appending(path: "fixture.gguf")) }
+      await store.install(model).value
+      #expect(store.state(of: model) == .failed)
+      let retry = store.install(model)
+      store.cancel(model)
+      await retry.value
+      #expect(store.state(of: model) == (damaged ? .failed : .available))
+      #expect(store.partialBytes(model) == 0)
+    }
+  }
+}
+
+@Test @MainActor func anUnknownFileAtThePartialPathIsKeptAside() async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    try Data("notes".utf8).write(to: partialFile(root))
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    await store.install(model).value
+    #expect(store.state(of: model) == .installed)
+    let kept = files(root)?.first { $0.hasPrefix("Preserved-") }
+    #expect(kept.flatMap { ModelFileStamp(root.appending(path: $0))?.bytes } == 5)
+    #expect(files(root)?.count == 2)
+  }
+}
+
+@Test @MainActor func lowSpaceStopsAModelDownloadAndCountsWhatIsAlreadyThere() async throws {
+  try await withServer { _, _ in
+    .init(body: body, pause: .milliseconds(10))
+  } test: { server, root in
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    // Somebody else fills the disk while the download runs.
+    let looks = OSAllocatedUnfairLock(initialState: 0)
+    await store.install(model) { _ in
+      looks.withLock {
+        $0 += 1
+        return $0 < 3 ? 400_000 : 1000
+      }
+    }.value
+    let kept = store.partialBytes(model)
+    #expect(store.state(of: model) == .spaceNeeded)
+    #expect(kept >= 100_000 && kept < Int64(body.count))
+    await store.install(model) { _ in Int64(body.count) - kept - 1 }.value
+    #expect(store.state(of: model) == .spaceNeeded && server.requests.count == 1)
+    await store.install(model) { [partial = partialFile(root)] _ in
+      Int64(body.count) - (ModelFileStamp(partial)?.bytes ?? 0)
+    }.value
+    #expect(store.state(of: model) == .installed && server.requests.count == 2)
+  }
+}
+
+@Test @MainActor func partialFilesOfUnofferedModelsAreRemovedAtLaunch() async throws {
+  try await withServer { _, _ in
+    .init(body: body, cut: 200_000)
+  } test: { server, root in
+    let location = root.appending(path: "models")
+    let folder = location.appending(path: "Voice/Lomasub/old")
+    try ModelFileStamp.createDirectory(folder)
+    func begin(_ url: URL, _ destination: URL) async -> URL {
+      var download = ModelDownload(url: url, bytes: Int64(body.count), destination: destination)
+      download.patience.outage = .zero
+      _ = try? await download.run { _ in }
+      #expect(download.loaded == 200_000)
+      // The next version of Pim wants another address, so these bytes no longer count.
+      let next = ModelDownload(
+        url: url.appending(path: "2"), bytes: Int64(body.count), destination: destination)
+      #expect(next.loaded == 0)
+      return download.partial
+    }
+    let old = await begin(server.url, location.appending(path: "Old.gguf"))
+    let voice = await begin(server.url, folder.appending(path: "model.safetensors"))
+    let unrelated = location.appending(path: "Partial-notes.gguf")
+    try Data("notes".utf8).write(to: unrelated)
+    await LocalModelStore(directory: location).removeUnusedDownloads()
+    #expect(ModelFileStamp(old) == nil && ModelFileStamp(voice) == nil)
+    #expect(ModelFileStamp(unrelated)?.bytes == 5)
+
+    let kept = await begin(server.url, location.appending(path: "Kept.gguf"))
+    ModelDownload.removeStale(in: location, wanted: [server.url])
+    #expect(ModelFileStamp(kept)?.bytes == 200_000)
+  }
+}
+
+@Test @MainActor func aRedirectKeepsThePlaceInTheModelFile() async throws {
+  try await withServer { index, request in
+    request.path == "/model.gguf"
+      ? .init(body: body, redirect: "/file") : .init(body: body, cut: index == 1 ? 200_000 : nil)
+  } test: { server, root in
+    let store = modelStore(root)
+    await store.install(fixture(server.url)).value
+    #expect(store.state(of: fixture(server.url)) == .installed)
+    let loads = server.requests.filter { $0.path == "/file" }
+    #expect(loads.map(\.range) == [nil, "bytes=200000-"])
+    #expect(loads.map { $0.headers["if-range"] } == [nil, "\"v1\""])
+    #expect(server.bytesSent == body.count)
+  }
+}
+
+@Test @MainActor func twoDownloadsNeverWriteTheSamePartialFile() async throws {
+  try await withServer { _, _ in
+    .init(body: body, pause: .milliseconds(30))
+  } test: { server, root in
+    let model = fixture(server.url)
+    let first = modelStore(root)
+    let install = first.install(model)
+    try await waitForQuickInput { first.partialBytes(model) >= 50_000 }
+    let second = modelStore(root)
+    await second.install(model).value
+    #expect(second.state(of: model) == .failed)
+    await install.value
+    #expect(first.state(of: model) == .installed)
+  }
+}
