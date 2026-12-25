@@ -99,7 +99,7 @@ If you do not want that, turn off **Reduce Caps Lock delay** in Settings → Gen
 | macOS permission | When Pim asks | What it is for |
 | --- | --- | --- |
 | Accessibility<br>System & App Protection Override on macOS 27.3 and later | First launch. Required | Receive the shortcuts, read the text field you are typing in, and put the corrected text back |
-| Screen Recording | When you want ⌃⌥⌘7 or ⌃⌥⌘5 | Read the text inside the frame you drag, and nothing outside it |
+| Screen Recording | When you want ⌃⌥⌘7 or ⌃⌥⌘5 | Read the text inside the frame you drag, or in the window in front when you press Return, and nothing outside it |
 | Microphone | The first time you dictate | Listen while you are dictating |
 | Speech Recognition | Dictation on macOS before 26 | Transcribe with Apple's on-device recogniser |
 

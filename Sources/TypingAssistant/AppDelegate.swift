@@ -66,41 +66,7 @@ import notify
   private let messages: MessageLog
   private let spokenResult: SpokenResult
   private let sounds: DictationSounds
-  private lazy var screenshot: ScreenshotCapture = {
-    let capture = ScreenshotCapture()
-    capture.isPanning = { [weak input] in input?.panningScreenText == true }
-    capture.onSelectingText = { [weak input] in input?.selectingScreenText = $0 }
-    capture.canCapture = { [weak self] in
-      guard let self else { return false }
-      return canCaptureScreenshot(screenshot.destination.action)
-    }
-    capture.onAbandon = { [weak self] in
-      guard let self, !screenshot.destination.copiesText else { return }
-      models.cancelPreload()
-      quickActions.bringBack()
-    }
-    capture.onEnd = { [weak self] in self?.refreshCommandRouting() }
-    capture.onImage = { [weak self] image, anchor in
-      guard let self else { return }
-      quickActions.translateScreenshot(image, anchor: anchor, bundle: input.activeBundle)
-    }
-    capture.onTextImage = { [weak self] image, revision, trace in
-      self?.captureText.read(image, since: revision, trace: trace)
-    }
-    capture.onError = { [weak self] in
-      guard let self else { return }
-      if screenshot.destination.copiesText {
-        captureText.show(.readFailed)
-        return
-      }
-      session.showNotice(
-        Localized(
-          "จับภาพไม่ได้ ตรวจสิทธิ์บันทึกหน้าจอของ Pim แล้วลองอีกครั้ง",
-          "Couldn’t capture the area. Check Pim’s Screen Recording permission and try again."
-        ).s)
-    }
-    return capture
-  }()
+  private let screenshot: ScreenshotCapture
   private lazy var quickActions: QuickActionsWindow = {
     let model = QuickInputModel(
       models: models, diagnose: { $0.record() },
@@ -249,7 +215,8 @@ import notify
   init(
     input: InputMonitor = InputMonitor(), selectionButton: SelectionButton = SelectionButton(),
     captureText: CaptureText = CaptureText(), messages: MessageLog = MessageLog(),
-    spokenResult: SpokenResult = SpokenResult(), sounds: DictationSounds = DictationSounds()
+    spokenResult: SpokenResult = SpokenResult(), sounds: DictationSounds = DictationSounds(),
+    screenshot: ScreenshotCapture = ScreenshotCapture()
   ) {
     self.messages = messages
     self.spokenResult = spokenResult
@@ -257,7 +224,9 @@ import notify
     self.input = input
     self.selectionButton = selectionButton
     self.captureText = captureText
+    self.screenshot = screenshot
     super.init()
+    connectScreenshot()
     spokenResult.maySpeak = { [weak self] in
       guard let self else { return false }
       return input.canInterruptSpeech && voiceStatus == nil
@@ -268,13 +237,88 @@ import notify
       self?.compatibility.clipboardCaptureInFlight ?? true
     }
     captureText.onChange = { [weak self] in
-      if let status = self?.captureText.status, status != .reading {
-        self?.messages.post(status.help, status.kind)
+      guard let self else { return }
+      if let status = self.captureText.status, status != .reading {
+        // The outcome is only drawn beside the P.
+        messages.keep(status.help, status.kind)
+        sayWithoutWindow(Announcement.spoken(status.help), interrupts: status.kind == .problem)
       }
-      self?.refreshIndicator()
-      self?.updateEscapeCapture()
+      refreshIndicator()
+      updateEscapeCapture()
     }
     selectionButton.onMenuVisibilityChange = { [weak self] in self?.updateEscapeCapture() }
+  }
+
+  private func connectScreenshot() {
+    input.onDismissAI = { [weak self] in
+      guard let self else { return }
+      spokenResult.stop()
+      if screenshot.isActive || captureText.isReading {
+        cancelScreenCapture()
+        return
+      }
+      keyboardReturn.dropWork()
+      if quickActions.dismissOnEscape(selectionActive: session.canDismissAI) { return }
+      if session.cancelTranslationRewrite() { return }
+      session.dismissAIResult()
+      selectionButton.hideMenu()
+      refreshCommandRouting()
+    }
+    input.onCaptureWindow = { [weak self] in
+      self?.spokenResult.stop()
+      self?.screenshot.captureFrontWindow()
+    }
+    screenshot.onAwaitingRegion = { [weak self] waits in
+      guard let self else { return }
+      input.awaitsRegion = waits
+      if waits {
+        updateEscapeCapture()
+        sayWithoutWindow(Announcement.capture(copying: screenshot.destination.copiesText))
+      } else {
+        // The keys it names belong to the app again.
+        spokenResult.stop()
+      }
+    }
+    screenshot.onNoWindow = { [weak self] in self?.sayWithoutWindow($0) }
+    screenshot.frontWindow = { [field] ignored in
+      let front = FocusedElement.withInputBudget {
+        field.focusedWindow.map { ($0, field.hasKeyboard($0.element, of: $0.pid)) }
+      }
+      guard let (window, hasKeyboard) = front else { return nil }
+      return FrontWindow(
+        window, hasKeyboard: hasKeyboard, in: await FrontWindow.list(), ignoring: ignored)
+    }
+    screenshot.isPanning = { [weak input] in input?.panningScreenText == true }
+    screenshot.onSelectingText = { [weak input] in input?.selectingScreenText = $0 }
+    screenshot.canCapture = { [weak self] in
+      guard let self else { return false }
+      return canCaptureScreenshot(screenshot.destination.action)
+    }
+    screenshot.onAbandon = { [weak self] in
+      guard let self, !screenshot.destination.copiesText else { return }
+      models.cancelPreload()
+      quickActions.bringBack()
+    }
+    screenshot.onEnd = { [weak self] in self?.refreshCommandRouting() }
+    screenshot.onImage = { [weak self] image, anchor in
+      guard let self else { return }
+      quickActions.translateScreenshot(image, anchor: anchor, bundle: input.activeBundle)
+    }
+    screenshot.onTextImage = { [weak self] image, revision, trace in
+      self?.captureText.read(image, since: revision, trace: trace)
+    }
+    screenshot.onError = { [weak self] in
+      guard let self else { return }
+      if screenshot.destination.copiesText {
+        captureText.show(.readFailed)
+        return
+      }
+      session.showNotice(
+        Localized(
+          "จับภาพไม่ได้ ตรวจสิทธิ์บันทึกหน้าจอของ Pim แล้วลองอีกครั้ง",
+          "Couldn’t capture the area. Check Pim’s Screen Recording permission and try again."
+        ).s)
+    }
   }
 
   private static func copyResult(_ text: String) -> Bool {
@@ -336,20 +380,6 @@ import notify
     input.onQuickKey = { [weak self] key in
       guard let self, quickActions.isVisible, !input.suspended else { return }
       quickActions.handle(key)
-    }
-    input.onDismissAI = { [weak self] in
-      guard let self else { return }
-      spokenResult.stop()
-      if screenshot.isActive || captureText.isReading {
-        cancelScreenCapture()
-        return
-      }
-      keyboardReturn.dropWork()
-      if quickActions.dismissOnEscape(selectionActive: session.canDismissAI) { return }
-      if session.cancelTranslationRewrite() { return }
-      session.dismissAIResult()
-      selectionButton.hideMenu()
-      refreshCommandRouting()
     }
     input.onSelectionDragEnded = { [weak self] drag in
       self?.queueSelectionButton(after: drag)
@@ -849,7 +879,6 @@ import notify
     }
     trace.end(.permissionGranted)
     dismissSelectionButton()
-    defer { if screenshot.isActive { messages.say(Announcement.capture(copying: copying)) } }
     if copying {
       quickActions.releaseMenuKeys()
       screenshot.start(
@@ -1251,9 +1280,10 @@ import notify
     }
   }
 
-  /// VoiceOver reads a notice or panel by itself. Without one it drops what Pim announces.
-  private func sayWithoutWindow(_ text: String) {
-    if !spokenResult.say(text) { messages.say(text) }
+  /// VoiceOver reads a notice or panel by itself. Without one, or over the overlay of a screen
+  /// capture, it drops what Pim announces.
+  private func sayWithoutWindow(_ text: String, interrupts: Bool = false) {
+    if !spokenResult.say(text) { messages.say(text, interrupts: interrupts) }
   }
 
   private func announce(_ result: CommandSession.AIResult) {
