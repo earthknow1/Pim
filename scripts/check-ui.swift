@@ -143,7 +143,8 @@ let onlyHere: [OnlyHere] = [
     files: ["AccessibilityText.swift", "CompatibilityController.swift"],
     instead: "Type with TextAccess.replace. It stops when the field, the app or the focus changes."),
   OnlyHere(
-    names: ["atPrompt:"], files: ["CompatibilityController.swift", "FieldText.swift"],
+    names: ["atPrompt:"],
+    files: ["CompatibilityController.swift", "FieldText.swift", "RetypeController.swift"],
     instead: "Use FieldText(text, for: field). It asks the field itself if it is a terminal."),
   OnlyHere(
     names: ["keyboardEventSource:"], files: ["KeyboardReplacement.swift"],
