@@ -388,7 +388,7 @@ var renderDirectory: URL? {
       name =
         [snapshot.description, snapshot.title, snapshot.placeholder, snapshot.value]
         .first { !$0.isEmpty } ?? ""
-      children = snapshot.children.map(Node.init)
+      children = snapshot.children.map { Node(SettingsAX(element: $0)) }
     }
   }
 }
