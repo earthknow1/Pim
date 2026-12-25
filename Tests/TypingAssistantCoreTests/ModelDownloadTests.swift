@@ -28,6 +28,15 @@ private func fixture(_ url: URL, _ body: Data = body) -> LocalModel {
 
 private func partialFile(_ root: URL) -> URL { root.appending(path: "Partial-fixture.gguf") }
 
+/// The mark of an earlier run of Pim, without which the file could be anything.
+private func markAsBegun(_ file: URL, url: URL) throws {
+  let tag = Data(#"{"url":"\#(url.absoluteString)"}"#.utf8)
+  let result = tag.withUnsafeBytes {
+    setxattr(file.path, "dev.earthknow.TypingAssistant.download", $0.baseAddress, $0.count, 0, 0)
+  }
+  try #require(result == 0)
+}
+
 private func files(_ root: URL) -> [String]? {
   try? FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
 }
@@ -332,6 +341,27 @@ func aServerThatHidesAWrongLengthIsStopped(count: Int) async throws {
   }
 }
 
+@Test(arguments: [false, true]) @MainActor
+func aFileWithASecondNameIsNotWrittenThrough(begunByPim: Bool) async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    let other = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: other) }
+    let linked = other.appending(path: "empty")
+    let access: [FileAttributeKey: Any] = [.posixPermissions: 0o644]
+    try #require(
+      FileManager.default.createFile(atPath: linked.path, contents: nil, attributes: access))
+    try FileManager.default.linkItem(at: linked, to: partialFile(root))
+    if begunByPim { try markAsBegun(partialFile(root), url: server.url) }
+    let store = modelStore(root)
+    await store.install(fixture(server.url)).value
+    #expect(installed(root) == body && ModelFileStamp(linked)?.bytes == 0)
+    let mode = ModelFileStamp(root.appending(path: "fixture.gguf"))?.mode
+    #expect(mode == S_IFREG | 0o600)
+  }
+}
+
 @Test @MainActor func lowSpaceStopsAModelDownloadAndCountsWhatIsAlreadyThere() async throws {
   try await withServer { _, _ in
     .init(body: body, pause: .milliseconds(10))
@@ -458,6 +488,69 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
   }
 }
 
+@Test @MainActor func cancellingASecondDownloadLeavesTheFirstAlone() async throws {
+  try await withServer { _, _ in
+    .init(body: body, pause: .milliseconds(30))
+  } test: { server, root in
+    let model = fixture(server.url)
+    let first = modelStore(root)
+    let install = first.install(model)
+    try await waitForQuickInput { first.partialBytes(model) >= 50_000 }
+    let second = modelStore(root)
+    let other = second.install(model)
+    second.cancel(model)
+    await other.value
+    await #expect(throws: POSIXError.self) {
+      try await second.remove(model) { try FileManager.default.removeItem(at: $0) }
+    }
+    #expect(first.partialBytes(model) >= 50_000)
+    await install.value
+    #expect(first.state(of: model) == .installed && installed(root) == body)
+  }
+}
+
+/// URLSession holds on to its delegate for a moment after the end. The lock must not wait for that.
+@Test func theNextTransferCanHaveThePartialFileAtOnce() async throws {
+  let server = try await DownloadServer { _, _ in .init(body: body.prefix(1000), length: -1) }
+  defer { server.stop() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  func download() -> ModelDownload {
+    ModelDownload(
+      url: server.url, bytes: Int64(body.count), destination: root.appending(path: "fixture.gguf"))
+  }
+  for _ in 0..<40 {
+    let first = download()
+    _ = try? await first.run { _ in }
+    first.release()
+    #expect(first.loaded == 1000)
+    download().discard()
+    #expect(files(root) == [])
+  }
+}
+
+@Test @MainActor func aSecondDownloadCannotChangeTheFileUnderTheFirst() async throws {
+  let new = syntheticModel(400_000, seed: 9)
+  try await withServer { index, _ in
+    if index == 1 { return .init(body: body, delay: .milliseconds(800)) }
+    return index == 0
+      ? .init(body: body, cut: 200_000) : .init(body: new, etag: "\"v2\"", cut: 200_000)
+  } test: { server, root in
+    let model = fixture(server.url)
+    let first = modelStore(root, silence: 3, outage: .zero)
+    await first.install(model).value
+    #expect(first.partialBytes(model) == 200_000)
+    let install = first.install(model)
+    try await waitForQuickInput { server.requests.count == 2 }
+    let second = modelStore(root, outage: .zero)
+    await second.install(model).value
+    #expect(second.state(of: model) == .failed)
+    await install.value
+    #expect(first.state(of: model) == .installed && installed(root) == body)
+    #expect(server.requests.count == 2)
+  }
+}
+
 @MainActor private func voiceAssets(
   _ root: URL, _ source: URL, free: Int64 = .max,
   trash: @escaping (URL) throws -> Void = { _ in }
@@ -486,12 +579,7 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
   let kept = ByteCountFormatter.string(fromByteCount: Int64(body.count), countStyle: .file)
   #expect(settings.modelLibraryStatus(.chinda4) == nil && !settings.storage.contains(kept))
 
-  // The mark of an earlier run of Pim, without which the file could be anything.
-  let tag = Data(#"{"url":"\#(LocalModel.chinda4.url.absoluteString)"}"#.utf8)
-  let result = tag.withUnsafeBytes {
-    setxattr(file.path, "dev.earthknow.TypingAssistant.download", $0.baseAddress, $0.count, 0, 0)
-  }
-  try #require(result == 0)
+  try markAsBegun(file, url: LocalModel.chinda4.url)
   #expect(settings.modelLibraryStatus(.chinda4)?.contains(kept) == true)
   #expect(settings.storage.contains(kept))
 

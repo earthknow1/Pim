@@ -171,6 +171,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
           }
           try Task.checkCancellation()
           let download = download(for: file)
+          defer { download.release() }
           try download.checkSpace()
           let temp = try await fetch(download)
           let stamp = try await ModelFileStamp.installDownload(
@@ -220,7 +221,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
     defer { isRemoving = false }
     // Partial files are Pim's own, so a damaged file beside them must not hold them back.
     let unfinished = files.map { download(for: $0) }.filter { $0.loaded > 0 }
-    for part in unfinished { try trash(part.partial) }
+    for part in unfinished { try part.remove(trash) }
     if !unfinished.isEmpty, !hasStoredFiles {
       status = .notInstalled
       return refresh()

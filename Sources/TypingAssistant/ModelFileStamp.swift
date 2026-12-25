@@ -20,6 +20,12 @@ struct ModelFileStamp: Equatable, Sendable {
     self.init(info)
   }
 
+  init?(_ descriptor: Int32) {
+    var info = stat()
+    guard fstat(descriptor, &info) == 0 else { return nil }
+    self.init(info)
+  }
+
   private init(_ info: stat) {
     device = info.st_dev
     inode = info.st_ino
@@ -29,10 +35,7 @@ struct ModelFileStamp: Equatable, Sendable {
     nanoseconds = info.st_ctimespec.tv_nsec
   }
 
-  func matches(_ descriptor: Int32) -> Bool {
-    var info = stat()
-    return fstat(descriptor, &info) == 0 && Self(info) == self
-  }
+  func matches(_ descriptor: Int32) -> Bool { Self(descriptor) == self }
 
   static func safeDirectory(_ url: URL) -> Bool {
     guard Self(url)?.isDirectory == true, let resolved = realpath(url.path, nil) else {

@@ -486,6 +486,7 @@ struct LocalModel: Equatable, Sendable {
     states[model.id] = .downloading(download.fraction)
     let task = Task { @MainActor [self] in
       defer {
+        download.release()
         transfers[model.id] = nil
         abandoned.remove(model.id)
         revision += 1
@@ -620,7 +621,7 @@ struct LocalModel: Equatable, Sendable {
     if model.profile == .chinda4 { chinda4.releaseWhenIdle() }
     let unfinished = partialBytes(model) > 0
     if unfinished {
-      try trash(download(for: model).partial)
+      try download(for: model).remove(trash)
       revision += 1
     }
     let url = file(for: model)

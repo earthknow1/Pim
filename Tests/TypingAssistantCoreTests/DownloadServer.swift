@@ -20,6 +20,8 @@ final class DownloadServer: Sendable {
     var stall: Int?
     /// Wait this long between pieces of 16 KB.
     var pause = Duration.zero
+    /// Wait this long before the answer.
+    var delay = Duration.zero
     var redirect: String?
     var headers: [String: String] = [:]
   }
@@ -111,6 +113,7 @@ extension DownloadServer.Reply {
     let head =
       "HTTP/1.1 \(code) Test\r\n"
       + headers.map { "\($0): \($1)\r\n" }.joined() + "\r\n"
+    if delay > .zero { try? await Task.sleep(for: delay) }
     guard await deliver(Data(head.utf8), to: client) else { return client.cancel() }
     var rest = payload.prefix(cut ?? stall ?? payload.count)
     while !rest.isEmpty {

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// Loads one pinned file. What has arrived waits in a partial file beside the destination, so a
 /// lost connection, sleep or a restart of Pim goes on from there. This only collects bytes: the
@@ -35,6 +36,7 @@ struct ModelDownload: Sendable {
   let partial: URL
   let availableCapacity: Capacity
   var patience = Patience()
+  private let claim = Claim()
 
   init(
     url: URL, bytes: Int64, destination: URL,
@@ -69,9 +71,30 @@ struct ModelDownload: Sendable {
     }
   }
 
-  /// Remove what has arrived, but never a file that Pim did not begin.
+  /// The partial file as this transfer wrote it, to compare with what lies at its path.
+  var owned: ModelFileStamp? { claim.file.flatMap { ModelFileStamp($0.fileDescriptor) } }
+
+  /// Remove what has arrived, but never a file that Pim did not begin or another transfer owns.
   func discard() {
-    if Self.tag(of: partial) != nil { try? FileManager.default.removeItem(at: partial) }
+    guard let file = try? claim.file ?? existing() else { return }
+    if ModelFileStamp(partial)?.matches(file.fileDescriptor) == true { unlink(partial.path) }
+    claim.file = nil
+    try? file.close()
+  }
+
+  /// Let the next transfer have the partial file. An empty one is of no use to it.
+  /// Closing it here matters: URLSession still holds on to the last connection for a moment.
+  func release() {
+    if owned?.bytes == 0 { discard() }
+    try? claim.file?.close()
+    claim.file = nil
+  }
+
+  /// Move what has arrived to the Trash. Fails while another transfer owns it.
+  func remove(_ trash: (URL) throws -> Void) throws {
+    let file = try existing()
+    defer { try? file?.close() }
+    try trash(partial)
   }
 
   /// A partial file for a version that Pim no longer offers can never be finished.
@@ -79,21 +102,28 @@ struct ModelDownload: Sendable {
     let wanted = Set(wanted.map(\.absoluteString))
     let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
     while let file = files?.nextObject() as? URL {
-      guard file.lastPathComponent.hasPrefix(prefix), let tag = tag(of: file),
-        !wanted.contains(tag.url)
+      guard file.lastPathComponent.hasPrefix(prefix), tag(of: file) != nil,
+        let lock = try? lock(file)
       else { continue }
-      try? FileManager.default.removeItem(at: file)
+      // Only the locked file counts, whatever the path meant before.
+      if let tag = tag(of: lock), !wanted.contains(tag.url), let stamp = ModelFileStamp(file),
+        stamp.isFile, stamp.matches(lock.fileDescriptor)
+      {
+        unlink(file.path)
+      }
+      try? lock.close()
     }
   }
 
   /// Returns the partial file once it has the full length.
   func run(progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    let file = try own()
     let clock = SuspendingClock()
     var lastData: SuspendingClock.Instant?
     var pause = patience.pause
     var restarts = 0
     while loaded < bytes {
-      let connection = ModelDownloadConnection(self, progress: progress)
+      let connection = ModelDownloadConnection(self, file: file, progress: progress)
       do {
         try await connection.run()
         return partial
@@ -103,7 +133,7 @@ struct ModelDownload: Sendable {
         if connection.restarted || changed { restarts += 1 }
         guard restarts <= patience.restarts else { throw error }
         if changed {
-          discard()
+          try restart(file, etag: nil)
           continue
         }
         guard error is URLError else { throw error }
@@ -127,22 +157,78 @@ struct ModelDownload: Sendable {
     let etag: String?
   }
 
-  fileprivate static func tag(of file: URL) -> Tag? {
+  private static func tag(_ read: (UnsafeMutableRawBufferPointer) -> Int) -> Tag? {
     var data = Data(count: 4096)
-    let count = data.withUnsafeMutableBytes {
-      getxattr(file.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
-    }
+    let count = data.withUnsafeMutableBytes(read)
     return count > 0 ? try? JSONDecoder().decode(Tag.self, from: data.prefix(count)) : nil
   }
 
-  /// Open the partial file for one writer: a second one would mix up the bytes. A file that Pim did
-  /// not begin is kept aside, like every other original.
-  fileprivate func open() throws -> FileHandle {
-    if let stamp = ModelFileStamp(partial), stamp.bytes > 0, Self.tag(of: partial) == nil {
+  private static func tag(of file: URL) -> Tag? {
+    tag { getxattr(file.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }
+  }
+
+  fileprivate static func tag(of file: FileHandle) -> Tag? {
+    tag { fgetxattr(file.fileDescriptor, attribute, $0.baseAddress, $0.count, 0, 0) }
+  }
+
+  /// The open and locked partial file. Copies of a download share it.
+  private final class Claim: Sendable {
+    private let held = OSAllocatedUnfairLock<FileHandle?>(uncheckedState: nil)
+    var file: FileHandle? {
+      get { held.withLockUnchecked { $0 } }
+      set { held.withLockUnchecked { $0 = newValue } }
+    }
+  }
+
+  /// One transfer owns the partial file from here until `release()`, so a second one, also of
+  /// another copy of Pim, can neither mix up the bytes nor remove them. What Pim did not begin is
+  /// kept aside, like every other original.
+  private func own() throws -> FileHandle {
+    if let file = claim.file { return file }
+    let before = ModelFileStamp(partial)
+    if let file = try existing() {
+      claim.file = file
+      let size = ModelFileStamp(file.fileDescriptor)?.bytes ?? 0
+      if Self.tag(of: file)?.url != url.absoluteString || size > bytes {
+        try restart(file, etag: nil)
+      }
+      return file
+    }
+    if let before {
+      // Another transfer can have put its own file there meanwhile.
+      guard ModelFileStamp(partial) == before else { throw POSIXError(.EBUSY) }
       try FileManager.default.moveItem(at: partial, to: ModelFileStamp.stagingURL(for: partial))
     }
+    let file = try Self.lock(partial, O_CREAT | O_EXCL)
+    claim.file = file
+    try restart(file, etag: nil)
+    return file
+  }
+
+  /// What Pim began at the partial path, or nothing. Fails while another transfer owns it.
+  private func existing() throws -> FileHandle? {
+    guard ModelFileStamp(partial)?.isFile == true else { return nil }
+    let file: FileHandle
+    do {
+      file = try Self.lock(partial)
+    } catch let error as POSIXError where error.code != .EWOULDBLOCK {
+      return nil
+    }
+    // The path can have got another file between the look and the lock.
+    guard let stamp = ModelFileStamp(partial), stamp.matches(file.fileDescriptor) else {
+      throw POSIXError(.EBUSY)
+    }
+    // Writing to a file with a second name would change that one too.
+    var info = stat()
+    guard fstat(file.fileDescriptor, &info) == 0, info.st_nlink == 1, Self.tag(of: file) != nil
+    else { return nil }
+    return file
+  }
+
+  /// A helper that starts meanwhile must not inherit the lock.
+  private static func lock(_ file: URL, _ flags: Int32 = 0) throws -> FileHandle {
     let descriptor = Darwin.open(
-      partial.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_EXLOCK, 0o600)
+      file.path, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK | flags, 0o600)
     guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
   }
@@ -165,18 +251,21 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   private let etag: String?
   private var position: Int64
   private var checked: Int64 = 0
-  private var file: FileHandle?
+  private let file: FileHandle
   private var failure: (any Error)?
   private var done: CheckedContinuation<Void, any Error>?
   private var outcome: Result<Void, any Error>?
   private(set) var received: Int64 = 0
   private(set) var restarted = false
 
-  init(_ download: ModelDownload, progress: @escaping @Sendable (Double) -> Void) {
+  init(
+    _ download: ModelDownload, file: FileHandle, progress: @escaping @Sendable (Double) -> Void
+  ) {
     self.download = download
+    self.file = file
     self.progress = progress
-    position = download.loaded
-    etag = position > 0 ? ModelDownload.tag(of: download.partial)?.etag : nil
+    position = ModelFileStamp(file.fileDescriptor)?.bytes ?? 0
+    etag = position > 0 ? ModelDownload.tag(of: file)?.etag : nil
   }
 
   func run() async throws {
@@ -217,15 +306,11 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
       guard length == NSURLSessionTransferSizeUnknown || length == download.bytes else {
         throw ModelDownload.Failure.refused
       }
-      let file = try download.open()
-      self.file = file
       restarted = position > 0
       try download.restart(file, etag: etag)
       position = 0
     case 206 where self.etag != nil:
       let range = http.value(forHTTPHeaderField: "Content-Range") ?? ""
-      let file = try download.open()
-      self.file = file
       guard etag == self.etag, range.hasPrefix("bytes \(position)-"),
         range.hasSuffix("/\(download.bytes)"), try file.seekToEnd() == UInt64(position)
       else { throw ModelDownload.Failure.changed }
@@ -242,7 +327,7 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   }
 
   private func write(_ data: Data) throws {
-    guard Int64(data.count) <= download.bytes - position, let file else {
+    guard Int64(data.count) <= download.bytes - position else {
       download.discard()
       throw ModelDownload.Failure.refused
     }
@@ -290,7 +375,6 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   func urlSession(
     _ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?
   ) {
-    try? file?.close()
     // After sleep the session can also report a plain POSIX error for a lost connection.
     let lost = error.map { $0 as? URLError ?? URLError(.networkConnectionLost) }
     let short = position < download.bytes ? ModelDownload.Failure.refused : nil
