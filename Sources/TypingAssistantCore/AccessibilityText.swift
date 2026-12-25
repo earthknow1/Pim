@@ -1254,9 +1254,10 @@ struct TextReplacement {
     return readRaw(range, element: element)
   }
 
+  // The saved field, also behind a panel. Whoever needs the keyboard there asks for the context.
   private func element(in origin: UUID) -> AXUIElement? {
     guard self.origin == origin, let element, !IsSecureEventInputEnabled(),
-      app?.processIdentifier == pid
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     else { return nil }
     return element
   }

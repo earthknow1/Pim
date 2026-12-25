@@ -1348,23 +1348,33 @@ func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async
   #expect(h.text == "behind l;ylfu")
 }
 
-/// The panel closes between the read that failed behind it and the next question.
-@Test @MainActor func aPanelThatClosesDuringTheCheckKeepsUndo() async throws {
+/// A panel can open and close at any moment around the check. Only the words in the document decide.
+@Test(arguments: ["never", "before", "during"], [true, false]) @MainActor
+func aPanelNeverDecidesAboutUndo(panel: String, held: Bool) async throws {
   let h = SessionHarness("behind l;ylfu")
   defer { h.close() }
   await h.perform(.layout)
   try #require(h.commands.hasUndo)
   let origin = h.field.origin
-  h.field.keyboardIsElsewhere = true
-  h.field.afterHolds = { [unowned h] in h.field.keyboardIsElsewhere = false }
+  if !held { h.text = "behind another" }
+  var checks = 0
+  h.field.keyboardIsElsewhere = panel == "before"
+  h.field.beforeHolds = { [unowned h] in
+    checks += 1
+    if panel == "during" { h.field.keyboardIsElsewhere = true }
+  }
+  h.field.afterHolds = { [unowned h] in
+    if panel == "during" { h.field.keyboardIsElsewhere = false }
+  }
   h.session.focusChanged()
   _ = h.field.context
   h.session.textDidChange(checkingUndo: true)
-  #expect(h.commands.hasUndo && h.field.origin == origin)
+  #expect(checks > 0 && h.commands.hasUndo == held && h.field.origin == origin)
+  h.field.beforeHolds = {}
   h.field.afterHolds = {}
   h.field.keyboardIsElsewhere = false
   await h.perform(.undo)
-  #expect(h.text == "behind l;ylfu")
+  #expect(h.text == (held ? "behind l;ylfu" : "behind another"))
 }
 
 /// The event tap also hears what is typed in Spotlight. None of it reaches the document.
