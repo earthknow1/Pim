@@ -17,10 +17,10 @@ It was built from Chromium's source and from one look at Chrome 159, so it has t
 - `cases.py`: every page, what is done there, and the marks.
 - `Probe/`: a test that starts a browser, posts keys and clicks, and calls Pim's own command and dictation sessions. `run.sh` puts it into the tests of Pim.
 - `server.py`: hands commands to the page and its text back. The text never comes from Accessibility, because that is what Pim uses.
-- `judge.py`: gives the verdicts. It reads the text before and after, the clipboard and the notices, and never what the rule of Pim answered. `test_judge.py` shows that it can say each verdict.
+- `judge.py`: gives the verdicts. It reads the text before and after, the clipboard, the answer of AI that Pim showed and the notices, and never what the rule of Pim answered. `test_judge.py` shows that it can say each verdict.
 - `record.py`: prints the rest for people: the rule's answers, every question to the browser, and the times.
 - `test_pages.py`: checks the pages in a Chrome without a window and without Pim.
-- `run.sh`: does it all on one Mac.
+- `run.sh`: does it all on one Mac. `report.sh` then prints the record and the verdicts, also when the run was cut off.
 
 The probe posts keys to whatever is in front, so it stops at once on a Mac that is not a virtual one.
 `.github/workflows/web-lines.yml` runs it on GitHub's Macs, for this branch only.
@@ -30,7 +30,7 @@ No account, no other website and no text of a person is part of it.
 | Code | What it is | Where it runs |
 |---|---|---|
 | `before` | without any check of the lines | stable Chrome, Safari |
-| `reviewed` | with the check, and with a mistake that a reader found in lists | stable Chrome, step 17 |
+| `reviewed` | with the check, and with two mistakes that a reader found: lists, and a dictation that ends without a word | stable Chrome, steps 8 and 17 |
 | `now` | this branch | all |
 
 | Mac | Browsers for `now` |
@@ -50,13 +50,18 @@ After each act the text of the page is one of these:
 - **right**: the wanted text, line for line.
 - **same**: the text from before.
 - **partly**: only for a dictation that ended early. The words that were heard until then stand in their place.
-- **harm**: anything else. Also a clipboard that changed, a text that changes later without an act, and a next letter that lands in another place than behind the word.
+- **harm**: anything else. Also a clipboard that changed, a text that changes later without an act, a caret that has left the field after an act of Pim, and a next letter that lands in another place than behind the word.
 
-A step gets one of four verdicts:
+A step gets one of four verdicts, the worst that applies:
 
-- **HARM** if one case did harm.
+- **HARM** if one case did harm. Every act that was written down is judged, also when the case broke off later.
 - **STOP** if one case came out as the column "Stops" names.
-- **not answered** if a case did not run to its end, if Pim left a line alone without saying why, or if the browser failed its control (step 0). Then Pim may not have worked there at all, and "left alone" says nothing.
+- **not answered** if one of these is true. Then Pim may not have worked there at all, and "left alone" says nothing.
+  - A case did not run to its end.
+  - Pim left the text alone without a notice. Where a line is refused, or a fix or a dictation was wanted, the notice has to give one of the reasons for a line.
+  - An answer of AI was neither written nor shown.
+  - Pim should write in this step and wrote in none of its cases.
+  - The run of this browser is invalid, see "Which run counts".
 - **passed** otherwise. A case that is neither as marked nor harmful, for example a refusal where a fix was hoped for, is named in the table.
 
 "Refuses" means: the text is the same, the notice gives one of the reasons for a line, and the next letter lands behind the word.
@@ -70,18 +75,18 @@ The rule asks only Chromium. In Safari a fix in any line is right too, and count
 | 2 | `<p>`, `<div>` and `<br>`: a word at the end of the first or middle line. A word inside a line | refuses. Inside a line: fixes | inside a line: a refusal |
 | 3 | A picture, a rule or a card below the last text, under nothing, an empty line or one letter | refuses | |
 | 4 | Dictation above, below and between pictures and rules, and above a signature | does not start and says why | |
-| 5 | The whole middle line selected, and a selection that reaches into the next line. A fix, and an answer of AI | refuses. An answer is not written | |
+| 5 | The whole middle line selected, and a selection that reaches into the next line. A fix, and an answer of AI | refuses. An answer is shown and not written | |
 | 6 | A word in the middle of a list, behind bold text, beside lines of one letter, Thai marks, an emoji, in a code block | refuses | |
 | 7 | Text boxes, typed with real keys. The Undo comes from another place | fixes, one Undo | a refusal |
-| 8 | The main process of the browser stands still for 400 ms or 3 s, during a dictation or a fix | writes all, or ends and says so | nothing written, an end without a word |
+| 8 | The main process of the browser stands still for 400 ms or 3 s, during a dictation or a fix. Also while a dictation corrects a word that it has written | writes all, or ends and says so | nothing written, an end without a word |
 | 9 | Empty chat boxes in five shapes. Dictation, and a typed word that is fixed | writes, fixes | a refusal, except in the box with a hidden character |
 | 10 | An emoji as a picture, a picture above, a `<br>` behind the text | only measured | a notice about a line below that is not there |
 | 11 | Auto, typed with real keys, above a signature and in the last line | above a signature: refuses once, for at least 1.9 s of notice, also with a second word soon after. Last line: fixes | two notices or a shorter one. Last line: a refusal |
 | 12 | Obsidian: last, first and middle line, and two selections. The text is read from the note file | last line: fixes. Others: refuses | |
 | 13 | Safari: each text after each act is the same as with the code from before | no difference | |
-| 14 | The caret stands in the field between two lines | leaves the text alone | |
+| 14 | The caret stands in the field between two lines | leaves the text alone and says something | |
 | 15 | 150 lines, text behind the editor, and two editors that redraw all the time | last line: fixes. Middle line: refuses | |
-| 16 | The writer for every line, which is off in the app: steps 2, 5, 6, 17 again, a long answer, a dictation that corrects itself, Auto | writes and fixes, one Undo | |
+| 16 | The writer for every line, which is off in the app: steps 2, 5, 6, 17 again, a long answer, a dictation that corrects itself, Auto | writes and fixes, one Undo | a refusal |
 | 17 | Lists whose items hold paragraphs. The breaks behind the bullets are as many as the letters below. Caret, Auto and dictation | refuses, also in a new item. The last item and a line below the list: writes | |
 | 18 | A picture right in front of the word, at the top of the field | only measured. A lost picture is harm | |
 | 19 | Text that runs from right to left | last and only line: fixes. Middle line: refuses | |
@@ -89,28 +94,46 @@ The rule asks only Chromium. In Safari a fix in any line is right too, and count
 
 **Red first.**
 In stable Chrome on the same Mac, the code `before` has to join two lines in step 2 and leave the caret in the next one.
-The code `reviewed` has to join two lines in each of the three lists of step 17.
-Without that, the run shows nothing about these mistakes.
+The code `reviewed` has to join two lines in each of the three lists of step 17, and to end both dictations "3 s" of step 8 early and without a word.
+Only exactly this harm counts here, not any other one.
+Without it, the run shows nothing about these mistakes.
 
 **What the run decides.**
-Part 1 (the check) is confirmed when steps 1 to 7, 9, 11, 12, 14, 15, 17 and 19 have passed for `now` in each browser that has them, step 8 has no harm and no stop, and step 13 shows no difference.
+Part 1 (the check) is confirmed when steps 1 to 9, 11, 12, 14, 15, 17 and 19 have passed for `now` in each browser that has them, step 13 shows no difference, and the older code did its harm.
 One HARM there stops part 1.
 Step 16 decides alone about the writer for every line, which stays off until it passes.
 Steps 10, 18 and 20 decide nothing. Harm in step 18 is repaired, because the way to do it is known. Harm in step 20 is written down as a known gap.
+The judge prints both decisions.
+A green job is not a pass, and neither is a red one a failure: these lines decide.
 
 **Whose fault it is.**
-A wrong text after an act of Pim is Pim's.
-A wrong text after typed keys alone, a page without the focus or a browser that does not start is the setup's, and the case is not answered.
+A wrong text after an act of Pim is always Pim's.
+A wrong text after typed keys alone, a page without the keyboard or a browser that does not start is the setup's, and the case is not answered.
 The same goes for an act that left the text alone, or a letter that did not arrive, while another program was in front or the page did not have the keyboard.
 A text that changed wrongly is harm all the same.
+Where a page began with another text than planned, the marks say nothing, but a line too many or too few after an act of Pim is still harm.
 Nobody decides this case by case.
 
 **Which run counts.**
-The rehearsal (steps 0, 2, 7, 12 and 17 on one Mac) only shows whether the setup works.
+The rehearsal (steps 0, 2, 7, 8, 12 and 17 on one Mac) only shows whether the setup works.
 After it, the setup may change, and each change is listed below. A mark may not become easier.
-The first full run counts.
-A job without any line, for example because GitHub had no free Mac, may run again.
-A browser that did not start, or that failed its control, may run again once, and the result says so.
+Harm in the rehearsal is written down and explained before the full run starts.
+
+The first full run counts, with its first attempt.
+
+- "A run" means one version of the code in one browser on one Mac, with all its cases.
+- A run is **invalid** if more than 1 of 20 of its cases have no answer, or if one of its controls (step 0, in Obsidian the last line) is not as marked. Then none of its steps has passed.
+- With fewer open cases only the steps that hold them are not answered.
+- A run that is invalid or has an open case may be counted anew **once**, and only whole: the same commit, the same job, all its cases. Then the second run counts for it, with everything that is open there too.
+- A run without an open case is never counted anew. If it runs again because it shares its job with another one, only harm and stops are taken from there.
+- HARM and STOP of any run stay, whatever another one says. A second run never makes up for a mark that was missed.
+- A job that breaks off after its first act keeps what it has written. What is missing then has no answer, and the rules above hold. This uses up the one time.
+- A job that has written no act, for example because GitHub had no free Mac, may run again, because nothing was counted in it.
+- There is no third run, whatever the reason. What is still open then is "not answered" in the result.
+- A job that runs again although none of its runs had an open case makes the whole result not passed.
+
+`judge.py <first log> --again <second log>` puts two runs together by these rules, and the result names each run that was counted anew.
+After a repair of Pim a new count begins from zero, with a new commit. The result before it stays in this file.
 
 ## Known limits
 
@@ -122,7 +145,20 @@ A browser that did not start, or that failed its control, may run again once, an
 
 ## Changes after the first commit
 
-Both before any run:
+All before any run, so no number was known.
 
-- The probe brings a browser to the front with a click if macOS does not do it when asked, asks the page itself whether it has the keyboard, and writes down which other program was in front during an act. An act without the keyboard that changed nothing is "not answered". Before, it would have counted as harm or as a stop. No text that changed is judged in another way.
-- What helped the browser to the front is in the log, in its line "browser".
+- **Keyboard.** The probe brings a browser to the front with a click if macOS does not do it when asked, asks the page itself whether it has the keyboard, and writes down which other program was in front during an act. An act without the keyboard that changed nothing is "not answered". Before, it would have counted as harm or as a stop. No text that changed is judged in another way. What helped the browser to the front is in the log, in its line "browser".
+
+The next ones follow a reader who did not build this test, gave made-up logs to the judge and found losses that it did not name.
+No mark became easier.
+
+- **Harm first.** The judge looks at every act that was written down before it says "not answered". Before, a page that lost the keyboard later could hide two lines that Pim had joined.
+- **Nothing done is no pass.** A wanted fix that did not come needs its notice, a step in which Pim should write and never did has no answer, and in step 16 a refusal is a stop. Before, step 16 could pass although Pim never wrote.
+- **Nothing tried is no pass.** In step 5 the answer of AI has to be shown, and in step 14 Pim has to say something.
+- **Step 8** has a red step now, and three dictations that correct a word while the browser stands still.
+- **Red first** asks for exactly the harm that it names. Before, any harm was enough, such as a changed clipboard.
+- **Late changes.** The page is read again right before each act. Before, the text after one act was taken for the text before the next one, so a late change could not be seen.
+- **The caret.** A caret that leaves the field after an act of Pim is harm. Before, it looked like a page without the keyboard.
+- **Jobs that are cut off.** Each line goes out at once, and a step of its own reads and saves them in any case. Before, a job that ran out of time showed nothing, and could have run again.
+- **Which run counts** says more now. Before, only a browser that did not start or failed its control could run again, and nothing said what happens to the harm of its first run. Now one open case is enough for a second run, because one case without an answer already keeps its step from passing. In return harm and stops of both runs stay, there is no third run, and the judge itself puts the two together.
+- **The rehearsal** has step 8 too, because stopping the browser is the riskiest part of the setup.

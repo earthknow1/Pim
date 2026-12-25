@@ -328,7 +328,9 @@ extension AXUIElement {
       return try await run("state()") as? [String: Any] ?? [:]
     }
     let text = try String(contentsOfFile: note, encoding: .utf8)
-    return ["html": NSNull(), "text": text, "selection": NSNull(), "focus": isInFront]
+    return [
+      "html": NSNull(), "text": text, "selection": NSNull(), "page": isInFront, "focus": isInFront,
+    ]
   }
 
   /// Waits until nothing has changed for a while. An app that saves a file does so after 2 seconds.
@@ -467,24 +469,43 @@ extension AXUIElement {
   }
 
   /// Speech comes in while the last words are still on their way into the field.
-  func dictate(_ heard: [Any], hold: (Int) -> Void) async {
+  func dictate(_ heard: [Any], hold: @escaping @MainActor (Int) -> Void) async {
     guard session.prepareForVoice() else { return session.showNotice("busy") }
     guard let id = voice.begin(engine: .apple) else {
-      if let failure = voice.failure { session.showNotice(failure.message.s) }
+      // The second one is what `AppDelegate` says.
+      session.showNotice(
+        voice.failure?.message.s
+          ?? "Place the cursor in an editable field without selecting text.")
       return
     }
     var work: [Task<Void, Never>] = []
     let words = heard.compactMap { $0 as? String }
     var next = 0
+    var stop: [String: Int]?
     for part in heard {
       if let milliseconds = part as? Int {
         hold(milliseconds)
+        continue
+      }
+      if let part = part as? [String: Int] {
+        // The words so far have to be in, or the next ones only wait behind them.
+        _ = await wait(2_000) { voice.preview?.text == words[max(0, next - 1)] }
+        stop = part
         continue
       }
       let event: VoiceSpeechEvent =
         next == words.count - 1 ? .final(words[next]) : .partial(words[next])
       next += 1
       work.append(Task { await voice.receive(event, for: id) })
+      if let at = stop {
+        stop = nil
+        // It runs when Pim waits for the first time, which is for the selection of the old word.
+        work.append(
+          Task {
+            if let after = at["after"], after > 0 { await pause(Double(after)) }
+            hold(at["hold"] ?? 0)
+          })
+      }
       await pause(170)
     }
     for task in work { await task.value }
@@ -623,16 +644,20 @@ extension AXUIElement {
     await pause(300)
     await pim.field.warmFocusAsync()
     _ = pim.field.context
-    var before = try await text.settled(browser)
+    _ = try await text.settled(browser)
     for act in acts {
+      let what = act[0] as? String ?? "-"
+      let rule = await Rule.ask(about: what, pid: browser.pid)
+      let tree = tree()
+      // Read again right before the act. A text that has changed since the last one is Pim's too.
+      let before = try await text.state(isInFront: browser.isInFront)
       guard before["focus"] as? Bool == true else {
         throw Trouble("the page has no keyboard, \(browser.front) is in front")
       }
-      let what = act[0] as? String ?? "-"
       var line: [String: Any] = [
         "kind": "act", "browser": job.browser, "version": browser.version, "case": id, "do": what,
         "keys": act.count > 1 ? act[1] : NSNull(), "before": before,
-        "rule": await Rule.ask(about: what, pid: browser.pid), "tree": tree(),
+        "rule": rule, "tree": tree,
         "elsewhere": KeyboardFocus.isElsewhere,
       ]
       let clipboard = board.string(forType: .string) ?? ""
@@ -641,9 +666,9 @@ extension AXUIElement {
       defer { watch.end() }
       let started = Machine.tick
       let took = try await perform(what, act.count > 1 ? act[1] : NSNull(), pim)
-      before = try await text.settled(browser)
+      let after = try await text.settled(browser)
       line["away"] = watch.away
-      line["after"] = before
+      line["after"] = after
       line["ms"] = Int(took)
       line["clipboard"] = [clipboard, board.string(forType: .string) ?? ""]
       line["card"] = pim.card ?? NSNull()

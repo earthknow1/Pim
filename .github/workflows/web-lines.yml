@@ -10,6 +10,8 @@ jobs:
     name: ${{ matrix.part }} (${{ matrix.mac }})
     strategy:
       fail-fast: false
+      # GitHub has few Macs, and other work waits for them too.
+      max-parallel: 1
       matrix:
         # First the rehearsal on one Mac. For the count: [macos-26, xcode-27] and [full].
         # The second label is a Mac with macOS 27.
@@ -33,5 +35,20 @@ jobs:
         run: sw_vers && uname -m && sysctl -n hw.model && swift --version && node --version
       - name: The judge itself
         run: cd experiments/web-lines && python3 -m unittest test_judge
-      - name: Pages, builds, browsers and the judge
+      - name: Pages, builds and browsers
+        # Ends before the job does, so that the next steps can always read what was written.
+        timeout-minutes: 38
         run: experiments/web-lines/run.sh ${{ matrix.part }}
+      - name: The record and the judge
+        if: always()
+        run: experiments/web-lines/report.sh
+      - name: Keep the lines
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-lines-${{ matrix.part }}-${{ matrix.mac }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/web-lines/lines.log
+            ${{ runner.temp }}/web-lines/test.log
+            ${{ runner.temp }}/web-lines/build.log
+          if-no-files-found: ignore

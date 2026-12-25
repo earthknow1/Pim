@@ -11,7 +11,7 @@ The outcomes of an act:
 
 The versions of the code:
   before    without any check of the lines
-  reviewed  with the check, and with the mistake that a third reader found in lists
+  reviewed  with the check, and with two mistakes: one in lists, and a dictation that ends in silence
   now       the branch that this run is about
 """
 
@@ -222,7 +222,7 @@ for name, setup in BOXES:
          act("fix", expect="right", right=[FIXED], stop=stop), bang([RAW + "!"], [FIXED + "!"]),
          start=[""], browsers=EVERYWHERE, code=BOTH)
 
-# 10. Measured, not expected. Decides S4 of the second review.
+# 10. Measured, not expected: does Pim name a line below that is not there?
 for name, html, path, lines, line in (
     ("emoji as a picture", f"<p>ok {EMOJI} {RAW}</p>", [0], [f"ok [img] {RAW}"], 0),
     ("last line under a picture", f"<p>{IMG}</p><p>{RAW}</p>", [1], ["[img]", RAW], 1),
@@ -271,8 +271,8 @@ fix("17", "below a list", put(items("ab", "cd", below=f"<p>{RAW}</p>")) + ";" + 
 dictate("17", "dictate new item", put(items("ab", "")) + ";" + caret(0, 1, 0), ["ab", ""], 1, heard)
 dictate("17", "dictate last item", put(items("ab", "note")) + ";" + caret(0, 1, 0), ["ab", "note"], 1, heard, expect="right")
 
-# 18. A picture right in front of the word, at the top of the field. Only measured: the last review
-# asked what the direct way to write does with the picture. Losing it is harm.
+# 18. A picture right in front of the word, at the top of the field. Only measured: what does the direct
+# way to write do with the picture? Losing it is harm.
 for name, html, path in (("top", f"<p>{EMOJI}{RAW} hello</p>", [0, 1]), ("alone", f"<p>{EMOJI}{RAW}</p>", [0, 1])):
     tail = " hello" if name == "top" else ""
     lines = [f"[img]{RAW}{tail}"]
@@ -298,7 +298,8 @@ for name, html, lines in (
     case("20", name, put(html) + ";" + caret(0), act("fix", right=fixed(lines, 0)),
          {**bang([lines[0] + "!", lines[1]], [FIXED + "!", lines[1]]), "expect": None}, start=lines, code=BOTH)
 
-# 14. The caret is set in the field itself, between two lines.
+# 14. The caret is set in the field itself, between two lines. Pim has to say something, or nothing shows
+# that it was ever asked.
 for name, html, at in (("p", f"<p>{RAW}</p><p>last</p>", 1), ("br", f"{RAW}<br>last", 1), ("br behind", f"{RAW}<br>last", 2)):
     case("14", f"between lines {name}", put(html) + ";" + caret(at=at),
          act("fix", expect="same", right=[FIXED, "last"]), start=[RAW, "last"])
@@ -316,34 +317,36 @@ for kind in ("prosemirror", "codemirror"):
         three = ["first", RAW, "last"]
         refuse("15", f"{name} middle", mount(three, 1), three, 1)
 
-# 16. Part 2: a word in every line. Off unless it is asked for.
+# 16. Part 2: a word in every line. Off unless it is asked for. It exists only to write, so a refusal is
+# a stop.
 EVERY = {"browsers": ["chrome", "edge-dev", "edge"], "every": True}
 for tag in ("p", "div", "br"):
     skip = 2 if tag == "br" else 1
     for lines, line in (([RAW, "last"], 0), (["first", RAW, "last"], 1)):
-        fix("16", f"{'first' if line == 0 else 'middle'} {tag}", page(*lines, tag=tag) + ";" + caret(line * skip), lines, line, stop=(), **EVERY)
+        fix("16", f"{'first' if line == 0 else 'middle'} {tag}", page(*lines, tag=tag) + ";" + caret(line * skip), lines, line, **EVERY)
 for name, setup, lines, line in STEP6:
-    fix("16", name, setup, lines, line, stop=(), **EVERY)
-fix("16", "list with paragraphs", put(items(RAW, below="<p><br></p>")) + ";" + caret(0, 0, 0), [RAW, ""], 0, stop=(), **EVERY)
+    fix("16", name, setup, lines, line, **EVERY)
+fix("16", "list with paragraphs", put(items(RAW, below="<p><br></p>")) + ";" + caret(0, 0, 0), [RAW, ""], 0, **EVERY)
 lines = ["first", RAW, "last"]
 for name, setup in (("whole line", ["js", select([1], "start", [1], "end")]), ("triple click", ["triple", [1]])):
-    case("16", f"fix {name}", page(*lines), act("fix", expect="right", right=fixed(lines, 1)),
-         act("undo", expect="right", right=lines), start=lines, setup=[setup], **EVERY)
+    case("16", f"fix {name}", page(*lines), act("fix", expect="right", right=fixed(lines, 1), stop=("same",)),
+         act("undo", expect="right", right=lines, stop=("same",)), start=lines, setup=[setup], **EVERY)
 LONG = "We will need the whole report, with every number in it, well before the meeting on Monday."
 lines = ["first", SOURCE, "last"]
-case("16", "long rewrite", page(*lines), act("rewrite", LONG, expect="right", right=["first", LONG, "last"]),
+case("16", "long rewrite", page(*lines), act("rewrite", LONG, expect="right", right=["first", LONG, "last"], stop=("same",)),
      bang(["first", SOURCE + "!", "last"], ["first", LONG + "!", "last"]),
      start=lines, setup=[["js", select([1], "start", [1], "end")]], **EVERY)
 lines = ["first", "note", "last"]
 heard = [" hell", " hello", " hello their", " hello there", " hello there friend"]
-dictate("16", "dictate and correct", page(*lines) + ";" + caret(1), lines, 1, heard, expect="right", **EVERY)
+dictate("16", "dictate and correct", page(*lines) + ";" + caret(1), lines, 1, heard, expect="right", stop=("same",), **EVERY)
 lines = ["first", "", "last"]
 case("16", "Auto in the middle", page(*lines) + ";" + caret(1),
-     act("auto", [RAW + " "], expect="right", same=["first", RAW + " ", "last"], right=["first", FIXED + " ", "last"]),
+     act("auto", [RAW + " "], expect="right", same=["first", RAW + " ", "last"], right=["first", FIXED + " ", "last"], stop=("same",)),
      start=lines, **EVERY)
 
 # 8. The main process of the browser stops for a moment and then goes on. It answers the questions of
 # Accessibility, so this is a field that does not answer in time. Last, because it is hard on a browser.
+# The reviewed code has to end the dictation without a word, which shows that the stop reaches Pim.
 words = SPOKEN.split(" ")
 grown = [" ".join(words[: i + 1]) for i in range(len(words))]
 for kind, setup in (("textarea", put("note ", "area") + ";chars(5)"), ("rich", page("first", "note ") + ";" + caret(1))):
@@ -353,7 +356,8 @@ for kind, setup in (("textarea", put("note ", "area") + ";chars(5)"), ("rich", p
         case("8", f"{kind} dictate, {name}", setup,
              act("dictate", grown[:place] + [hold] + grown[place:], expect="right", right=spoken(SPOKEN), stop=("same",),
                  parts=[spoken(text) for text in grown[:-1]]),
-             act("undo dictation", expect="right", right=lines), start=lines, browsers=["chrome", "edge-dev"])
+             act("undo dictation", expect="right", right=lines), start=lines, browsers=["chrome", "edge-dev"],
+             code=("reviewed", "now") if name == "3 s" else ("now",))
     lines = [RAW] if kind == "textarea" else ["first", RAW]
     setup = put(RAW, "area") + ";chars(6)" if kind == "textarea" else page(*lines) + ";" + caret(1)
     for name, hold in (("400 ms", 400), ("3 s", 3000)):
@@ -361,6 +365,18 @@ for kind, setup in (("textarea", put("note ", "area") + ";chars(5)"), ("rich", p
         case("8", f"{kind} fix, {name}", setup, act("held fix", hold, right=fixed(lines, line), reason="named"),
              {**bang(lines[:-1] + [RAW + "!"], lines[:-1] + [FIXED + "!"]), "expect": None},
              start=lines, browsers=["chrome", "edge-dev"])
+
+# The words correct an earlier one, and the browser stops while Pim replaces it: as soon as Pim waits for
+# the selection that it has just asked for, or some milliseconds later. Then the dictation may end, but
+# not without a word.
+lines = ["first", "note "]
+heard = ["we", "we meet", "we meet at too", "we meet at two", "we meet at two tomorrow"]
+spoken = lambda text: ["first", "note " + text]
+for after in (0, 20, 60):
+    case("8", f"rich correction, 3 s after {after} ms", page(*lines) + ";" + caret(1),
+         act("dictate", heard[:3] + [{"hold": 3000, "after": after}] + heard[3:], expect="right",
+             right=spoken(heard[-1]), stop=("same",), parts=[spoken(text) for text in heard[:-1]]),
+         act("undo dictation", expect="right", right=lines), start=lines, browsers=["chrome", "edge-dev"])
 
 # 12. Obsidian, an app that a person uses. The note is a file, so the test reads that.
 NOTE = [

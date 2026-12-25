@@ -6,7 +6,6 @@ are equal, how long things took, and every question of the rule with its answer.
 
 import collections
 import json
-import pathlib
 import sys
 
 import cases
@@ -15,17 +14,13 @@ import judge
 
 def main(paths):
     acts, times, equal = [], collections.defaultdict(list), collections.Counter()
-    for path in paths:
-        for text in pathlib.Path(path).read_text(encoding="utf-8", errors="replace").split("\n"):
-            if "LINE {" not in text:
-                continue
-            line = json.loads(text[text.index("LINE {") + 5 :])
-            if line["kind"] == "act":
-                acts.append(line)
-            elif line["kind"] == "time":
-                times[line["mac"], line["code"], line["browser"]].append((line["ms"], line["case"]))
-            elif line["kind"] in ("start", "browser", "stopped"):
-                print(json.dumps(line, ensure_ascii=False))
+    for line in judge.entries(paths):
+        if line["kind"] == "act":
+            acts.append(line)
+        elif line["kind"] == "time":
+            times[line["mac"], line["code"], line["browser"]].append((line["ms"], line["case"]))
+        elif line["kind"] in ("start", "browser", "void", "stopped"):
+            print(json.dumps(line, ensure_ascii=False))
     print("\n| Mac | Code | Browser | Cases | Seconds | Slowest |\n|---|---|---|---|---|---|")
     for place, own in sorted(times.items()):
         slowest = max(own)

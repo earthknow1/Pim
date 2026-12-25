@@ -90,7 +90,8 @@
       text: isValue ? r.value : model ? model.text() : null,
       selection: isValue ? [r.selectionStart, r.selectionEnd]
         : [where(s.anchorNode, s.anchorOffset), where(s.focusNode, s.focusOffset)],
-      focus: document.hasFocus() && doc().activeElement === r,
+      // Whether the page gets the keys, and whether they go into the field.
+      page: document.hasFocus(), focus: document.hasFocus() && doc().activeElement === r,
     };
   }
   // Takes one command after the other from the program that runs the test.

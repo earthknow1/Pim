@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the browser test on a virtual Mac: run.sh <part>. Parts: rehearsal, full.
 # It types into the app in front, installs browsers and starts them, so it refuses any other Mac.
+# It only writes lines. report.sh reads them, in a step of its own, also when this one was cut off.
 set -euo pipefail
 case "$(sysctl -n hw.model)" in VirtualMac*) ;; *) echo "Only for a virtual Mac that nobody works on."; exit 2 ;; esac
 part=${1:?rehearsal or full}
@@ -15,17 +16,22 @@ mkdir -p "$work"
 log=$work/lines.log
 : > "$log"
 say() { echo "$(date +%H:%M:%S) $*"; }
+# Every line also goes out at once, so that it is there even if this Mac is lost.
+tail -n +1 -f "$log" &
+trap 'sleep 1; kill '$!' 2> /dev/null || true' EXIT
 
 # The browsers of each part. Both Macs open stable Chrome and Safari. The rest is divided, so that
 # no job is longer than the other.
 if [ "$part" = rehearsal ]; then
-  steps=0,2,7,12,17
+  steps=0,2,7,8,12,17
   now="chrome edge-dev edge electron safari obsidian"
 elif [ "$major" -ge 27 ]; then
   steps= now="chrome edge-dev safari obsidian"
 else
   steps= now="chrome edge electron safari obsidian"
 fi
+
+echo "$steps" > "$work/steps"
 
 say "Downloads"
 (
@@ -133,7 +139,7 @@ try() { # <code> <browser>
   write_cases "$code" "$browser" > "$work/cases.json"
   cat > "$work/job.json" <<JSON
 {"mac": "$mac", "code": "$code", "browser": "$browser", "address": "$address", "program": "$program",
- "arguments": $arguments, "cases": "$work/cases.json", "log": "$log", "minutes": 12, "note": $note}
+ "arguments": $arguments, "cases": "$work/cases.json", "log": "$log", "minutes": 15, "note": $note}
 JSON
   python3 "$here/server.py" "$port" &
   server=$!
@@ -159,10 +165,3 @@ say "Build now"
 place HEAD now
 build
 for browser in $now; do try now "$browser"; done
-
-say "Every line that was written"
-cat "$log"
-say "The record"
-python3 "$here/record.py" "$log" || true
-say "The judge"
-python3 "$here/judge.py" ${steps:+--steps=$steps} "$log"
