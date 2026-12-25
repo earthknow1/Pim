@@ -1382,7 +1382,7 @@ struct TextReplacement {
     // Decided once, before anything moves the selection. A refusal is final for every writer.
     let writer = writer(for: snapshot, with: text, in: element)
     func keyboardWrite() async -> WriteResult {
-      guard writer.allowsKeys else { return .refused }
+      if let refusal = writer.keyRefusal { return .refused(refusal) }
       return await KeyboardReplacement.replace(
         snapshot, with: text, caret: caret, field: self, evidence: evidence,
         forDictation: forDictation, checkKeyboard: { KeyboardFocus.pid == destination },
@@ -1476,23 +1476,27 @@ struct TextReplacement {
 
   /// Which writers keep the lines of a web field apart. Other fields have no hidden breaks.
   func writer(
-    for snapshot: TextSnapshot, with text: String, in element: AXUIElement
+    for snapshot: TextSnapshot, with text: String, in element: AXUIElement,
+    within limit: Duration = WebLine.timeLimit
   ) -> WebLine.Writer {
     guard fieldCapabilities(element).isChromium else { return .any }
     return WebLine.writer(
       for: snapshot.range, with: text, replacing: snapshot.text,
-      selection: snapshot.context.selection, count: characterCount(of: element).count, in: element)
+      selection: snapshot.context.selection, count: characterCount(of: element).count, in: element,
+      within: limit)
   }
 
-  public func mayReplace(_ snapshot: TextSnapshot) -> Bool {
-    guard let element = element(in: snapshot.context.origin) else { return true }
-    return writer(for: snapshot, with: "", in: element) != .none
+  public func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? {
+    element(in: snapshot.context.origin).flatMap {
+      writer(for: snapshot, with: "", in: $0, within: WebLine.startLimit).refusal
+    }
   }
 
-  public func mayPaste(over context: TextContext) -> Bool {
-    guard let element = element(in: context.origin) else { return true }
+  public func refusal(toPasteOver context: TextContext) -> CommandStatus? {
     let selected = TextSnapshot(context: context, range: context.selection, text: "")
-    return writer(for: selected, with: "", in: element).allowsKeys
+    return element(in: context.origin).flatMap {
+      writer(for: selected, with: "", in: $0).keyRefusal
+    }
   }
 
   static func replaceWithKeyboardFallback(

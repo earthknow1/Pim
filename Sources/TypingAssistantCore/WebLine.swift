@@ -30,41 +30,60 @@ import Foundation
 /// The answer comes from lengths and positions only, never from text outside the change. Every
 /// answer that Chromium does not give counts as a no.
 @MainActor enum WebLine {
-  enum Writer {
+  enum Writer: Equatable {
     /// No break is hidden at the caret, so every way to write is safe.
     case any
     /// `AXReplaceRangeWithText` alone: a rich editor can lose a line break that comes as a key.
     case rangeOnly
     /// Keys over a selection: `AXReplaceRangeWithText` counts the hidden breaks above.
     case keysOnly
-    case none
+    case refused(CommandStatus)
 
-    var allowsKeys: Bool { self == .any || self == .keysOnly }
     var allowsDirect: Bool { self == .any || self == .rangeOnly }
+    var refusal: CommandStatus? { if case .refused(let reason) = self { reason } else { nil } }
+    /// Why keys may not write, and no Paste either.
+    var keyRefusal: CommandStatus? { self == .rangeOnly ? .singleLineOnly : refusal }
   }
+
+  /// For all the questions of one decision. A question that waits longer ends by its own limit.
+  static let timeLimit = Duration.milliseconds(150)
+  /// Dictation asks again with every word, so it starts only where there is time to spare.
+  static let startLimit = timeLimit / 2
 
   /// `target` is what the write replaces, `count` the character count of the field, which
   /// includes the hidden breaks. The caret stands behind the target, and the index where it stands
   /// has to be its own: a write selects up to there, and puts the caret back by index.
   static func writer<Field: TextMarkers>(
     for target: NSRange, with text: String, replacing source: String, selection: NSRange,
+    count: Int?, in field: Field, within limit: Duration = timeLimit,
+    now: @escaping () -> ContinuousClock.Instant = { .now }
+  ) -> Writer {
+    let field = Limited(field, until: now() + limit, now: now)
+    let writer = decide(
+      for: target, with: text, replacing: source, selection: selection, count: count, in: field)
+    return field.ranOut ? .refused(.noFieldAnswer) : writer
+  }
+
+  private static func decide<Field: TextMarkers>(
+    for target: NSRange, with text: String, replacing source: String, selection: NSRange,
     count: Int?, in field: Field
   ) -> Writer {
     let caret = NSMaxRange(selection)
-    guard let count, let selected = field.selectedMarkers, caret <= count else { return .none }
+    guard let count, let selected = field.selectedMarkers, caret <= count
+    else { return .refused(.noFieldAnswer) }
     let end = selected.end
     let isAtEnd = caret == count
     // A plain text box shows its breaks as characters, so every index in it has one place.
     if field.hasElements == false, isAtEnd || step(after: end, in: field).map({ $0 > 0 }) == true {
       return .any
     }
-    guard NSMaxRange(target) <= caret else { return .none }
+    guard NSMaxRange(target) <= caret else { return .refused(.caretElsewhere) }
     guard caret > 0 else {
-      return isFree(end, count: count, in: field) ? .any : .none
+      return isFree(end, count: count, in: field) ? .any : .refused(.lineBelow)
     }
     guard let ownStart = field.previousParagraphStart(before: end),
       let sinceStart = field.length(from: ownStart, to: end), sinceStart > 0
-    else { return .none }
+    else { return .refused(.noFieldAnswer) }
     // The paragraph of a field in a line of text can start in front of the field.
     let ownLength = min(sinceStart, caret)
     let isFirst = ownLength == caret
@@ -80,10 +99,12 @@ import Foundation
 
     // From here on the field is a rich editor, or it cannot be told from one.
     let position = caret - ownLength
-    guard !breaksLine, !source.contains(where: \.isNewline), target.location >= position,
-      let atStart = startsParagraph(end, in: field)
-    else { return .none }
+    guard !breaksLine, !source.contains(where: \.isNewline), target.location >= position
+    else { return .refused(NSMaxRange(target) == caret ? .singleLineOnly : .caretElsewhere) }
+    guard let atStart = startsParagraph(end, in: field) else { return .refused(.noFieldAnswer) }
     if atStart {
+      // The text is in the line above the caret, at the same index.
+      guard target.length == 0 || selection.length > 0 else { return .refused(.caretElsewhere) }
       // Dictation into a new last line. An empty paragraph shows one break, and the first word can
       // add a hidden one above it. The whole walk has to work now, because it follows every word.
       let rest = count - caret - 1
@@ -92,7 +113,7 @@ import Foundation
         rest < longestWalk,
         let hidden = hiddenBreaks(above: end, hasText: false, position: caret, in: field),
         hidden.lowerBound == rest
-      else { return .none }
+      else { return .refused(.lineBelow) }
       return .keysOnly
     }
     if !isFirst, target.location == position {
@@ -100,13 +121,50 @@ import Foundation
       guard source.unicodeScalars.first?.properties.generalCategory != .nonspacingMark,
         // A selection can start behind the last letter of the paragraph above, at the same index.
         target != selection || startsParagraph(selected.start, in: field) == true
-      else { return .none }
+      else { return .refused(.singleLineOnly) }
     }
     guard
       continues(end, sinceStart: sinceStart, in: field)
         || isLast(end, start: ownStart, position: position, rest: count - caret, in: field)
-    else { return .none }
+    else { return .refused(.lineBelow) }
     return isFirst ? .any : .keysOnly
+  }
+
+  /// Answers nothing once the time is over, so that a long note cannot hold the main thread.
+  private final class Limited<Field: TextMarkers>: TextMarkers {
+    typealias Marker = Field.Marker
+    typealias Element = Field.Element
+
+    private let field: Field
+    private let deadline: ContinuousClock.Instant
+    private let now: () -> ContinuousClock.Instant
+    private(set) var ranOut = false
+
+    init(
+      _ field: Field, until deadline: ContinuousClock.Instant,
+      now: @escaping () -> ContinuousClock.Instant
+    ) {
+      (self.field, self.deadline, self.now) = (field, deadline, now)
+    }
+
+    private func ask<Answer>(_ question: (Field) -> Answer?) -> Answer? {
+      ranOut = ranOut || now() >= deadline
+      return ranOut ? nil : question(field)
+    }
+
+    var selectedMarkers: (start: Marker, end: Marker)? { ask { $0.selectedMarkers } }
+    var hasElements: Bool? { ask { $0.hasElements } }
+    func index(of marker: Marker) -> Int? { ask { $0.index(of: marker) } }
+    func paragraphStart(at marker: Marker) -> Marker? { ask { $0.paragraphStart(at: marker) } }
+    func previousParagraphStart(before marker: Marker) -> Marker? {
+      ask { $0.previousParagraphStart(before: marker) }
+    }
+    func marker(before marker: Marker) -> Marker? { ask { $0.marker(before: marker) } }
+    func marker(after marker: Marker) -> Marker? { ask { $0.marker(after: marker) } }
+    func length(from start: Marker, to end: Marker) -> Int? {
+      ask { $0.length(from: start, to: end) }
+    }
+    func elements(around marker: Marker) -> [Element]? { ask { $0.elements(around: marker) } }
   }
 
   /// Whether text may go in at the very start of the field.

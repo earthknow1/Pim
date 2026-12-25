@@ -1284,7 +1284,7 @@ func aRefusalToJoinLinesIsFinal(isSelected: Bool, canRead: Bool) async {
   if !canRead { h.blocked = .unavailable }
   await h.perform(.layout)
   #expect(h.text == "first l;ylfu")
-  #expect(h.notice == CommandStatus.singleLineOnly.message)
+  #expect(h.notice == CommandStatus.lineBelow.message)
   #expect(h.clipboard.copies == 0 && h.clipboard.pastedText.isEmpty)
   #expect(h.clipboard.fallbackSelection == "l;ylfu")
   await h.perform(.undo)
@@ -1298,7 +1298,7 @@ func aRefusalToJoinLinesIsFinal(isSelected: Bool, canRead: Bool) async {
   h.field.hidesLineEnds = true
   await h.perform(.rewrite)
   #expect(h.text == "first we need it")
-  #expect(h.notice == CommandStatus.singleLineOnly.message)
+  #expect(h.notice == CommandStatus.lineBelow.message)
   let result = try #require(h.aiResult)
   #expect(result.text == "We need it." && !result.canReplace)
   h.session.copyAIResult()
@@ -2278,7 +2278,7 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
     .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
     .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified, .clipboardProtected,
-    .singleLineOnly,
+    .lineBelow, .singleLineOnly, .caretElsewhere, .noFieldAnswer,
   ]
   for language in [AppLanguage.thai, .english] {
     Preferences.setLanguage(language)

@@ -18,8 +18,17 @@ enum VoiceSpeechEvent: Sendable, Equatable {
 enum VoiceSpeechError: String, Error, Sendable {
   case microphonePermission, speechPermission, microphoneUnavailable, languageUnavailable
   case modelUnavailable, recognitionFailed
-  /// See `CommandStatus.singleLineOnly`.
-  case singleLineOnly
+  /// See the same cases of `CommandStatus`.
+  case lineBelow, singleLineOnly, noFieldAnswer
+
+  init(refusal: CommandStatus) {
+    self =
+      switch refusal {
+      case .lineBelow: .lineBelow
+      case .singleLineOnly, .caretElsewhere: .singleLineOnly
+      default: .noFieldAnswer
+      }
+  }
 }
 
 @MainActor final class VoiceSession {
@@ -126,9 +135,9 @@ enum VoiceSpeechError: String, Error, Sendable {
       return nil
     }
     // A preview is replaced many times. Say no before the first word, not after it.
-    guard field.mayReplace(insertion) else {
-      failure = .singleLineOnly
-      trace.finish(.singleLineOnly)
+    if let refusal = field.refusal(toReplace: insertion) {
+      failure = VoiceSpeechError(refusal: refusal)
+      trace.finish(refusal)
       return nil
     }
     self.trace = trace
@@ -219,9 +228,9 @@ enum VoiceSpeechError: String, Error, Sendable {
           return
         }
         guard following == nil else { return }
-        if case .refused = write {
-          failure = .singleLineOnly
-          interrupt(.singleLineOnly)
+        if case .refused(let reason) = write {
+          failure = VoiceSpeechError(refusal: reason)
+          interrupt(reason)
           return
         }
         guard case .written(let result) = write else {

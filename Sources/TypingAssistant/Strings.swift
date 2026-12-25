@@ -120,8 +120,17 @@ enum S {
     "Pim แก้คำไทยที่มีสระหรือวรรณยุกต์บนล่างในเทอร์มินัลไม่ได้ ลบคำนั้นแล้วพิมพ์ใหม่",
     "Pim can’t safely fix Thai words with vowel or tone marks in a terminal. Delete the word and type it again."
   )
+  static let lineBelow = Localized(
+    "ในช่องนี้ Pim แก้ท้ายบรรทัดที่มีบรรทัดอื่นอยู่ข้างล่างไม่ได้",
+    "In this field, Pim can’t edit the end of a line that has another line below it.")
   static let singleLineOnly = Localized(
-    "ในช่องนี้ Pim แก้ได้เฉพาะบรรทัดเดียว", "In this field, Pim can only fix a single line.")
+    "ในช่องนี้ Pim แก้ได้ครั้งละบรรทัดเดียว", "In this field, Pim can only edit one line at a time.")
+  static let caretElsewhere = Localized(
+    "วางเคอร์เซอร์ไว้ท้ายข้อความนั้นก่อน แล้วลองอีกครั้ง",
+    "Put the cursor right after that text, then try again.")
+  static let noFieldAnswer = Localized(
+    "ช่องนี้ไม่ตอบทันเวลา Pim ยังไม่ได้แก้อะไร ลองอีกครั้ง",
+    "This field didn’t answer in time. Pim didn’t change anything. Try again.")
   static let noUndo = Localized("ไม่มีข้อความให้คืน", "Nothing to undo")
   static let undoTextChanged = Localized(
     "คืนข้อความเดิมไม่ได้ เพราะข้อความที่ Pim แก้ไว้เปลี่ยนไปแล้ว",
@@ -345,7 +354,10 @@ extension CommandStatus {
     case .noInsertionPoint: S.noInsertionPoint.s
     case .keyboardElsewhere: S.keyboardElsewhere.s
     case .terminalMarks: S.terminalMarks.s
+    case .lineBelow: S.lineBelow.s
     case .singleLineOnly: S.singleLineOnly.s
+    case .caretElsewhere: S.caretElsewhere.s
+    case .noFieldAnswer: S.noFieldAnswer.s
     case .stale: S.stale.s
     case .cancelled: S.cancelled.s
     case .failed: S.failed.s
