@@ -1173,10 +1173,12 @@ extension TextAccess {
   }
 
   private func dropUndoUnlessHeld() {
-    guard let undo, !field.holds(undo.after), self.undo != nil else { return }
+    // A field behind a panel, such as Spotlight, cannot prove that the result is gone. The panel can
+    // open or close during the read, so this is asked before and after it.
+    guard let undo, !field.keyboardIsElsewhere, !field.holds(undo.after), self.undo != nil
+    else { return }
     // A background 80 ms input-budget timeout cannot prove the result changed or left its origin.
     if FocusedElement.isInputQuery && FocusedElement.timedOutInCurrentBudget { return }
-    // Neither can a field behind a panel, such as Spotlight.
     if field.keyboardIsElsewhere { return }
     let origin = undo.after.context.origin
     expireUndo(editedIn: field.context?.origin == origin ? origin : nil)

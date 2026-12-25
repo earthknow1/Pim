@@ -1348,6 +1348,25 @@ func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async
   #expect(h.text == "behind l;ylfu")
 }
 
+/// The panel closes between the read that failed behind it and the next question.
+@Test @MainActor func aPanelThatClosesDuringTheCheckKeepsUndo() async throws {
+  let h = SessionHarness("behind l;ylfu")
+  defer { h.close() }
+  await h.perform(.layout)
+  try #require(h.commands.hasUndo)
+  let origin = h.field.origin
+  h.field.keyboardIsElsewhere = true
+  h.field.afterHolds = { [unowned h] in h.field.keyboardIsElsewhere = false }
+  h.session.focusChanged()
+  _ = h.field.context
+  h.session.textDidChange(checkingUndo: true)
+  #expect(h.commands.hasUndo && h.field.origin == origin)
+  h.field.afterHolds = {}
+  h.field.keyboardIsElsewhere = false
+  await h.perform(.undo)
+  #expect(h.text == "behind l;ylfu")
+}
+
 /// The event tap also hears what is typed in Spotlight. None of it reaches the document.
 @Test(arguments: ["Manual", "Auto"]) @MainActor
 func typingInAPanelKeepsUndo(mode: String) async throws {

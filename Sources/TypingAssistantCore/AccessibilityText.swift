@@ -516,9 +516,11 @@ struct TextReplacement {
       let sameUnprotectedApp =
         AXIsProcessTrusted() && !IsSecureEventInputEnabled()
         && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !secure
-      // The field is still there while a panel has the keyboard, and so is its Undo.
-      if sameUnprotectedApp, KeyboardFocus.isElsewhere { return nil }
-      if Self.shouldForgetFocus(sameUnprotectedApp: sameUnprotectedApp) {
+      // The field is still there while a panel has the keyboard, and so is its Undo. The panel can
+      // open or close between the two questions, so either answer counts.
+      let wasBehindPanel: Bool = if case .behindPanel = probed { true } else { false }
+      let behindPanel = sameUnprotectedApp && (wasBehindPanel || KeyboardFocus.isElsewhere)
+      if Self.shouldForgetFocus(sameUnprotectedApp: sameUnprotectedApp, behindPanel: behindPanel) {
         // A synchronous focus notification would cancel the command before it can fall back.
         forget()
       }
@@ -553,8 +555,8 @@ struct TextReplacement {
     return TextContext(origin: origin, selection: selection)
   }
 
-  static func shouldForgetFocus(sameUnprotectedApp: Bool) -> Bool {
-    !sameUnprotectedApp || !FocusedElement.timedOutInCurrentBudget
+  static func shouldForgetFocus(sameUnprotectedApp: Bool, behindPanel: Bool = false) -> Bool {
+    !sameUnprotectedApp || !(behindPanel || FocusedElement.timedOutInCurrentBudget)
   }
 
   private func cacheDOMIdentity(_ element: AXUIElement) {
@@ -621,7 +623,7 @@ struct TextReplacement {
     case .editable: .editable
     case .unsupported: .unsupported
     case .secure: .secure
-    case .none: .none
+    case .none, .behindPanel: .none
     }
   }
 
@@ -1111,7 +1113,7 @@ struct TextReplacement {
   }
 
   enum Probe {
-    case none, secure, unsupported
+    case none, secure, unsupported, behindPanel
     case editable(Field, NSRange)
   }
 
@@ -1120,7 +1122,10 @@ struct TextReplacement {
       return .none
     }
     guard !IsSecureEventInputEnabled() else { return .secure }
-    guard let target = textField() else { return .none }
+    guard let app = KeyboardFocus.app else { return .behindPanel }
+    guard let element = FocusedElement.of(pid: app.processIdentifier),
+      let target = textField(prefetched: (app, element))
+    else { return .none }
     guard !target.secure else { return .secure }
     // A field that hides its Insertion point cannot be corrected by any write method.
     guard

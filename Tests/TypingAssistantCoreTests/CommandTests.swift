@@ -1825,6 +1825,15 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
     return true
   }
 
+  var afterHolds: () -> Void = {}
+
+  func holds(_ snapshot: TextSnapshot) -> Bool {
+    defer { afterHolds() }
+    return read(snapshot.range, in: snapshot.context.origin).map {
+      matchesSourceText($0, expected: snapshot.text)
+    } ?? false
+  }
+
   var rejectsKeyboardSelect = false
 
   func selectKeyboard(_ id: String) -> Bool {

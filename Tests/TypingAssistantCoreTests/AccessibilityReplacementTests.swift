@@ -1110,6 +1110,13 @@ func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool) async throws {
   #expect(field.view.selectedRange() == initial.selection)
 }
 
+/// The panel can close right after it hid the field. The next answer is healthy again.
+@Test @MainActor func aFieldBehindAPanelIsNotForgotten() {
+  #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, behindPanel: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: false))
+}
+
 /// macOS can be slow to name the focused app. A letter typed meanwhile would replace the source.
 @Test @MainActor func aLetterDuringTheLastFocusQuestionStopsTheWrite() async throws {
   let field = TestField("I said l;ylfu")
