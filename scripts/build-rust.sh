@@ -13,9 +13,10 @@ if [ "$(uname -s)" = Darwin ]; then
   # Match Package.swift; a newer precompiled standard library cannot be lowered by this flag.
   export MACOSX_DEPLOYMENT_TARGET=14.0
 fi
-# With rust-src installed, panic locations name the toolchain folder inside the user's home.
+# Panic locations name the toolchain folder, with rust-src installed, and the vendored crates.
+# Both are inside the user's home.
 set -- --locked --offline --target-dir "$target_dir" \
-  --config "build.rustflags=['--remap-path-prefix=$("${RUSTC:-rustc}" --print sysroot)=/rust']"
+  --config "build.rustflags=['--remap-path-prefix=$("${RUSTC:-rustc}" --print sysroot)=/rust', '--remap-path-prefix=$(pwd -P)=/pim']"
 if [ "$profile" = release ]; then set -- "$@" --release; fi
 cargo build "$@"
 if [ "$(uname -s)" = Darwin ] && xcrun otool -l "$target_dir/$profile/libtyping_assistant_core.a" \

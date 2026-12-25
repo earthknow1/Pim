@@ -25,6 +25,7 @@ with tempfile.TemporaryDirectory(prefix="typing-assistant-rust-build-") as direc
     for name in [
         "Package.swift",
         "scripts/build-rust.sh",
+        ".cargo/config.toml",
         "Sources/CTypingAssistantRust/bridge.c",
         "Sources/CTypingAssistantRust/include/TypingAssistantRust.h",
         "Sources/TypingAssistantCore/ResourceBundle.swift",
@@ -37,7 +38,11 @@ with tempfile.TemporaryDirectory(prefix="typing-assistant-rust-build-") as direc
         destination = root / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repository / name, destination)
-    write("Cargo.toml", '[package]\nname="typing-assistant-core"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="rust/src/lib.rs"\ncrate-type=["staticlib"]\n')
+    write("Cargo.toml", '[package]\nname="typing-assistant-core"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="rust/src/lib.rs"\ncrate-type=["staticlib"]\n[dependencies]\nprobe="1"\n')
+    # Panics in a vendored crate name its source file, which must not name the build folder.
+    write("rust/vendor/probe/Cargo.toml", '[package]\nname="probe"\nversion="1.0.0"\nedition="2021"\n')
+    write("rust/vendor/probe/.cargo-checksum.json", '{"files":{}}')
+    write("rust/vendor/probe/src/lib.rs", "pub fn same(value: u32) -> u32 {\n    assert!(std::process::id() != 0);\n    value\n}\n")
     write("Tests/TypingAssistantCoreTests/Placeholder.swift", "// Build-only fixture.\n")
     write("Sources/TypingAssistantCore/Probe.swift", '''
 import CTypingAssistantRust
@@ -66,7 +71,7 @@ public func probe() -> UInt32 {
     def rust(value):
         write("rust/src/lib.rs", f'''#[no_mangle]
 pub extern "C" fn ta_engine_available(_: *const ()) -> u32 {{
-    {value} + if cfg!(debug_assertions) {{ 0 }} else {{ 10 }}
+    probe::same({value}) + if cfg!(debug_assertions) {{ 0 }} else {{ 10 }}
 }}
 ''')
 
