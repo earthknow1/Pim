@@ -420,3 +420,88 @@ func aServerThatHidesAWrongLengthIsStopped(count: Int) async throws {
     #expect(first.state(of: model) == .installed)
   }
 }
+
+@MainActor private func voiceAssets(
+  _ root: URL, _ source: URL, free: Int64 = .max,
+  trash: @escaping (URL) throws -> Void = { _ in }
+) -> VoiceAssets {
+  let parts = ["tokenizer.json": syntheticModel(50_000, seed: 3), "model.safetensors": body]
+  return VoiceAssets(
+    directory: root,
+    files: ["tokenizer.json", "model.safetensors"].map {
+      VoiceAsset(name: $0, bytes: parts[$0]!.count, sha256: hexDigest(parts[$0]!))
+    }, source: source,
+    fetch: {
+      var download = $0
+      download.patience.outage = .zero
+      return try await download.run { _ in }
+    }, trash: trash, availableCapacity: { _ in free })
+}
+
+#if arch(arm64)
+  @Test @MainActor func voiceDownloadStopsAtItsSize() async throws {
+    try await withServer { _, _ in
+      .init(body: syntheticModel(900_000), length: -1, pause: .milliseconds(10))
+    } test: { server, root in
+      let assets = voiceAssets(root, server.url.deletingLastPathComponent())
+      await assets.prepare().value
+      #expect(assets.status == .failed && server.requests.count == 1)
+      #expect(server.bytesSent < 400_000 && files(root) == [])
+    }
+  }
+
+  @Test @MainActor func voiceDownloadContinuesCancelsAndRemovesLikeAModel() async throws {
+    try await withServer { index, request in
+      let tokenizer = request.path == "/tokenizer.json"
+      return .init(
+        body: tokenizer ? syntheticModel(50_000, seed: 3) : body,
+        cut: !tokenizer && index < 4 ? 200_000 : nil,
+        pause: index == 4 ? .milliseconds(50) : .zero)
+    } test: { server, root in
+      let source = server.url.deletingLastPathComponent()
+      let first = voiceAssets(root, source)
+      await first.prepare().value
+      #expect(first.status == .failed && first.partialBytes == 200_000)
+      #expect(first.installedBytes == 250_000)
+
+      // Low space is named, and the voice files get the same check.
+      let full = voiceAssets(root, source, free: 100_000)
+      #expect(full.status == .notInstalled && full.partialBytes == 200_000)
+      await full.prepare().value
+      full.refresh()
+      #expect(full.status == .spaceNeeded && server.requests.count == 2)
+
+      let trashed = try makeTemporaryDirectory()
+      defer { try? FileManager.default.removeItem(at: trashed) }
+      let removing = voiceAssets(root, source) {
+        let folder = $0.lastPathComponent.hasPrefix(".pim-trash-")
+        try FileManager.default.moveItem(
+          at: $0, to: trashed.appending(path: folder ? "files" : $0.lastPathComponent))
+      }
+      // A damaged file stays, but it does not hold back the unfinished one.
+      let tokenizer = root.appending(path: "tokenizer.json")
+      let good = try Data(contentsOf: tokenizer)
+      try Data(good.reversed()).write(to: tokenizer)
+      await #expect(throws: VoiceSpeechError.modelUnavailable) { try await removing.remove() }
+      #expect(removing.partialBytes == 0 && files(trashed) == ["Partial-model.safetensors"])
+      try good.write(to: tokenizer)
+      try await removing.remove()
+      #expect(removing.installedBytes == 0 && removing.status == .notInstalled)
+      #expect(files(trashed.appending(path: "files")) == ["tokenizer.json"])
+
+      let again = voiceAssets(root, source)
+      await again.prepare().value
+      #expect(again.status == .failed && again.partialBytes == 200_000)
+      let resumed = again.prepare()
+      try await waitForQuickInput { again.partialBytes > 200_000 }
+      #expect(server.requests.last?.range == "bytes=200000-")
+      again.cancel()
+      await resumed.value
+      #expect(again.partialBytes == 0 && again.installedBytes == 50_000)
+
+      await again.prepare().value
+      #expect(again.status == .ready && again.installedBytes == 450_000)
+      #expect(files(root) == ["model.safetensors", "tokenizer.json"])
+    }
+  }
+#endif

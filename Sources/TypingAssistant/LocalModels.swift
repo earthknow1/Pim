@@ -444,7 +444,7 @@ struct LocalModel: Equatable, Sendable {
   func removeUnusedDownloads() async {
     if hasModelDirectory {
       ModelDownload.removeStale(
-        in: directory, wanted: LocalModel.catalog.map(\.url))
+        in: directory, wanted: LocalModel.catalog.map(\.url) + VoiceAssets.sources)
     }
     await removeUnused { isSavedForCustom($0) }
   }
