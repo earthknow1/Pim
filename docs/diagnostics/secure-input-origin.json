@@ -3,7 +3,7 @@
   "boundary": "From an icon refresh or opening the P menu while the padlock shows to a sentence that may say since which app Secure Input has been on.",
   "noLogReason": "The sentence is a view of what macOS reports at that moment, and no command waits for it. Recording it would write down which app the person used before, again at every refresh for as long as the block lasts.",
   "metadata": [],
-  "privacy": "The name, path and process number of that app never enter daily files, exports, the latest message or a notice. The name is shown only in the icon's tooltip, its accessibility help and the first line of the P menu. This is a deliberate exception to the menu-state decision that keeps app names out of the menu line. Command events keep the identifier of the app in front, as before.",
+  "privacy": "The name, path and process number of that app never enter daily files, exports, the latest message or a notice. The name is shown only in the icon's tooltip, its accessibility help and the first line of the P menu. This is the one exception to the rule in docs/diagnostics/menu-state.json that keeps app names out of the menu line. Command events keep the identifier of the app in front, as before.",
   "test": "Tests/TypingAssistantCoreTests/SecureInputOriginTests.swift#thePadlockNamesTheAppSinceWhichTheKeyboardIsBlocked",
   "verification": "Use made-up apps to check that a name appears only for an app other than the one in front, and not with a password field, a part of macOS or an unknown app in front. Check that nothing is read while Secure Input is off. Read the path of the name from SecureInputOrigin to MenuBarIcon and confirm that it meets no recorder and no logger."
 }

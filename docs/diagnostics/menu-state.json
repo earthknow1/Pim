@@ -3,7 +3,7 @@
   "boundary": "From opening the P menu or refreshing its icon to showing the state of the field in front as a shape and a sentence.",
   "noLogReason": "The state is a view of permissions, Pause and the focused field that already reach the lifecycle event or a command event. Recording each refresh would log where the user is focused every second.",
   "metadata": [],
-  "privacy": "Show only Pim's fixed state sentence. Keep the app name, field role, window title and field contents out of the menu line and out of diagnostics.",
+  "privacy": "Show only Pim's fixed state sentences. One of them may name an app: the one since which Secure Input has been on, as docs/diagnostics/secure-input-origin.json describes. Keep every other app name, the field role, window title and field contents out of the menu line, and all of them out of diagnostics.",
   "test": "Tests/TypingAssistantCoreTests/MenuBarIndicatorTests.swift#statusMenuStartsWithTheCurrentStateInWords",
   "verification": "Open the menu while running and while paused in both languages and compare the first line with the state sentence. Compare icon silhouettes without color so a secure field stays distinct from an editable one."
 }
