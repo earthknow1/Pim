@@ -143,12 +143,19 @@ public enum WordOutcome {
   }
 
   /// Both ends between whole characters, by the stricter rule: Foundation cuts `กำ` in two, Swift
-  /// does not. A mark without its letter is no beginning either.
+  /// does not. A word can begin with a mark, such as `ืนะ` for "not" on the wrong layout, but only
+  /// where no letter stands in front that the mark belongs to.
   private static func isWhole(_ range: NSRange, in text: String) -> Bool {
     let start = String.Index(utf16Offset: range.location, in: text)
     let end = String.Index(utf16Offset: NSMaxRange(range), in: text)
-    guard String.Index(start, within: text) != nil, String.Index(end, within: text) != nil,
-      let first = text[start...].unicodeScalars.first
+    guard String.Index(start, within: text.unicodeScalars) != nil,
+      String.Index(end, within: text) != nil
+    else { return false }
+    let space = CharacterSet.whitespacesAndNewlines
+    guard let before = text[..<start].unicodeScalars.last, !space.contains(before) else {
+      return true
+    }
+    guard String.Index(start, within: text) != nil, let first = text[start...].unicodeScalars.first
     else { return false }
     return ![.nonspacingMark, .spacingMark, .enclosingMark].contains(
       first.properties.generalCategory)

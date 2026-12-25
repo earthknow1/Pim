@@ -45,6 +45,8 @@ struct Hands: @unchecked Sendable {
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
       let event = CGEvent(
         mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+      // Two clicks soon after each other are still two single ones.
+      event?.setIntegerValueField(.mouseEventClickState, value: 1)
       event?.post(tap: .cghidEventTap)
     }
   }

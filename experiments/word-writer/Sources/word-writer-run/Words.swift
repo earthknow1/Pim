@@ -74,23 +74,39 @@ struct Sample {
     ("thx", "thanks"),
   ]
 
-  /// Runs through all 50 words, with 5 and with 35 letters behind them.
-  init(_ number: Int) {
+  /// Words that begin with a mark on the Thai layout.
+  static let marked = [
+    ("้ฟอำ", "have"),
+    ("้ำพ", "her"),
+    ("ืำไ", "new"),
+    ("ันี", "you"),
+    ("ีย", "up"),
+    ("ิั", "by"),
+    ("่ีหะ", "just"),
+    ("้ำ", "he"),
+    ("ำทฟรส", "email"),
+    ("ืำปะ", "next"),
+  ]
+
+  /// Runs through all 60 words, with 5 and with 35 letters behind them. A second round of 50 has
+  /// the words with a mark instead of those with another length.
+  init(_ number: Int, behind end: String? = nil) {
     let index = (number / 5 * 2 + number % 5 / 2) % 20
     let turn = index + number / 50
     let isThai = number % 5 == 0 || number % 5 == 2
     switch number % 5 {
     case 0, 2: (wrong, right) = Self.english[index]
     case 1, 3: (wrong, right) = Self.thai[index]
-    default: (wrong, right) = Self.other[number / 5 % 10]
+    default: (wrong, right) = (number / 50 % 2 == 0 ? Self.other : Self.marked)[number / 5 % 10]
     }
     front =
       isThai
       ? ["อย่าลืมส่ง ", "กำหนด 😀 ", "", "ก่อนอื่นช่วยกันดูเรื่อง "][turn % 4]
       : ["i said ", "ok 😀 ", "", "so before that we wrote "][turn % 4]
     behind =
-      isThai
-      ? [" นะคะ", " ให้ลูกค้าก่อนวันศุกร์นี้ด้วยนะครับ"][(turn / 4 + turn) % 2]
-      : [" okay", " and then we went home and had fish"][(turn / 4 + turn) % 2]
+      end
+      ?? (isThai
+        ? [" นะคะ", " ให้ลูกค้าก่อนวันศุกร์นี้ด้วยนะครับ"][(turn / 4 + turn) % 2]
+        : [" okay", " and then we went home and had fish"][(turn / 4 + turn) % 2])
   }
 }

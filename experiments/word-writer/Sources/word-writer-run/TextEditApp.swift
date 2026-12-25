@@ -79,9 +79,16 @@ import ApplicationServices
   let element: AXUIElement
 
   /// What the app itself says, read apart from the writer.
-  var text: String { Ask.value(element, kAXValueAttribute).value as? String ?? "" }
-  var selection: NSRange? {
-    Ask.range(Ask.value(element, kAXSelectedTextRangeAttribute).value)
+  var text: String { patiently(kAXValueAttribute) as? String ?? "" }
+  var selection: NSRange? { Ask.range(patiently(kAXSelectedTextRangeAttribute)) }
+
+  /// The writer sets a short limit on the same element. A slow answer must not look like damage.
+  private func patiently(_ name: String) -> AnyObject? {
+    for _ in 0..<3 {
+      AXUIElementSetMessagingTimeout(element, 5)
+      if let value = Ask.value(element, name).value { return value }
+    }
+    return nil
   }
   var caret: Int { selection.map { $0.length == 0 ? $0.location : -$0.length } ?? -1 }
 }

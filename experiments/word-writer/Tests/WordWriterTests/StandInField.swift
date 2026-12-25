@@ -97,12 +97,15 @@ import Foundation
     for event in ready { event.run(self) }
   }
 
-  /// A range past the end is cut.
+  /// TextEdit does not cut a range past the end. It writes at the very beginning, and says yes.
   private func put(_ range: NSRange, _ text: String) {
-    let start = min(range.location, units.count)
-    let end = min(NSMaxRange(range), units.count)
-    taken += units[start..<end].map(\.id)
-    edit(start..<end, text)
+    guard NSMaxRange(range) <= units.count else {
+      taken.append(0)
+      return edit(0..<0, text)
+    }
+    let place = range.location..<NSMaxRange(range)
+    taken += units[place].map(\.id)
+    edit(place, text)
   }
 
   /// The app changes the text by itself. Nobody counts that.

@@ -7,6 +7,8 @@ import WordWriter
   /// Asks for the keyboard behind the last look instead of in front of it.
   var asksLate = false
   var beforeCall: () -> Void = {}
+  /// Runs behind the answer to the last look, before the count of keys is compared.
+  var afterLook: () -> Void = {}
   private(set) var lookStart = 0.0
   private(set) var lookEnd = 0.0
   private(set) var callStart = 0.0
@@ -44,8 +46,10 @@ import WordWriter
   func look() -> WordLook? {
     guard calls == 0 else { return inner.look() }
     lookStart = Machine.tick
-    defer { lookEnd = Machine.tick }
-    return inner.look()
+    let look = inner.look()
+    lookEnd = Machine.tick
+    if isLastCheck { afterLook() }
+    return look
   }
 
   func replace(_ range: NSRange, with text: String) -> WordReply {

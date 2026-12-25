@@ -11,11 +11,18 @@ guard Machine.isForTests else {
 let part = CommandLine.arguments.dropFirst().first ?? "look"
 if part == "window" { TestWindow.run() }
 let report = Report(part)
-Machine.stop(after: .seconds(20 * 60), report)
+Machine.stop(after: .seconds(part == "look" ? 20 * 60 : 52 * 60), report)
 NSApplication.shared.setActivationPolicy(.accessory)
 Task { @MainActor in
   switch part {
   case "look": await Look(report).run()
+  case "rehearsal", "ordinary", "others":
+    let trials = Trials(report)
+    await trials.run(part, share: Int(CommandLine.arguments.dropFirst(2).first ?? "1") ?? 1)
+    if trials.stopped {
+      report.finish()
+      exit(3)
+    }
   default: print("Unknown part \(part)")
   }
   report.finish()

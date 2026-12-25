@@ -53,7 +53,7 @@ import AppKit
     app.activate(ignoringOtherApps: true)
     Thread.detachNewThread {
       while let line = readLine() {
-        DispatchQueue.main.async { MainActor.assumeIsolated { print(own.answer(line)) } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { own.follow(line) } }
       }
       exit(0)
     }
@@ -69,7 +69,7 @@ import AppKit
     return true
   }
 
-  private func answer(_ line: String) -> String {
+  private func follow(_ line: String) {
     let command = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
     let text = command?["text"] as? String ?? ""
     let place = NSRange(
@@ -86,12 +86,23 @@ import AppKit
       view.didChangeText()
     default: break
     }
+    answer()
+  }
+
+  /// Only when the event is over. Otherwise the change and the next write are one step for ⌘Z.
+  private func answer() {
+    guard view.undoManager?.groupingLevel ?? 0 == 0 else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) {
+        MainActor.assumeIsolated { self.answer() }
+      }
+      return
+    }
     let state: [String: Any] = [
       "text": view.string, "caret": view.selectedRange().location,
       "selected": view.selectedRange().length, "changes": changes,
     ]
     let data = (try? JSONSerialization.data(withJSONObject: state)) ?? Data()
-    return String(decoding: data, as: UTF8.self)
+    print(String(decoding: data, as: UTF8.self))
   }
 }
 

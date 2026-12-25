@@ -30,6 +30,32 @@ import Testing
     }
   }
 
+  /// "not" on the wrong layout begins with a mark. In front of it no letter may stand.
+  @Test(arguments: ["ok ", "", "one\n", "😀 "])
+  func aWordMayBeginWithAMark(_ front: String) async throws {
+    let scene = Scene(front + "ืนะ okay", word: "ืนะ", new: "not")
+    guard case .done(let undo?) = await scene.writer.apply(try scene.offer()) else {
+      Issue.record("Such a word has to work")
+      return
+    }
+    #expect(scene.field.text == front + "not okay")
+    #expect(await scene.writer.apply(undo).name == "done")
+    #expect(scene.field.text == front + "ืนะ okay")
+  }
+
+  /// The call that comes too late for its place lands at the beginning of the text.
+  @Test func aWordDeletedAtTheEndIsTold() async throws {
+    let scene = Scene()
+    let edit = try scene.offer()
+    scene.field.afterLook[2] = {
+      let before = $0.inputs
+      $0.delete(back: 18)
+      $0.inputs = before
+    }
+    #expect(await scene.writer.apply(edit).name == "unsure different")
+    #expect(scene.field.text == "invoiceอย่าลืมส่ง" && scene.right == false)
+  }
+
   // MARK: No clear answer
 
   /// Neither a second press nor another writer may send the call again.
@@ -377,12 +403,14 @@ import Testing
       } catch { return error }
     }
     let word = NSRange(location: 2, length: 3)
-    // A mark, SARA AM, a mark behind a space, half of a pair, and a mark as the new beginning.
+    // A mark, SARA AM, half of a pair, and a mark as the new beginning behind a letter.
     #expect(refusal("ก น้ำ ข", NSRange(location: 3, length: 2), 7) == .splitsCharacter)
     #expect(refusal("ก กำ ข", NSRange(location: 3, length: 1), 6) == .splitsCharacter)
-    #expect(refusal("ก ้ำสสน ข", NSRange(location: 2, length: 5), 9) == .splitsCharacter)
     #expect(refusal("a 😀 b", NSRange(location: 3, length: 1), 6) == .splitsCharacter)
-    #expect(refusal("a wmp b", word, 7, "ำก") == .splitsCharacter)
+    #expect(refusal("กwmp b", NSRange(location: 1, length: 3), 6, "ำก") == .splitsCharacter)
+    #expect(refusal("กืนะ b", NSRange(location: 1, length: 3), 6) == .splitsCharacter)
+    // Swift itself would cut here, in front of a Burmese vowel sign.
+    #expect(refusal("က\u{102C}mp b", NSRange(location: 1, length: 3), 6) == .splitsCharacter)
     for caret in [0, 2, 3, 5] { #expect(refusal("a wmp b", word, caret) == .caretNotBehind) }
     #expect(refusal("a wmp b", NSRange(location: 2, length: 9), 7) == .changed)
     #expect(refusal("a wmp b", word, 7, "wmp") == .notAWord)
