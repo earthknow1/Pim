@@ -1118,3 +1118,27 @@ func aReplacedParentCannotBeClaimed(link: Bool) async throws {
     #expect(try Data(contentsOf: transfer.partial) == Data("keep".utf8))
   }
 }
+
+@Test(arguments: [true, false]) @MainActor
+func headersAloneNeverReplaceTheSavedBytes(knownLength: Bool) async throws {
+  try await withServer { index, _ in
+    switch index {
+    case 0: .init(body: body, cut: 200_000)
+    case 1:
+      .init(
+        body: body.suffix(from: 200_000), status: 206, etag: "\"v2\"",
+        headers: ["Content-Range": "bytes 200000-399999/400000"])
+    default:
+      .init(body: body, status: 200, etag: "\"v2\"", length: knownLength ? body.count : -1, cut: 0)
+    }
+  } test: { server, root in
+    let store = modelStore(root, outage: .seconds(2))
+    let model = fixture(server.url)
+    await store.install(model).value
+    #expect(server.requests.count >= 3 && server.requests[2].range == nil)
+    #expect(store.state(of: model) == .failed && store.partialBytes(model) == 200_000)
+    #expect(etag(of: partialFile(root)) == "\"v1\"")
+    let saved = try Data(contentsOf: partialFile(root))
+    #expect(saved == body.prefix(200_000))
+  }
+}

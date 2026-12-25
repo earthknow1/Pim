@@ -310,18 +310,30 @@ struct ModelDownload: Sendable {
   private static func lock(_ file: URL, _ flags: Int32 = 0) throws -> FileHandle {
     let descriptor = Darwin.open(
       file.path, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK | flags, 0o600)
+    if descriptor < 0, errno == ENOSPC { throw Failure.spaceNeeded }
     guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
   }
 
   fileprivate func restart(_ file: FileHandle, etag: String?) throws {
     try checkParent()
-    try file.truncate(atOffset: 0)
-    let tag = try JSONEncoder().encode(Tag(url: url.absoluteString, etag: etag))
-    let result = tag.withUnsafeBytes {
-      fsetxattr(file.fileDescriptor, Self.attribute, $0.baseAddress, $0.count, 0, 0)
+    func mark(_ etag: String?) throws {
+      let tag = try JSONEncoder().encode(Tag(url: url.absoluteString, etag: etag))
+      let result = tag.withUnsafeBytes {
+        fsetxattr(file.fileDescriptor, Self.attribute, $0.baseAddress, $0.count, 0, 0)
+      }
+      if result != 0, errno == ENOSPC { throw Failure.spaceNeeded }
+      guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
-    guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    // A failed metadata write must leave the old range and its original validator together.
+    let previous = Self.tag(of: file)?.etag
+    try mark(etag)
+    do {
+      try file.truncate(atOffset: 0)
+    } catch {
+      try? mark(previous)
+      throw error
+    }
   }
 }
 
@@ -332,6 +344,11 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   private let progress: @Sendable (Double) -> Void
   private let etag: String?
   private let mayRestart: Bool
+  private enum Delivery {
+    case append
+    case replace(String?)
+  }
+  private var delivery = Delivery.append
   private var position: Int64
   private var checked: Int64 = 0
   private let file: FileHandle
@@ -393,10 +410,9 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
       guard length == NSURLSessionTransferSizeUnknown || length == download.bytes else {
         throw ModelDownload.Failure.refused
       }
-      restarted = position > 0
-      guard !restarted || mayRestart else { throw ModelDownload.Failure.refused }
-      try download.restart(file, etag: etag)
-      position = 0
+      guard position == 0 || mayRestart else { throw ModelDownload.Failure.refused }
+      // Headers alone do not commit a restart. The connection can still fail without a body.
+      delivery = .replace(etag)
     case 206 where self.etag != nil:
       let rest = "bytes \(position)-\(download.bytes - 1)/\(download.bytes)"
       guard etag == self.etag, http.value(forHTTPHeaderField: "Content-Range") == rest,
@@ -416,6 +432,15 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   }
 
   private func write(_ data: Data) throws {
+    guard !data.isEmpty else { return }
+    if case .replace(let etag) = delivery {
+      guard Int64(data.count) <= download.bytes else { throw ModelDownload.Failure.refused }
+      try download.restart(file, etag: etag)
+      delivery = .append
+      restarted = position > 0
+      position = 0
+      checked = 0
+    }
     guard Int64(data.count) <= download.bytes - position else {
       download.discard()
       throw ModelDownload.Failure.refused
