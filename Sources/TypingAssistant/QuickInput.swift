@@ -24,7 +24,7 @@ enum QuickInput {
   @MainActor static func read(_ board: NSPasteboard) throws -> Self {
     let revision = board.changeCount
     guard let items = board.pasteboardItems, items.count == 1, let item = items.first,
-      !item.types.contains(.init("org.nspasteboard.ConcealedType"))
+      !NSPasteboard.isConcealed(item.types)
     else { throw Failure.unavailable }
     let value: Self
     if let type = [NSPasteboard.PasteboardType.png, .tiff].first(where: item.types.contains)
@@ -445,5 +445,27 @@ enum QuickInput {
       }
       changed()
     }
+  }
+}
+
+extension NSPasteboard {
+  // The names come from nspasteboard.org, with the older ones that it lists.
+  private static let concealedMarks: Set<String> = [
+    "org.nspasteboard.ConcealedType", "com.agilebits.onepassword",
+  ]
+  private static let transientMarks: Set<String> = [
+    "org.nspasteboard.TransientType", "de.petermaurer.TransientPasteboardType",
+    "com.typeit4me.clipping", "Pasteboard generator type",
+  ]
+
+  /// A password manager marked this as secret.
+  static func isConcealed(_ types: [PasteboardType]) -> Bool {
+    types.contains { concealedMarks.contains($0.rawValue) }
+  }
+
+  /// Secret, or put there by a tool that takes it away again within seconds. Putting that back
+  /// later would keep what was meant to disappear.
+  static func isProtected(_ types: [PasteboardType]) -> Bool {
+    isConcealed(types) || types.contains { transientMarks.contains($0.rawValue) }
   }
 }

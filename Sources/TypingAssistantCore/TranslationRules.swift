@@ -92,6 +92,23 @@ public enum TranslationRules {
     Content(text).prose.rangeOfCharacter(from: .letters) != nil
   }
 
+  /// A web address, an e-mail address or a bare name such as my-bank.app, which the link detector
+  /// of macOS does not know. A file name has the same shape and counts too.
+  package static func hasLink(_ text: String) -> Bool {
+    guard let linkShape, let linkDetector else { return true }
+    let range = NSRange(location: 0, length: text.utf16.count)
+    return [linkShape, linkDetector].contains { $0.firstMatch(in: text, range: range) != nil }
+  }
+
+  // Thai needs no space after a name, and a full stop between Thai words is not a link.
+  private static let linkShape = try? NSRegularExpression(
+    pattern: #"://\S|[\p{L}\p{M}\p{N}\p{So}]\.(?:xn--[a-zA-Z0-9-]+"#
+      + #"|(?:ไทย|คอม)(?![\p{Thai}])|[\p{L}--[\p{Thai}]]{2})"#
+      + #"|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)"#)
+
+  private static let linkDetector = try? NSDataDetector(
+    types: NSTextCheckingResult.CheckingType.link.rawValue)
+
   /// A model can stop at the line break after a greeting. The shortest good rewrites that were
   /// measured kept two fifths of the letters, the broken ones less than a tenth. One line that
   /// repeats itself can rightly become much shorter.
@@ -266,7 +283,7 @@ public enum TranslationRules {
     #"(?:[A-Za-z]:[\\/]|~?/|\.{1,2}/|[A-Za-z0-9_.-]+/(?=[A-Z]|[\w-]+[./]\w))"#
 
   private static let matchers: [NSRegularExpression] = [
-    try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue),
+    linkDetector,
     try? NSRegularExpression(pattern: #"(?s)```.*?```|`[^`\n]+`"#),
     // Quoted paths can include whitespace. Leave sentence punctuation outside bare paths.
     try? NSRegularExpression(pattern: #"(?<=["'])\#(pathStart)[^"'\r\n]+(?=["'])"#),

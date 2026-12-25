@@ -247,11 +247,12 @@ let onlyHere: [OnlyHere] = [
     instead: "Say what happened and what to do with Localized. This follows the language of macOS."
   ),
   OnlyHere(
-    names: [
-      "Thread", "sleep(", "usleep(", "DispatchSemaphore", "DispatchGroup", ".sync", ".sync(",
-    ],
+    names: ["Thread", "sleep(", "usleep(", "DispatchGroup", ".sync", ".sync("],
     files: ["InputMonitor.swift"],
     instead: "Use async code and Task.sleep. A blocked main thread holds up every key on the Mac."),
+  OnlyHere(
+    names: ["DispatchSemaphore"], files: ["CapsLockDelay.swift", "InputMonitor.swift"],
+    instead: "Use async code. Only tap teardown, startup and the final Caps Lock restore may wait."),
   OnlyHere(
     names: ["@unchecked", "nonisolated(unsafe)"],
     files: [
@@ -615,6 +616,7 @@ for example in [
   "try data.write(to: url)",
   "NSApp.activate(ignoringOtherApps: true)",
   "Thread.sleep(forTimeInterval: 1)",
+  "let done = DispatchSemaphore(value: 0)",
   "final class Shared: @unchecked Sendable { }",
   "nonisolated(unsafe) var shared = 0",
   #"ProcessInfo.processInfo.environment["PIM"]"#,

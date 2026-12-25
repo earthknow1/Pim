@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Diagnostics.swift",
+  "boundary": "From turning the log off in Settings to the last line that can still be written, and from there to keeping or deleting the files that exist.",
+  "noLogReason": "The feature is that nothing is written. An event about turning the log off would be a line after the person said stop, and one about deleting would bring a file back. Settings shows whether the switch is off and whether deleting failed.",
+  "metadata": [],
+  "privacy": "Deleting covers only regular files with the daily names of Pim, never links or other files in the folder. The switch lives in preferences under diagnosticLog and is not recorded anywhere else. Neither the paths of deleted files nor the error of a failed deletion reach the system log.",
+  "test": "Tests/TypingAssistantCoreTests/DiagnosticLogTests.swift#aLogThatIsOffWritesNothingFromThatMoment",
+  "verification": "In a temporary folder, turn the log off and compare the files before and after more events, the daily cleanup and an export. Hand over an event while the log is on and turn it off before its turn comes. It must not be written. Delete the folder and check that it does not come back until the log is on again. Check that the files stay until the person chooses to delete them, and that a foreign file and a link survive."
+}

@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistantCore/Layout.swift",
+  "boundary": "From a key pressed while ABC – Extended is on, through following the word or leaving it alone after an accent, to the end of an automatic or manual correction.",
+  "noLogReason": "Accepting one more layout adds no command and no new way to end one. A fix on ABC – Extended goes through the same command as on ABC and records its status there. A word that Pim leaves alone because of an accent starts no command, and an event for it would write down how a person types.",
+  "metadata": [],
+  "privacy": "Keep the identifier of the layout, the Option keys that were pressed, dead keys, accented letters and the words around them out of daily files, exports and the latest message.",
+  "test": "Tests/TypingAssistantCoreTests/EnglishLayoutTests.swift#autoAndManualWorkOnABCExtended",
+  "verification": "Compare every key of ABC and ABC – Extended with and without Shift and Caps Lock from the layout data of macOS, on ANSI, ISO and JIS keyboards. Type synthetic words in a test field that reports ABC – Extended, with and without ⌥E, and check that only the words without an accent change. DiagnosticEvent has no field for a layout or a key."
+}

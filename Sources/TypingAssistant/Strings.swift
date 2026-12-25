@@ -146,8 +146,12 @@ enum S {
   static let essentialsGroup = Localized("การพิมพ์", "Typing")
   static let capsLock = Localized("ลดเวลาหน่วงของ Caps Lock", "Reduce Caps Lock delay")
   static let capsLockDetail = Localized(
-    "มีผลกับทุกแอปบน Mac และอาจยังอยู่หลังออกจาก Pim ถ้าไม่ต้องการ ให้ปิดสวิตช์นี้ก่อนออก การสลับภาษาด้วย Caps Lock อาจยังช้าเหมือนเดิม",
-    "This affects the whole Mac and may stay after you quit Pim. Turn it off before quitting if you don’t want that. Switching languages with Caps Lock may still be slow."
+    "ถ้าคุณเปลี่ยนค่านี้ด้วยวิธีอื่นขณะเปิด Pim ค่าของคุณจะอยู่ต่อ ถ้า Pim ปิดไปเองกะทันหัน ค่าเดิมจะกลับมาเมื่อเปิด Pim แล้วออกอีกครั้ง หรือเมื่อรีสตาร์ท Mac การสลับภาษาด้วย Caps Lock อาจยังช้าเหมือนเดิม",
+    "If you change this another way while Pim is open, your change stays. If Pim closes unexpectedly, the old setting returns the next time you open and quit Pim, or when you restart the Mac. Switching languages with Caps Lock may still be slow."
+  )
+  static let capsLockSummary = Localized(
+    "Caps Lock จะไวขึ้นในทุกแอปขณะเปิด Pim เมื่อออกจาก Pim ค่าเดิมจะกลับมา",
+    "Makes Caps Lock faster in every app while Pim is open. Quitting Pim puts the old setting back."
   )
   static let capsLockFailed = Localized(
     "ตั้งค่า Caps Lock ไม่สำเร็จ ลองอีกครั้ง", "Couldn’t change the Caps Lock setting. Try again.")
@@ -302,6 +306,11 @@ extension CommandStatus {
     case .preparingLanguages: S.preparingLanguages.s
     case .aiUnavailable: S.aiUnavailable.s
     case .unverified: S.unverified.s
+    case .clipboardProtected:
+      Localized(
+        "ยังไม่ได้แก้ เพราะช่องนี้ต้องใช้คลิปบอร์ด แต่ที่คัดลอกไว้อาจเป็นรหัสผ่าน คัดลอกอย่างอื่นแล้วลองอีกครั้ง",
+        "Not fixed. This field needs the clipboard, and what you copied may be a password. Copy something else and try again."
+      ).s
     }
   }
 }

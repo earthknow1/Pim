@@ -542,6 +542,15 @@ enum AppKeyboard: CaseIterable {
     defaults.set(enabled, forKey: "capsNoDelay")
   }
 
+  nonisolated static func writesDiagnosticLog(defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: "diagnosticLog") as? Bool ?? true
+  }
+  nonisolated static func setWritesDiagnosticLog(
+    _ enabled: Bool, defaults: UserDefaults = .standard
+  ) {
+    defaults.set(enabled, forKey: "diagnosticLog")
+  }
+
   /// Legacy Suggest resolves to Manual now that modes are simplified to Manual and Auto.
   static var mode: String { mode(defaults: .standard) }
   static func mode(defaults: UserDefaults) -> String {
@@ -758,5 +767,73 @@ enum AppKeyboard: CaseIterable {
   }
   static func setAIEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
     defaults.set(enabled, forKey: "aiEnabled")
+  }
+}
+
+/// Shortens the delay for the whole Mac and puts back what was there before. That value is stored
+/// before the change, so the next start still knows it when Pim could not quit properly.
+struct CapsLockOverride: Sendable {
+  /// Holds the value from before while the Mac has the value of Pim, and is empty otherwise.
+  static let key = "capsLockBeforePim"
+  /// macOS uses its own delay. `hidutil` cannot take the property away again.
+  static let none = -1
+  static let quick = 0
+
+  /// Nil when nobody has set the property since the Mac started.
+  var read: @Sendable () -> Int?
+  var write: @Sendable (Int) -> Bool
+  /// A restart of the Mac removes every override, so a stored value from before it says nothing.
+  var macSession = Self.bootSession
+
+  private static let bootSession: String = {
+    var size = 0
+    guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0 else { return "" }
+    var bytes = [UInt8](repeating: 0, count: size)
+    guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { return "" }
+    return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+  }()
+
+  private func before(_ defaults: UserDefaults) -> Int? {
+    let stored = defaults.dictionary(forKey: Self.key)
+    return stored?["session"] as? String == macSession ? stored?["value"] as? Int : nil
+  }
+
+  private func store(_ value: Int?, _ defaults: UserDefaults) {
+    let stored = value.map { ["value": $0, "session": macSession] as [String: Any] }
+    defaults.set(stored ?? [:], forKey: Self.key)
+  }
+
+  func start(enabled: Bool, ranBefore: Bool, defaults: UserDefaults = .standard) {
+    let current = read()
+    if before(defaults) != nil, let current, current != Self.quick {
+      // The person chose something else after a crash. Pim changed nothing that remains.
+      store(nil, defaults)
+    } else if enabled, ranBefore, current == Self.quick, defaults.object(forKey: Self.key) == nil {
+      // Up to 0.29 Pim left its value behind without a note, unless its switch was off.
+      store(Self.none, defaults)
+    }
+  }
+
+  /// Also runs after waking up and when a keyboard connects, because both can lose the value.
+  func apply(_ enabled: Bool, defaults: UserDefaults = .standard) -> Bool {
+    guard enabled else { return giveBack(defaults: defaults) }
+    let current = read()
+    if before(defaults) != nil {
+      // Another number means that the person changed it while Pim was running.
+      return current == nil || current == Self.quick ? write(Self.quick) : true
+    }
+    store(current ?? Self.none, defaults)
+    if write(Self.quick) { return true }
+    store(nil, defaults)
+    return false
+  }
+
+  func giveBack(defaults: UserDefaults = .standard) -> Bool {
+    guard let before = before(defaults) else { return true }
+    let current = read()
+    // Nil means that the value got lost, for example with a keyboard that was connected again.
+    if current == nil || current == Self.quick, current != before, !write(before) { return false }
+    store(nil, defaults)
+    return true
   }
 }

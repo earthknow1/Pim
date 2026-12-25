@@ -812,6 +812,7 @@ import TypingAssistantCore
     let export = try #require(sheet.find("usage.export"))
     #expect(export.enabled)
     #expect(export.frame.maxX <= (sheet.find("usage.done")?.frame.minX ?? 0))
+    #expect(try #require(sheet.find("usage.log")).frame.maxY <= export.frame.minY)
     #expect(sheet.find("usage.layout")?.value == "2")
     #expect(sheet.find("usage.failed")?.value == "2")
     #expect(sheet.find("usage.quickActions")?.value == "1")

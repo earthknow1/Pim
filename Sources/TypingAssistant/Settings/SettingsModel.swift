@@ -900,7 +900,8 @@ struct SettingsItem: Identifiable {
           id: .shortcuts, title: S.shortcuts.s, keywords: [S.openShortcuts.s]),
         .init(
           id: .caps, title: S.capsLock.s,
-          detail: capsSetting.failed ? S.capsLockFailed.s : nil, help: S.capsLockDetail.s,
+          detail: (capsSetting.failed ? S.capsLockFailed : S.capsLockSummary).s,
+          help: S.capsLockDetail.s,
           keywords: ["Caps Lock"]),
       ]
       let apps = configuredApps
@@ -924,7 +925,7 @@ struct SettingsItem: Identifiable {
           id: .usage, title: S.statistics.s,
           keywords: [
             S.statistics.en, S.statistics.th, "usage", "statistics", "reset", "export",
-            "diagnostics", "log", "ส่งออก", "วินิจฉัย",
+            "diagnostics", "log", "ส่งออก", "วินิจฉัย", "บันทึก", "privacy", "ความเป็นส่วนตัว",
           ]),
         .init(
           id: .login, title: S.loginItem.s,
@@ -1056,10 +1057,13 @@ struct SettingsItem: Identifiable {
           id: .resultMode(.rewrite),
           title: Localized("หลังเรียบเรียงใหม่", "After rewriting").s,
           detail: Localized(
-            "หากแทนที่ไม่ได้ Pim จะแสดงผลให้คัดลอก",
-            "If replacement isn’t available, you can still copy the result."
+            "ถ้าเห็นลิงก์หรืออีเมลในข้อความ Pim จะให้ดูผลก่อนเสมอ ถ้าแทนที่ไม่ได้ ยังคัดลอกผลได้",
+            "If the text shows a link or an email address, Pim always lets you see the result first. If it can’t replace the text, you can still copy the result."
           ).s,
-          keywords: ["Rewrite result behavior", "วิธีใช้ผล Rewrite", "Replace", "Suggest", "Preview"]),
+          keywords: [
+            "Rewrite result behavior", "วิธีใช้ผล Rewrite", "Replace", "Suggest", "Preview", "link",
+            "ลิงก์",
+          ]),
         .init(
           id: .comparison(.rewrite),
           title: Localized("แสดงส่วนที่แก้ไข", "Show changes").s,
@@ -1389,6 +1393,46 @@ extension ShortcutAction {
     case .undo: "arrow.uturn.backward"
     case .translation: "character.bubble"
     case .rewrite: "pencil"
+    }
+  }
+}
+
+/// The switch in Settings. Files from before stay until the person decides about them.
+@MainActor @Observable final class DiagnosticLogSetting {
+  private(set) var enabled: Bool
+  private(set) var offersRemoval = false
+  private(set) var failed = false
+  @ObservationIgnored private let log: DiagnosticLog
+  @ObservationIgnored private let defaults: UserDefaults
+
+  init(log: DiagnosticLog = .shared, defaults: UserDefaults = .standard) {
+    self.log = log
+    self.defaults = defaults
+    enabled = Preferences.writesDiagnosticLog(defaults: defaults)
+  }
+
+  /// The returned task looks for files that the person can delete.
+  @discardableResult func set(_ value: Bool) -> Task<Void, Never>? {
+    enabled = value
+    offersRemoval = false
+    failed = false
+    // The log reads this before every line, so nothing more is written from here on.
+    Preferences.setWritesDiagnosticLog(value, defaults: defaults)
+    guard !value else { return nil }
+    return Task {
+      let hasFiles = await log.hasFiles()
+      offersRemoval = !enabled && hasFiles
+    }
+  }
+
+  func keepFiles() { offersRemoval = false }
+
+  func removeFiles() async {
+    do {
+      try await log.removeAll()
+      offersRemoval = false
+    } catch {
+      failed = true
     }
   }
 }

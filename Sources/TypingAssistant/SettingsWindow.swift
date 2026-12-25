@@ -43,7 +43,7 @@ enum SettingsStyle {
   enum Sheet {
     static let apps = CGSize(width: 648, height: 424)
     static let exceptions = CGSize(width: 544, height: 422)
-    static let usage = CGSize(width: 570, height: 424)
+    static let usage = CGSize(width: 570, height: 456)
     static let searchWidth: CGFloat = 205
     static let assistantWidth: CGFloat = 70
     static let modeWidth: CGFloat = 105

@@ -48,7 +48,7 @@ SUBJECT = re.compile(
 # The same document in Thai and English.
 # Names in the guide that macOS shows, and two that ResultComparison puts together.
 ELSEWHERE = {
-    "Canadian", "Differentiate Without Color", "Keyboard navigation", "Open Anyway", "Shortcut",
+    "ABC – Extended", "Canadian", "Differentiate Without Color", "Keyboard navigation", "Open Anyway", "Shortcut",
     "Show Changes", "Show Original", "System Settings", "ไป", "ไปที่โฟลเดอร์…",
 }
 MENU = re.compile(r"(?<!System )\bSettings(?: → [^→,.;:()|]+)+")

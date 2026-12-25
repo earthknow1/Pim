@@ -493,7 +493,10 @@ import TypingAssistantCore
           ?? (try? TranslationPair(text: source, preferredTarget: options.preferredTarget))?
           .target
         : nil
-      if action == .rewrite, mode == .replaceWhenPossible, let snapshot = writable {
+      // The selection can hold text of somebody else. A rewrite can move a link from there into the
+      // user's own sentence, or bring in a new one, so the person looks before it is written.
+      let hasLink = TranslationRules.hasLink(source) || TranslationRules.hasLink(text)
+      if action == .rewrite, mode == .replaceWhenPossible, !hasLink, let snapshot = writable {
         trace.event.stage = .replacement
         status = await writeAI(snapshot, with: text)
         guard !Task.isCancelled else { return .cancelled }
