@@ -7,7 +7,7 @@ import Testing
 
 /// A web field as Chrome 159 showed it to macOS Accessibility on 25 December 2026, with the same
 /// harm where a write reached into the next paragraph.
-@MainActor final class ChromePage: TextAccess, TextMarkers {
+@MainActor final class ChromePage: TextAccess, SelectableMarkers {
   /// The texts of the elements in one paragraph. A `<br>` is an element "\n", an empty paragraph
   /// holds nothing else, a line with only a picture has no text, and a text box is one paragraph with
   /// its breaks as characters.
@@ -30,6 +30,7 @@ import Testing
   private var end = Spot()
   /// Whether Pim may trust the markers. Off, the page behaves like the version before this check.
   var checksLines = true
+  var fixesEveryLine = false
   var hidesMarkers = false
   var knowsElements = true
   var usesKeyboardEvents = false
@@ -42,6 +43,12 @@ import Testing
   /// How many times Pim still asks before the page has time again. Nil for as long as it is set.
   var slowChecks: Int? = 0
   private(set) var questions = 0
+  enum MarkerSetter { case works, refuses, doesNothing }
+  var markerSetter = MarkerSetter.works
+  var refusesKeys = false
+  /// The page moves the caret to the start of the next line after the first typed piece.
+  var movesCaretToNextLine = false
+  private var change: WebLine.Change<Spot>?
 
   var readObserver: TextReadObserver?
   let origin = UUID()
@@ -262,6 +269,12 @@ import Testing
     return abs(position(end) - position(start))
   }
 
+  func select(from start: Spot, to end: Spot) -> Bool {
+    guard markerSetter != .refuses else { return false }
+    if markerSetter == .works { (self.start, self.end) = (start, end) }
+    return true
+  }
+
   // MARK: Text access, with the writers that the app has
 
   var context: TextContext? {
@@ -296,6 +309,9 @@ import Testing
     guard matchesContext(expected, onMismatch: onMismatch), maySelect() else { return false }
     start = spot(at: range.location)
     end = spot(at: NSMaxRange(range))
+    if let change, range == change.selection {
+      _ = select(from: change.selected.start, to: change.selected.end)
+    }
     return true
   }
 
@@ -324,6 +340,19 @@ import Testing
       })
   }
 
+  /// The same choice as in `AccessibilityText.plan`.
+  private func plan(
+    for snapshot: TextSnapshot, with text: String, within limit: Duration = WebLine.timeLimit
+  ) -> (writer: WebLine.Writer, change: WebLine.Change<Spot>?) {
+    let writer = writer(for: snapshot, with: text, within: limit)
+    guard fixesEveryLine,
+      let change = WebLine.change(
+        to: snapshot.range, with: text, replacing: snapshot.text,
+        selection: snapshot.context.selection, instead: writer, in: self)
+    else { return (writer, nil) }
+    return (.keysOnly, change)
+  }
+
   func mayWrite(over length: Int) -> Bool {
     guard let context else { return false }
     let range = NSRange(location: context.selection.location - length, length: length)
@@ -331,12 +360,17 @@ import Testing
   }
 
   func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? {
-    writer(for: snapshot, with: "", within: WebLine.startLimit).refusal
+    plan(for: snapshot, with: "", within: WebLine.startLimit).writer.refusal
   }
 
   func refusal(toPasteOver context: TextContext) -> CommandStatus? {
     let selected = TextSnapshot(context: context, range: context.selection, text: "")
     return writer(for: selected, with: "").keyRefusal
+  }
+
+  func keepsLine(_ context: TextContext) async -> Bool {
+    guard let change else { return true }
+    return await WebLine.keep(context.selection, of: change, in: self) { self.context == context }
   }
 
   func replace(
@@ -346,7 +380,9 @@ import Testing
     let text = text.string
     guard evidence.confirm(matches(snapshot)) else { return .notStarted }
     // The same order as in `AccessibilityText.replace`.
-    let writer = writer(for: snapshot, with: text)
+    let (writer, change) = plan(for: snapshot, with: text)
+    self.change = change
+    defer { self.change = nil }
     func keyboardWrite() async -> WriteResult {
       if let refusal = writer.keyRefusal { return .refused(refusal) }
       return await KeyboardReplacement.replace(
@@ -356,8 +392,14 @@ import Testing
           CGEventSource(stateID: .privateState) ?? CGEventSource(stateID: .combinedSessionState)
         }, mayBegin: mayBegin,
         post: { event in
+          guard !self.refusesKeys else { return false }
           if event.type == .keyDown, let typed = NSEvent(cgEvent: event)?.characters {
             self.type(event.getIntegerValueField(.keyboardEventKeycode) == 51 ? "" : typed)
+            if self.movesCaretToNextLine {
+              (self.start, self.end) = (
+                self.spot(at: self.index(self.end)), self.spot(at: self.index(self.end))
+              )
+            }
           }
           return true
         })
@@ -613,6 +655,121 @@ func theOldWriterHarmsTheLines(test: LineCase) async {
   #expect(page.lines == before)
 }
 
+// MARK: Every line, off until a browser has shown it
+
+extension LineCase {
+  /// More than one line, or the word of another one.
+  static let stillRefused = ["two lines", "first two lines", "caret at the start of the next line"]
+}
+
+@Test @MainActor func everyLineIsOff() throws {
+  let defaults = try #require(UserDefaults(suiteName: "everyLineIsOff-\(UUID())"))
+  #expect(!Preferences.fixesEveryWebLine(defaults: defaults))
+}
+
+/// What the person types next has to land behind the word, also where the line used to be refused.
+@Test(arguments: LineCase.written + LineCase.refused) @MainActor
+func aWordIsFixedInEveryLine(test: LineCase) async {
+  let page = test.open()
+  page.fixesEveryLine = true
+  let before = page.lines
+  let isFixed = !LineCase.stillRefused.contains(test.name)
+  let commands = CommandController(field: page)
+  #expect(
+    await commands.perform(.layout, settings: .init()) == (isFixed ? .replaced : test.reason))
+  #expect(
+    page.lines == (isFixed ? before.map { $0.replacingOccurrences(of: raw, with: fixed) } : before))
+  #expect(!isFixed || page.textBeforeCaret.hasSuffix(fixed))
+  #expect(await commands.undo() == (isFixed ? .undone : .noUndo))
+  #expect(page.lines == before)
+  #expect(!isFixed || page.textBeforeCaret.hasSuffix(raw))
+}
+
+/// Pim types only when the field shows the selection in its own line. Then the caret goes back.
+@Test(arguments: [ChromePage.MarkerSetter.refuses, .doesNothing]) @MainActor
+func aSelectionThatStaysInTheNextLineIsNotTypedOver(setter: ChromePage.MarkerSetter) async {
+  for name in ["middle line", "middle line, triple click", "middle line above an empty one"] {
+    let page = LineCase.refused.first { $0.name == name }!.open()
+    page.fixesEveryLine = true
+    page.markerSetter = setter
+    let (before, selection) = (page.lines, page.context?.selection)
+    #expect(await fix(page).status == .lineBelow)
+    #expect(page.lines == before)
+    #expect(page.context?.selection == selection)
+  }
+}
+
+@Test @MainActor func anUnsentKeyDoesNotBecomeAPaste() async {
+  for test in LineCase.refused {
+    let page = test.open()
+    page.fixesEveryLine = true
+    page.refusesKeys = true
+    let before = page.lines
+    // Pim has moved this selection into the last line, where a Paste is safe as well.
+    let isNowSafe = test.name == "last line, selected from the line above"
+    #expect(
+      await fix(page).status == (isNowSafe ? .failed : test.reason), "\(test.name)")
+    #expect(page.lines == before)
+    if isNowSafe {
+      page.type(fixed)
+      #expect(page.lines == ["first", fixed])
+    }
+  }
+}
+
+/// A result takes several keys. The rest must not land in the next line.
+@Test(arguments: [false, true]) @MainActor
+func aCaretThatLeavesTheLineEndsTheWrite(movesCaret: Bool) async throws {
+  let source = "we need it soon"
+  let answer = "We will need the whole report soon."
+  let page = ChromePage([["first"], [source], ["last"]])
+  page.fixesEveryLine = true
+  page.movesCaretToNextLine = movesCaret
+  page.select(1)
+  let commands = CommandController(field: page)
+  let selection = try commands.selectedTextForAI().get()
+  let status = await commands.replaceAI(selection, with: answer)
+  #expect(status == (movesCaret ? .unverified : .replaced))
+  #expect(page.lines.first == "first" && page.lines.last == "last" && page.lines.count == 3)
+  guard !movesCaret else { return }
+  #expect(page.lines[1] == answer)
+  #expect(await commands.undo() == .undone)
+  #expect(page.lines == ["first", source, "last"])
+}
+
+@Test @MainActor func aMiddleLineTakesPlainTextOnly() async throws {
+  for (source, answer) in [
+    ("see \u{FFFC} now", "See it now"), ("see it", "See it.\nNow."), ("see it", "See\tit"),
+    ("see\tit", "See it"),
+  ] {
+    let page = ChromePage([["first"], [source], ["last"]])
+    page.fixesEveryLine = true
+    page.select(1)
+    let commands = CommandController(field: page)
+    let selection = try commands.selectedTextForAI().get()
+    let reason = answer.contains("\n") ? CommandStatus.singleLineOnly : .lineBelow
+    #expect(await commands.replaceAI(selection, with: answer) == reason)
+    #expect(page.lines == ["first", source, "last"])
+  }
+}
+
+@Test(arguments: [("note ", true), ("", false)]) @MainActor
+func dictationCorrectsItselfInAMiddleLine(line: String, starts: Bool) async throws {
+  let page = ChromePage([["first"], [line.isEmpty ? "\n" : line], ["last"]])
+  page.fixesEveryLine = true
+  page.isForDictation = true
+  page.placeCaret(1, line.isEmpty ? 0 : nil)
+  let voice = VoiceSession(field: page)
+  let id = voice.begin(engine: .apple)
+  #expect((id != nil) == starts)
+  guard let id else { return }
+  for heard in ["ล", "ลอง", "ลองดู", "ลองทำ"] { await voice.receive(.partial(heard), for: id) }
+  await voice.receive(.final("ลองทำ"), for: id)
+  #expect(page.lines == ["first", line + "ลองทำ", "last"])
+  #expect(await voice.undo())
+  #expect(page.lines == ["first", line, "last"])
+}
+
 /// Pim counts the breaks above the last line, and stops in a very long text.
 @Test(arguments: [(100, true), (200, false)]) @MainActor
 func theLastLineOfALongTextIsFixed(linesAbove: Int, isFixed: Bool) async {
@@ -806,7 +963,7 @@ func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
 }
 
 /// Every place of the caret in every text of up to three of these lines.
-@Test @MainActor func noCaretOfAShortTextIsMissed() {
+@Test(arguments: [false, true]) @MainActor func noCaretOfAShortTextIsMissed(everyLine: Bool) {
   typealias Page = [ChromePage.Paragraph]
   let kinds: Page = [["\n"], ["a"], ["abc"], ["ab", "cd"], ["• ", "x"], ["a", "\n", "b"], [""]]
   var texts: [Page] = []
@@ -819,21 +976,28 @@ func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
     for (line, elements) in text.enumerated() where elements != [""] {
       for offset in 0...(elements == ["\n"] ? 0 : elements.joined().utf16.count) {
         let page = ChromePage(text)
+        page.fixesEveryLine = everyLine
         page.placeCaret(line, offset)
         let place = "\(text), line \(line), \(offset)"
-        if offset > 0, page.mayWrite(over: 1) { #expect(page.indexIsItsOwn, "\(place)") }
+        if offset > 0, page.mayWrite(over: 1) {
+          #expect(page.indexIsItsOwn || everyLine, "\(place)")
+        }
         if offset == 0, line > 0 {
           page.placeCaretBetweenLines(before: line)
-          if page.mayWrite(over: 1) { #expect(page.indexIsItsOwn, "between lines, \(place)") }
+          if page.mayWrite(over: 1) {
+            #expect(page.indexIsItsOwn || everyLine, "between lines, \(place)")
+          }
           page.placeCaret(line, offset)
         }
         // Dictation that starts can replace its first word, whatever its length.
         guard page.mayWrite(over: 0) else { continue }
         for word in ["l", "word"] {
           let page = ChromePage(text)
+          page.fixesEveryLine = everyLine
           page.placeCaret(line, offset)
           page.type(word)
-          #expect(page.mayWrite(over: word.utf16.count) && page.indexIsItsOwn, "\(place), \(word)")
+          #expect(page.mayWrite(over: word.utf16.count), "\(place), \(word)")
+          #expect(page.indexIsItsOwn || everyLine, "\(place), \(word)")
         }
       }
     }

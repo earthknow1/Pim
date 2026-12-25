@@ -270,7 +270,7 @@ import Foundation
 
   private static let deepestElement = 64
 
-  private static func startsParagraph<Field: TextMarkers>(
+  static func startsParagraph<Field: TextMarkers>(
     _ marker: Field.Marker, in field: Field
   ) -> Bool? {
     field.paragraphStart(at: marker).flatMap { field.length(from: $0, to: marker) }.map { $0 == 0 }
@@ -434,7 +434,7 @@ import Foundation
     return (found as! AXTextMarker)
   }
 
-  private func range(from start: AXTextMarker, to end: AXTextMarker) -> AXTextMarkerRange? {
+  func range(from start: AXTextMarker, to end: AXTextMarker) -> AXTextMarkerRange? {
     let range = parameterizedAttribute(Self.markerRange, [start, end] as CFArray).value
     guard let range, CFGetTypeID(range) == AXTextMarkerRangeGetTypeID() else { return nil }
     return (range as! AXTextMarkerRange)

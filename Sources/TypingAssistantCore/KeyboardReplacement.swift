@@ -234,6 +234,10 @@ import AppKit
     }
     let selected = TextContext(origin: origin, selection: write.range)
     guard evidence.confirm(field.context == selected) else { return .notStarted }
+    guard await field.keepsLine(selected) else {
+      _ = await abort()
+      return .refused(.lineBelow)
+    }
     // Voice can revoke a revision during the source checks. A tracked command must first
     // prove that the temporary selection, including any expanded cluster, is still its own.
     let allowed = !Task.isCancelled && (tracker != nil || mayBegin(selected.selection))
@@ -286,6 +290,8 @@ import AppKit
         !evidence.submitted
           || ((!forDictation || mayBegin(expected.selection)) && field.context == expected)
       else { return evidence.submitted ? .unverified : await abort() }
+      // The page can move the caret to the next line at the same index.
+      if evidence.submitted, await !field.keepsLine(expected) { return .unverified }
       let range = NSRange(location: offset, length: chunk.utf16.count)
       tracker?.step = .write(range)
       let step = key(

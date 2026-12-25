@@ -333,6 +333,9 @@ public struct TextReadObserver {
   func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus?
   /// The same for a Paste over what is selected now.
   func refusal(toPasteOver context: TextContext) -> CommandStatus?
+  /// Whether this selection or Insertion point is in its own line, where an index cannot tell.
+  /// Moves the ends of a selection there first.
+  func keepsLine(_ context: TextContext) async -> Bool
   func matches(_ snapshot: TextSnapshot) -> Bool
   func characterCount(in origin: UUID) -> Int?
   func characterCount(ifMatching expected: TextContext) -> Int?
@@ -512,6 +515,7 @@ extension TextAccess {
   public var keyboardIsElsewhere: Bool { false }
   public func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? { nil }
   public func refusal(toPasteOver context: TextContext) -> CommandStatus? { nil }
+  public func keepsLine(_ context: TextContext) async -> Bool { true }
 
   public func replace(
     _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,

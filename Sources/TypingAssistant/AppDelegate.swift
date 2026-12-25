@@ -145,11 +145,12 @@ import notify
   }()
   private var selectionRefresh: Task<Void, Never>?
 
-  private let field = AccessibilityText()
+  private let field = AccessibilityText(fixesEveryWebLine: Preferences.fixesEveryWebLine())
   private let input: InputMonitor
   private var voiceStatus: VoiceStatus? { didSet { contextCheck.update() } }
   private lazy var voicePanel = VoiceStatusPanel()
-  private let voiceField = AccessibilityText(forDictation: true)
+  private let voiceField = AccessibilityText(
+    forDictation: true, fixesEveryWebLine: Preferences.fixesEveryWebLine())
   private lazy var voiceUnderline = VoiceUnderline()
   private lazy var voice = VoiceController(
     field: voiceField, speech: VoiceSpeechSession(),

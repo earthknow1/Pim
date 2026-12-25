@@ -542,6 +542,13 @@ enum AppKeyboard: CaseIterable {
     defaults.set(enabled, forKey: "capsNoDelay")
   }
 
+  /// Off, and not in Settings, until `WebLineChange.swift` has passed in Chrome, Obsidian and an
+  /// Electron app on an isolated Mac. Read once, when the app starts. For such a run:
+  /// `defaults write <bundle identifier> fixesEveryWebLine -bool YES`
+  static func fixesEveryWebLine(defaults: UserDefaults = .standard) -> Bool {
+    defaults.bool(forKey: "fixesEveryWebLine")
+  }
+
   nonisolated static func writesDiagnosticLog(defaults: UserDefaults = .standard) -> Bool {
     defaults.object(forKey: "diagnosticLog") as? Bool ?? true
   }

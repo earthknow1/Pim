@@ -347,6 +347,8 @@ struct TextReplacement {
   private var capabilities: FieldCapabilities?
   private var warmedFocus: (pid: pid_t, element: AXUIElement, at: ContinuousClock.Instant)?
   private var isWriting = false
+  /// The change that a running write has to keep in one line of a web field.
+  private var lineChange: WebLine.Change<AXTextMarker>?
   public var onFocusChange: () -> Void = {}
   public var onTextChange: () -> Void = {}
   public var readObserver: TextReadObserver?
@@ -523,8 +525,13 @@ struct TextReplacement {
   }
 
   private let forDictation: Bool
+  /// See `WebLineChange.swift`.
+  private let fixesEveryWebLine: Bool
 
-  public init(forDictation: Bool = false) { self.forDictation = forDictation }
+  public init(forDictation: Bool = false, fixesEveryWebLine: Bool = false) {
+    self.forDictation = forDictation
+    self.fixesEveryWebLine = fixesEveryWebLine
+  }
 
   public var keyboardID: String { Keyboard.currentID ?? "" }
   public func selectKeyboard(_ id: String) -> Bool { Keyboard.select(id) }
@@ -1388,7 +1395,9 @@ struct TextReplacement {
       return true
     }
     // Decided once, before anything moves the selection. A refusal is final for every writer.
-    let writer = writer(for: snapshot, with: text, in: element)
+    let (writer, change) = plan(for: snapshot, with: text, in: element)
+    lineChange = change
+    defer { lineChange = nil }
     func keyboardWrite() async -> WriteResult {
       if let refusal = writer.keyRefusal { return .refused(refusal) }
       return await KeyboardReplacement.replace(
@@ -1494,16 +1503,39 @@ struct TextReplacement {
       within: limit)
   }
 
+  /// The writer above, or the one for every line where it would not do.
+  private func plan(
+    for snapshot: TextSnapshot, with text: String, in element: AXUIElement,
+    within limit: Duration = WebLine.timeLimit
+  ) -> (writer: WebLine.Writer, change: WebLine.Change<AXTextMarker>?) {
+    let writer = writer(for: snapshot, with: text, in: element, within: limit)
+    guard fixesEveryWebLine,
+      let change = WebLine.change(
+        to: snapshot.range, with: text, replacing: snapshot.text,
+        selection: snapshot.context.selection, instead: writer, in: element)
+    else { return (writer, nil) }
+    return (.keysOnly, change)
+  }
+
   public func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? {
     element(in: snapshot.context.origin).flatMap {
-      writer(for: snapshot, with: "", in: $0, within: WebLine.startLimit).refusal
+      plan(for: snapshot, with: "", in: $0, within: WebLine.startLimit).writer.refusal
     }
   }
 
   public func refusal(toPasteOver context: TextContext) -> CommandStatus? {
     let selected = TextSnapshot(context: context, range: context.selection, text: "")
+    // A Paste goes to the selection as it is.
     return element(in: context.origin).flatMap {
       writer(for: selected, with: "", in: $0).keyRefusal
+    }
+  }
+
+  public func keepsLine(_ context: TextContext) async -> Bool {
+    guard let lineChange else { return true }
+    guard let element = element(in: context.origin) else { return false }
+    return await WebLine.keep(context.selection, of: lineChange, in: element) {
+      self.context == context
     }
   }
 
@@ -1744,7 +1776,12 @@ struct TextReplacement {
     guard matchesContext(expected, onMismatch: onMismatch), let element, maySelect(),
       app?.processIdentifier == pid
     else { return false }
-    return setRange(range, element: element)
+    let isSet = setRange(range, element: element)
+    // The index of a caret at the end of a line puts it in the next one, so the markers follow.
+    if let lineChange, range == lineChange.selection {
+      return element.select(from: lineChange.selected.start, to: lineChange.selected.end) || isSet
+    }
+    return isSet
   }
 
   private func forget() {
@@ -1892,7 +1929,7 @@ struct TextReplacement {
     return (status, status == .success ? value : nil)
   }
 
-  fileprivate func setAttribute(_ name: String, to value: CFTypeRef) -> AXError {
+  func setAttribute(_ name: String, to value: CFTypeRef) -> AXError {
     FocusedElement.query(self) { AXUIElementSetAttributeValue(self, name as CFString, value) }
   }
 }
