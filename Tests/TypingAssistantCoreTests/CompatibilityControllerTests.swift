@@ -387,6 +387,64 @@ func selectionClipboardFallbackRestoresOwnedSnapshotAfterCancellation(committed:
   #expect(harness.pastedText.isEmpty)
 }
 
+/// What editors write next to the text when ⌘C had nothing selected.
+private let wholeLineMarks: [(type: String, data: Data)] = [
+  ("zed-metadata", Data(#"[{"len":14,"is_entire_line":true,"first_line_indent":0}]"#.utf8)),
+  ("org.mozilla.custom-clipdata", vsCodeMetadata(emptySelection: true)),
+  ("org.chromium.web-custom-data", vsCodeMetadata(emptySelection: true)),
+]
+
+/// Browsers store the types of a page as UTF-16 behind a binary header.
+private func vsCodeMetadata(emptySelection: Bool) -> Data {
+  let json = #"{"version":1,"isFromEmptySelection":\#(emptySelection),"mode":"plaintext"}"#
+  return Data([0, 0, 4]) + ("vscode-editor-data" + json).data(using: .utf16LittleEndian)!
+}
+
+/// Zed and web code editors copy the line of the cursor when nothing is selected. Pasting it
+/// leaves the old word and puts a second, converted line behind it.
+@Test(arguments: [nil, 0, 1, 2] as [Int?]) @MainActor
+func aWholeLineCopyIsNotTakenForASelection(mark: Int?) async {
+  let h = CompatibilityHarness()
+  h.focusAvailable = false
+  // The marks also cover the last line of a file, which has no line break to copy.
+  h.fallbackSelection = mark == nil ? "I said l;ylfu\n" : "I said l;ylfu"
+  #expect(h.pasteboard.writeString("saved"))
+  if let mark {
+    let mark = wholeLineMarks[mark]
+    h.onCopy = { [unowned h] in h.pasteboard.setData(mark.data, forType: .init(mark.type)) }
+  }
+  let controller = h.controller()
+  let status = await controller.performSelectionFallback(.layout, settings: .init())
+  #expect(status == (mark == nil ? .unconvertibleSelection : .noSelection))
+  #expect(h.copies == 1 && h.pastedText.isEmpty)
+  #expect(h.pasteboard.copiedString() == "saved" && !controller.hasSelectionUndo)
+  #expect(h.keyboardID == KeyboardLayout.english.rawValue)
+}
+
+@Test(arguments: ["l;ylfu", "l;ylfu\n8iy[\n", "\nl;ylfu"]) @MainActor
+func aRealSelectionFromACodeEditorIsStillConverted(copied: String) async {
+  for mark in [
+    ("zed-metadata", Data(#"[{"len":14,"is_entire_line":false}]"#.utf8)),
+    ("org.mozilla.custom-clipdata", vsCodeMetadata(emptySelection: false)),
+  ] {
+    let h = CompatibilityHarness()
+    h.focusAvailable = false
+    h.fallbackSelection = copied
+    h.onCopy = { [unowned h] in h.pasteboard.setData(mark.1, forType: .init(mark.0)) }
+    let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+    #expect(status == .replaced && h.pastedText.count == 1)
+  }
+}
+
+@Test @MainActor func aWholeLineThatTheFieldReportsAsSelectedIsStillConverted() async {
+  let h = CompatibilityHarness()
+  h.fallbackSelection = "l;ylfu\n"
+  h.selectedRange = NSRange(location: 0, length: 7)
+  #expect(
+    await h.controller().performSelectionFallback(.layout, settings: .init()) == .replaced)
+  #expect(h.pastedText == ["สวัสดี\n"])
+}
+
 /// Simulates the pasteboard server without depending on a GUI login session or desktop clipboard.
 @MainActor
 final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {

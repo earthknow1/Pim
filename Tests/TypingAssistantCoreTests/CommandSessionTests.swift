@@ -1325,6 +1325,27 @@ func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async
   #expect(h.text == "behind l;ylfu")
 }
 
+/// Typing ends a Selection, so a copy now can only be the line of the cursor. CodeMirror copies it
+/// without a line break or any other mark.
+@Test @MainActor func typingWithoutAReadableCursorNeverPastesTheLine() async {
+  let h = SessionHarness("")
+  defer { h.close() }
+  h.useClipboardWithoutFocus("I said l;ylfu")
+  h.blocked = .noInsertionPoint
+  h.session.typed("l;ylfu", layout: .english, mode: "Manual")
+  // Pressing again must not get further than the first press.
+  for _ in 0..<2 {
+    await h.perform(.layout)
+    #expect(h.clipboard.copies == 0 && h.clipboard.pastedText.isEmpty)
+    #expect(h.notice == CommandStatus.noInsertionPoint.message)
+  }
+  // A click or a key such as Shift-Left can select text again.
+  h.session.contextChanged()
+  h.clipboard.fallbackSelection = "l;ylfu"
+  await h.perform(.layout)
+  #expect(h.clipboard.pastedText == ["สวัสดี"])
+}
+
 /// A terminal can expose its output as selected text, but writes land at the prompt.
 @Test(
   arguments: [

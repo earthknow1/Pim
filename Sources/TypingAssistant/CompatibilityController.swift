@@ -48,6 +48,7 @@ import TypingAssistantCore
   var changeCount: Int { get }
   func snapshot() -> [Item]
   func copiedString() -> String?
+  func data(forType type: NSPasteboard.PasteboardType) -> Data?
   func writeString(_ text: String, replacing revision: Int) -> (claimed: Int, written: Bool)?
   /// The clipboard version Pim last limited to this Mac. The option itself cannot be read back.
   var hostOnlyChangeCount: Int? { get }
@@ -228,6 +229,14 @@ extension NSPasteboard: CompatibilityPasteboard {
     guard stillCurrent(source) else { return .stale }
     // A concealed or non-text copy does not prove that the selection is empty.
     guard let source, !source.isEmpty else { return .unavailable }
+    // A Selection that the field reports needs no guess.
+    if (range?.length ?? 0) == 0 {
+      if marksWholeLine() { return .noSelection }
+      // One line with its break is what editors copy without a Selection. Several lines are not.
+      if source.last?.isNewline == true, !source.dropLast().contains(where: \.isNewline) {
+        return .unconvertibleSelection
+      }
+    }
     guard command.acceptsSourceLength(source) else { return .unavailable }
     guard
       let converted = LayoutDetection.manualConversion(
@@ -265,6 +274,20 @@ extension NSPasteboard: CompatibilityPasteboard {
     let pasteTime = min(max(.milliseconds(400), copyTime * 3), .seconds(1))
     await Task.detached { try? await Task.sleep(for: pasteTime) }.value
     return .replaced
+  }
+
+  /// Zed and the editor of VS Code, also inside a browser, write next to the text whether they
+  /// copied the line of the cursor because nothing was selected.
+  private func marksWholeLine() -> Bool {
+    let empty = #""isFromEmptySelection":true"#
+    return [
+      ("zed-metadata", #""is_entire_line":true"#, String.Encoding.utf8),
+      ("org.chromium.web-custom-data", empty, .utf16LittleEndian),
+      ("org.mozilla.custom-clipdata", empty, .utf16LittleEndian),
+    ].contains { type, mark, encoding in
+      guard let mark = mark.data(using: encoding) else { return false }
+      return pasteboard.data(forType: .init(type))?.range(of: mark) != nil
+    }
   }
 
   /// Undoes the latest Tier 3 clipboard-paste replacement via `⌘Z` and restores keyboard layout.

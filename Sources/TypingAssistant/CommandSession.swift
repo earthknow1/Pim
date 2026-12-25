@@ -150,6 +150,8 @@ import TypingAssistantCore
   private var queuedAI: Task<Void, Never>?
   private var layoutInputRevision = UUID()
   private var inputRevision = UUID()
+  /// No click, arrow key, shortcut or app switch since the last typed letter.
+  private var typedLast = false
   private var autoTask: Task<Void, Never>?
   private var expiry: Timer?
   /// Sixty seconds from the Replacement; typing, clicks and idle commands never restart it.
@@ -279,6 +281,7 @@ import TypingAssistantCore
       commands.manualInput(text)
     }
     retype?.typed(text, layout: layout)
+    typedLast = true
     autoTask?.cancel()
     if mode == "Auto" {
       autoTask = Task { @MainActor [weak self] in
@@ -336,7 +339,10 @@ import TypingAssistantCore
         return (primaryStatus, target.method)
       }
     }
-    guard target.allowsClipboardFallback else { return (primaryStatus, target.method) }
+    // Typing ends a Selection. What Copy returned now would be a whole line, as in many code
+    // editors. A terminal keeps its highlighted output while a person types.
+    guard target.allowsClipboardFallback, target.retype || !typedLast
+    else { return (primaryStatus, target.method) }
 
     let copyCount = target.retype ? compatibility.pasteboardChangeCount : nil
     let fallbackStatus = await compatibility.performSelectionFallback(
@@ -1185,6 +1191,7 @@ import TypingAssistantCore
   }
 
   private func invalidateInputTransports() {
+    typedLast = false
     compatibility.invalidate()
     retype?.invalidate()
     autoTask?.cancel()
