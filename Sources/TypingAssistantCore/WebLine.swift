@@ -4,6 +4,7 @@ import Foundation
 /// The text markers of a web field. They know the paragraph where an index does not.
 @MainActor protocol TextMarkers {
   associatedtype Marker
+  associatedtype Element: Equatable
 
   var selectedMarkers: (start: Marker, end: Marker)? { get }
   /// Whether the field shows the elements inside it. A plain text box has none to show.
@@ -16,6 +17,8 @@ import Foundation
   func marker(after marker: Marker) -> Marker?
   /// Counts the text that the field shows, so a hidden break has no length.
   func length(from start: Marker, to end: Marker) -> Int?
+  /// The elements around the marker in this field, the inner one first. Nil outside the field.
+  func elements(around marker: Marker) -> [Element]?
 }
 
 /// Where Pim may write in a web field of Chromium.
@@ -69,7 +72,7 @@ import Foundation
 
     // Text that goes on in one element shows its breaks as characters too.
     if isText(before: end, at: caret, in: field),
-      isAtEnd || isText(after: end, at: caret, in: field)
+      isAtEnd ? !hasMore(behind: end, in: field) : isText(after: end, at: caret, in: field)
     {
       // A new line in the only paragraph of a rich editor has a hidden break.
       return breaksLine && isFirst ? .rangeOnly : .any
@@ -85,6 +88,7 @@ import Foundation
       // add a hidden one above it. The whole walk has to work now, because it follows every word.
       let rest = count - caret - 1
       guard target.length == 0, selection.length == 0,
+        let below = field.marker(after: end), !hasMore(behind: below, in: field),
         rest < longestWalk,
         let hidden = hiddenBreaks(above: end, hasText: false, position: caret, in: field),
         hidden.lowerBound == rest
@@ -112,7 +116,10 @@ import Foundation
     let next = field.marker(after: start)
     let first = next.flatMap { field.length(from: start, to: $0) } ?? 0
     // An empty rich editor can show one break.
-    guard count > max(1, first) else { return true }
+    guard count > max(1, first) else {
+      return !hasMore(behind: start, in: field)
+        && next.map { !hasMore(behind: $0, in: field) } != false
+    }
     // An empty first line shows one break too, and text typed there would end at the index of the
     // next line. So the text has to go on for two steps.
     guard let next else { return false }
@@ -134,7 +141,18 @@ import Foundation
           || (rest == hidden.lowerBound + 1 && step(after: end, in: field) == 0)
       else { return false }
     }
-    return true
+    return !hasMore(behind: end, in: field)
+  }
+
+  /// Whether the next marker is in another element of the field. A line that holds only a picture
+  /// adds nothing to the count. Chromium has not been asked about one yet, so no answer says no.
+  private static func hasMore<Field: TextMarkers>(
+    behind end: Field.Marker, in field: Field
+  ) -> Bool {
+    guard let next = field.marker(after: end),
+      let element = field.elements(around: next)?.first
+    else { return false }
+    return field.elements(around: end)?.contains(element) != true
   }
 
   private static func startsParagraph<Field: TextMarkers>(
@@ -268,6 +286,21 @@ import Foundation
     guard let range = range(from: start, to: end) else { return nil }
     return (parameterizedAttribute("AXLengthForTextMarkerRange", range).value as? NSNumber)?
       .intValue
+  }
+
+  func elements(around marker: AXTextMarker) -> [AXUIElement]? {
+    func element(_ value: CFTypeRef?) -> AXUIElement? {
+      guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+      return unsafeDowncast(value, to: AXUIElement.self)
+    }
+    var found: [AXUIElement] = []
+    var next = element(parameterizedAttribute("AXUIElementForTextMarker", marker).value)
+    while let inner = next, found.count < 64 {
+      if CFEqual(inner, self) { return found }
+      found.append(inner)
+      next = element(inner.attribute(kAXParentAttribute).value)
+    }
+    return nil
   }
 
   private static func markers(of value: CFTypeRef?) -> (start: AXTextMarker, end: AXTextMarker)? {

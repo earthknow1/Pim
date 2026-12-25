@@ -9,7 +9,8 @@ import Testing
 /// harm where a write reached into the next paragraph.
 @MainActor final class ChromePage: TextAccess, TextMarkers {
   /// The texts of the elements in one paragraph. A `<br>` is an element "\n", an empty paragraph
-  /// holds nothing else, and a text box is one paragraph with its breaks as characters.
+  /// holds nothing else, a line with only a picture has no text, and a text box is one paragraph with
+  /// its breaks as characters.
   typealias Paragraph = [String]
   struct Spot: Equatable { var paragraph = 0, element = 0, offset = 0 }
 
@@ -66,6 +67,7 @@ import Testing
   // MARK: The page
 
   private func isEmpty(_ paragraph: Int) -> Bool { paragraphs[paragraph] == ["\n"] }
+  private func hasText(_ paragraph: Int) -> Bool { !isEmpty(paragraph) && length(paragraph) > 0 }
   private func length(_ paragraph: Int) -> Int { paragraphs[paragraph].joined().utf16.count }
 
   private var starts: [Int] {
@@ -78,7 +80,7 @@ import Testing
   private var text: String { paragraphs.joined().joined() }
   private var count: Int {
     text.utf16.count
-      + paragraphs.indices.dropFirst().filter { !isEmpty($0) && !isEmpty($0 - 1) }.count
+      + paragraphs.indices.dropFirst().filter { hasText($0) && hasText($0 - 1) }.count
   }
 
   private func index(_ spot: Spot) -> Int {
@@ -196,6 +198,11 @@ import Testing
       return textBehind > 0 ? Spot(paragraph: paragraphs.count) : marker
     }
     return spot(marker.paragraph + 1, isEmpty(marker.paragraph + 1) ? 1 : 0)
+  }
+
+  func elements(around marker: Spot) -> [[Int]]? {
+    guard paragraphs.indices.contains(marker.paragraph) else { return nil }
+    return [[marker.paragraph, marker.element], [marker.paragraph]]
   }
 
   func length(from start: Spot, to end: Spot) -> Int? {
@@ -419,6 +426,8 @@ struct LineCase: CustomTestStringConvertible, Sendable {
     LineCase("middle line, bold behind", [["first"], [raw, " more"], ["last"]], .caret(1, 6)),
     LineCase("middle line", [["first"], [raw], ["last"]], .caret(1)),
     LineCase("middle line, page goes on", [["first"], [raw], ["last"]], .caret(1), textBehind: 9),
+    LineCase("last line of text above a picture", [["first"], [raw], [""]], .caret(1)),
+    LineCase("only line of text above a picture", [[raw], [""]], .caret(0)),
     LineCase("middle line above one letter", [["first"], [raw], ["Q"]], .caret(1)),
     LineCase(
       "one letter below, empty and short lines above",
@@ -663,7 +672,7 @@ func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
 /// Every place of the caret in every text of up to three of these lines.
 @Test @MainActor func noCaretOfAShortTextIsMissed() {
   typealias Page = [ChromePage.Paragraph]
-  let kinds: Page = [["\n"], ["a"], ["abc"], ["ab", "cd"], ["• ", "x"], ["a", "\n", "b"]]
+  let kinds: Page = [["\n"], ["a"], ["abc"], ["ab", "cd"], ["• ", "x"], ["a", "\n", "b"], [""]]
   var texts: [Page] = []
   var longest: [Page] = [[]]
   for _ in 1...3 {
@@ -671,7 +680,7 @@ func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
     texts += longest
   }
   for text in texts {
-    for (line, elements) in text.enumerated() {
+    for (line, elements) in text.enumerated() where elements != [""] {
       for offset in 0...(elements == ["\n"] ? 0 : elements.joined().utf16.count) {
         let page = ChromePage(text)
         page.placeCaret(line, offset)
