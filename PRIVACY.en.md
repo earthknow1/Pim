@@ -83,7 +83,14 @@ Pim also writes its status, such as the version and permission state, to the mac
 
 ## When the network is used
 
-**Pim itself connects in one case only:** when you click to download an optional model in Settings, either ChindaMT for translating and rewriting (3.07 GB) or Lomasub for dictation (about 337 MB). Both come from huggingface.co. If the connection breaks, Pim tries again by itself for up to 30 minutes. After that, or after you quit Pim, it waits for your next click.
+**Pim connects only when you request a model download in Settings.**
+ChindaMT for translation and rewriting (3.07 GB) and Lomasub for dictation (about 337 MB) both come from huggingface.co.
+If the connection fails before the first byte arrives after you click Download, Resume or Retry, Pim may stop immediately.
+Once data starts arriving, Pim retries until 30 minutes pass without new data, excluding time the Mac spends asleep.
+If the file changes or the server cannot confirm it is the same file, Pim may restart from the beginning up to three times per click.
+After Pim stops trying or you quit, it waits for your next click.
+Cancel removes only unfinished files and keeps completed voice files.
+Pim may remove obsolete partial downloads when it starts or when Settings closes.
 Before using a file, Pim checks its size and SHA-256 against values written in the code. Models you import are checked the same way.
 That site sees your IP address, as with any download.
 

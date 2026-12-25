@@ -1250,8 +1250,8 @@ struct SettingsItem: Identifiable {
       let size = ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file)
       unfinished =
         Localized(
-          "ดาวน์โหลดแล้ว \(part) จาก \(size) ไฟล์นี้อยู่ในเครื่องจนกว่าจะดาวน์โหลดต่อหรือย้ายไปถังขยะ",
-          "\(part) of \(size) downloaded. It stays on this Mac until you continue or move it to the Trash."
+          "ดาวน์โหลดแล้ว \(part) จาก \(size) ถ้าต่อไม่ได้อาจเริ่มใหม่ทั้งไฟล์ รุ่นที่เลิกใช้แล้วอาจถูกลบ",
+          "\(part) of \(size) downloaded. Pim may start over if it cannot resume. Obsolete downloads may be removed."
         ).s
     }
     if models.hasStoredEntry(entry)

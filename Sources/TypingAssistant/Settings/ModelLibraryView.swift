@@ -158,6 +158,12 @@ extension SettingsView {
       ProgressView().controlSize(.small).accessibilityLabel(
         Localized("กำลังดาวน์โหลด", "Downloading").s)
       Button(Localized("ยกเลิก", "Cancel").s) { assets.cancel() }
+        .help(
+          Localized(
+            "ลบเฉพาะไฟล์ที่ยังไม่เสร็จ เก็บไฟล์เสียงที่เสร็จแล้วไว้",
+            "Remove only unfinished files and keep completed voice files."
+          ).s
+        )
         .accessibilityIdentifier("voice.assets.cancel")
     } else {
       if [.notInstalled, .failed, .spaceNeeded].contains(assets.status) {
