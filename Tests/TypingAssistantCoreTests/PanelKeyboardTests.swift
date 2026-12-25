@@ -72,6 +72,48 @@ import Testing
   #expect(!window.hasKeyboard && panel.isVisible)
 }
 
+/// The user clicks back into the app while the result stays open.
+@Test @MainActor func aPanelThatLostTheKeyboardAsksAgain() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let window = AIResultWindow(panel: panel)
+  let draft = makeTestPanel()
+  let quick = QuickActionsWindow(
+    model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: draft)
+  let other = NSWindow(
+    contentRect: NSRect(x: 100, y: 100, width: 200, height: 100), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  other.isReleasedWhenClosed = false
+  defer {
+    window.hide()
+    quick.hide()
+    other.close()
+  }
+  func moveElsewhere() async throws {
+    other.makeKeyAndOrderFront(nil)
+    try await waitForQuickInput { other.isKeyWindow }
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  let anchor = try topCenterTestAnchor()
+  window.show(.init(action: .rewrite, text: "Send it.", anchor: anchor, canReplace: true))
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  try await moveElsewhere()
+  panel.makeKeyAndOrderFront(nil)
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(!window.hasKeyboard && panel.isVisible)
+  window.takeKeyboard()
+  try await waitForQuickInput { window.hasKeyboard }
+  window.hide()
+
+  // Spotlight and the emoji picker only borrow the keyboard from a draft.
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  try await waitForQuickInput { draft.isKeyWindow }
+  try await moveElsewhere()
+  draft.makeKey()
+  try await waitForQuickInput { draft.isKeyWindow }
+}
+
 /// Selecting text to copy it needs the keyboard, a button does not. A click on a real text view
 /// would run an event loop inside the test, and its end also ends the test process.
 @Test @MainActor func aClickTakesTheKeyboardOnlyWhereItIsNeeded() async throws {
@@ -79,7 +121,8 @@ import Testing
     var needsKeyboard = false
     override var needsPanelToBecomeKey: Bool { needsKeyboard }
     override var acceptsFirstResponder: Bool { needsKeyboard }
-    override func mouseDown(with event: NSEvent) {}
+    var onClick: () -> Void = {}
+    override func mouseDown(with event: NSEvent) { onClick() }
   }
   launchTestApp()
   let panel = makeTestPanel()
@@ -103,6 +146,12 @@ import Testing
   target.needsKeyboard = true
   try click()
   try await waitForQuickInput { panel.isKeyWindow }
+  // Replace gives the keyboard back while its click is still being handled.
+  target.onClick = { panel.releaseKeyboard() }
+  try click()
+  panel.makeKey()
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(!panel.isKeyWindow)
 }
 
 @Test @MainActor func replaceFromTheKeyboardGivesItBackFirst() async throws {

@@ -7,9 +7,16 @@ import TypingAssistantCore
   /// AppKit gives the keyboard of a window that goes away to the next one it can find.
   private static var releasesKeyboard = false
   /// VoiceOver moves into a panel that appears and makes it key, which takes the typing away from
-  /// the app in front. So a panel refuses until Pim or a click hands the keyboard over.
+  /// the app in front. So a panel refuses until Pim or a click hands the keyboard over, and again
+  /// after the keyboard went elsewhere.
   private var mayTakeKeyboard = false
-  override var canBecomeKey: Bool { mayTakeKeyboard && !Self.releasesKeyboard }
+  private var isBeingClicked = false
+  override var canBecomeKey: Bool {
+    (mayTakeKeyboard || isBeingClicked) && !Self.releasesKeyboard
+  }
+  /// A draft may take the keyboard back after Spotlight or the emoji picker borrowed it. Otherwise
+  /// the next key could reach the app behind it.
+  var mayTakeKeyboardBack: () -> Bool = { false }
   override var canBecomeMain: Bool { false }
   var dismiss: () -> Void = {}
   var handleKeyDown: ((NSEvent) -> Bool)?
@@ -77,12 +84,15 @@ import TypingAssistantCore
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown, handleKeyDown?(event) == true { return }
-    let couldTakeKeyboard = mayTakeKeyboard
-    let isClick = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
-    if isClick { mayTakeKeyboard = true }
+    guard [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) else {
+      super.sendEvent(event)
+      return
+    }
+    isBeingClicked = true
     super.sendEvent(event)
+    isBeingClicked = false
     // A click on a button leaves the keyboard where it is.
-    if isClick, !isKeyWindow { mayTakeKeyboard = couldTakeKeyboard }
+    if isKeyWindow { mayTakeKeyboard = true }
   }
 
   func present(bubbleFrame target: NSRect, below foreground: NSWindow? = nil) {
@@ -150,6 +160,11 @@ import TypingAssistantCore
   override func resignKey() {
     wasGivenKeyboard = false
     super.resignKey()
+    // Look again a moment later, in case AppKit hands the keyboard straight back.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !isKeyWindow, !mayTakeKeyboardBack() else { return }
+      mayTakeKeyboard = false
+    }
   }
 
   /// Give up the keyboard and stay on screen. No other floating panel gets it either.

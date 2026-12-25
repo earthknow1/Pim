@@ -419,6 +419,7 @@ extension View {
     super.init()
     panel.delegate = self
     panel.headerDragEnded = { [weak self] in self?.resize() }
+    panel.mayTakeKeyboardBack = { [weak self] in self?.isMenu == false }
     panel.title = "Quick Actions"
     panel.setAccessibilityRole(.window)
     panel.setAccessibilityIdentifier("ai.quick.window")
