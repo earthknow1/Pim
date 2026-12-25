@@ -198,7 +198,8 @@ func aChangedModelFileNeverMixesWithTheOldOne(serverIgnoresIfRange: Bool) async 
   }
 }
 
-/// The last one names the right part, but the answer has the length of the whole file.
+/// The wrong ranges come with the length of the right part. The last one names the right part, but
+/// the answer has the length of the whole file.
 @Test(arguments: [
   "bytes 0-399999/400000", "bytes 250000-249999/400000", "bytes 250000-399998/400000",
   "bytes 250000-399999/400000",
@@ -209,6 +210,7 @@ func aWrongPartOfTheModelFileIsNotAppended(range: String) async throws {
     if request.range != nil {
       reply.status = 206
       reply.headers["Content-Range"] = range
+      if range != "bytes 250000-399999/400000" { reply.body = body.suffix(from: 250_000) }
     }
     return reply
   } test: { server, root in
