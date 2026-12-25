@@ -65,9 +65,14 @@ import TypingAssistantCore
   }
 
   override func orderFrontRegardless() {
-    if !isKeyWindow { mayTakeKeyboard = false }
+    refuseKeyboard()
     super.orderFrontRegardless()
     onPlacementChange()
+  }
+
+  /// What the panel shows now has not asked for the keyboard.
+  func refuseKeyboard() {
+    if !isKeyWindow { mayTakeKeyboard = false }
   }
 
   override func cancelOperation(_ sender: Any?) { dismiss() }

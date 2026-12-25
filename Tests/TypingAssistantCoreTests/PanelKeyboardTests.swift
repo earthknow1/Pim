@@ -112,6 +112,17 @@ import Testing
   try await moveElsewhere()
   draft.makeKey()
   try await waitForQuickInput { draft.isKeyWindow }
+
+  // The language chooser replaces the empty draft in the same panel.
+  try await moveElsewhere()
+  quick.show(
+    preferred: .translation, selection: .init(text: "12345", writable: nil), anchor: anchor)
+  try #require(quick.isMenu)
+  draft.makeKeyAndOrderFront(nil)
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(!draft.isKeyWindow && draft.isVisible)
+  quick.handle(.enter)
+  try await waitForQuickInput { draft.isKeyWindow }
 }
 
 /// Selecting text to copy it needs the keyboard, a button does not. A click on a real text view

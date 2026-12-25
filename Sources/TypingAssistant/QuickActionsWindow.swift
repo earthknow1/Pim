@@ -513,6 +513,8 @@ extension View {
   private func mount() {
     guard let anchor else { return }
     let compact = selection != nil
+    // The chooser can replace an empty draft that is still on screen.
+    if compact { panel.refuseKeyboard() }
     attachment.expanded = false
     panel.pendingReading = nil
     let width = min(Self.standardWidth, anchor.visible.width - 32)
