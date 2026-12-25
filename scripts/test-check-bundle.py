@@ -11,6 +11,7 @@ pin_errors = checker["pin_errors"]
 notice_errors = checker["notice_errors"]
 path_errors = checker["path_errors"]
 source_errors = checker["source_errors"]
+CORE = checker["CORE"]
 
 
 class BundleTests(unittest.TestCase):
@@ -29,9 +30,10 @@ class BundleTests(unittest.TestCase):
         for name in ("LICENSE", "NOTICE"):
             self.write(self.root, name, name)
             self.resource(name, name)
-        self.write(self.root, "Sources/TypingAssistantCore/Resources/DATA-NOTICE.md", "data")
-        self.data = "TypingAssistant_TypingAssistantCore.bundle/Contents/Resources/DATA-NOTICE.md"
-        self.resource(self.data, "data")
+        self.core = f"{CORE}/Contents/Resources"
+        for name in checker["CORE_FILES"]:
+            self.write(self.root, f"Sources/TypingAssistantCore/Resources/{name}", name)
+            self.resource(f"{self.core}/{name}", name)
         self.resource("Rust-COPYRIGHT-library.html", "rust")
         self.resource("llama.cpp-LICENSE.txt", "llama")
         self.resource("MLX-LICENSE.txt", "mlx")
@@ -101,16 +103,43 @@ class BundleTests(unittest.TestCase):
                 self.assert_only(f"Contents/Resources/{name}: missing")
                 self.resource(name, name)
 
-    def test_rejects_a_missing_or_stale_data_notice(self):
-        self.resource(self.data, "old")
-        self.assert_only("no current copy", "DATA-NOTICE.md")
-        (self.app / "Contents/Resources" / self.data).unlink()
-        self.assert_only("no current copy", "DATA-NOTICE.md")
+    def flatten(self):
+        """Turn the bundle into the flat one of SwiftPM's native build system."""
+        bundle = self.app / "Contents/Resources" / CORE
+        (bundle / "Contents/Resources").rename(self.app / "flat")
+        (bundle / "Contents").rmdir()
+        bundle.rmdir()
+        (self.app / "flat").rename(bundle)
+        self.core = CORE
 
-    def test_accepts_the_flat_bundle_of_the_native_build_system(self):
-        (self.app / "Contents/Resources" / self.data).unlink()
-        self.resource("TypingAssistant_TypingAssistantCore.bundle/DATA-NOTICE.md", "data")
+    def check_core_files(self, *elsewhere):
         self.assertEqual(self.errors(), [])
+        for name in (
+            "DATA-NOTICE.md", "RightType-LICENSE.txt", "Langslip/LICENSE.txt", "Langslip/NOTICE.md",
+            "en_words.txt", "layout-thai.lm", "layout-english.lm", "Langslip/langslip.js",
+        ):
+            # A good copy in another folder must not hide what is wrong with the one in use.
+            for folder in elsewhere:
+                self.resource(f"{folder}/{name}", name)
+            with self.subTest(name=name):
+                file = f"{self.core}/{name}"
+                self.resource(file, "old")
+                self.assert_only(f"Contents/Resources/{file}: differs from Sources/")
+                self.resource(file, "")
+                self.assert_only(f"Contents/Resources/{file}: missing or empty")
+                self.write(self.root, f"Sources/TypingAssistantCore/Resources/{name}", "")
+                self.assert_only(f"Contents/Resources/{file}: missing or empty")
+                self.write(self.root, f"Sources/TypingAssistantCore/Resources/{name}", name)
+                (self.app / "Contents/Resources" / file).unlink()
+                self.assert_only(f"Contents/Resources/{file}: missing or empty")
+                self.resource(file, name)
+
+    def test_rejects_missing_empty_or_stale_files_in_the_core_bundle(self):
+        self.check_core_files("Other", CORE, f"{CORE}/Resources")
+
+    def test_rejects_missing_empty_or_stale_files_in_a_flat_core_bundle(self):
+        self.flatten()
+        self.check_core_files("Other", f"{CORE}/Resources")
 
     def test_rejects_a_checkout_without_notices(self):
         (self.root / "Resources/THIRD_PARTY_NOTICES.md").unlink()

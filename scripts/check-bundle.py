@@ -17,7 +17,12 @@ NOTICES = "THIRD_PARTY_NOTICES.md"
 # Files of the repository that the app has to carry unchanged.
 COPIES = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", NOTICES: f"Resources/{NOTICES}"}
 CORE = "TypingAssistant_TypingAssistantCore.bundle"
-DATA = "DATA-NOTICE.md"
+CORE_SOURCE = "Sources/TypingAssistantCore/Resources"
+# The data that the app reads from that bundle, and the notices that have to lie beside it.
+CORE_FILES = (
+    "en_words.txt", "layout-english.lm", "layout-thai.lm", "Langslip/langslip.js",
+    "DATA-NOTICE.md", "RightType-LICENSE.txt", "Langslip/LICENSE.txt", "Langslip/NOTICE.md",
+)
 PINNED = ("build-langslip.sh", "build-local-model.sh", "build-voice.sh")
 PIN = re.compile(r"^(?:revision|version|sha256|hash)=(\S+)$", re.M)
 CRATE = re.compile(r'^name = "(.+)"\nversion = "(.+)"\nsource = ', re.M)
@@ -59,25 +64,26 @@ def source_errors(root=ROOT):
                 )
 
 
-def same_bytes(first, second):
-    return second.is_file() and first.read_bytes() == second.read_bytes()
+def core_folder(app):
+    """The folder where macOS looks for the bundle's files. It depends on the SwiftPM build system."""
+    bundle = app / "Contents/Resources" / CORE
+    return bundle / "Contents/Resources" if (bundle / "Contents").is_dir() else bundle
 
 
 def notice_errors(app, root=ROOT):
     resources = app / "Contents/Resources"
-    required = [*COPIES, "Rust-COPYRIGHT-library.html", "llama.cpp-LICENSE.txt"]
+    required = {resources / name: source for name, source in COPIES.items()}
+    required |= {core_folder(app) / name: f"{CORE_SOURCE}/{name}" for name in CORE_FILES}
+    required |= dict.fromkeys(
+        [resources / "Rust-COPYRIGHT-library.html", resources / "llama.cpp-LICENSE.txt"])
     if (app / MLX).exists():
-        required.append("MLX-LICENSE.txt")
-    for name in required:
-        file = resources / name
+        required[resources / "MLX-LICENSE.txt"] = None
+    for file, source in required.items():
+        name = file.relative_to(app)
         if not file.is_file() or not file.stat().st_size:
-            yield f"Contents/Resources/{name}: missing"
-        elif name in COPIES and not same_bytes(file, root / COPIES[name]):
-            yield f"Contents/Resources/{name}: differs from {COPIES[name]}"
-    # Where the resources lie inside this bundle depends on the SwiftPM build system.
-    source = f"Sources/TypingAssistantCore/Resources/{DATA}"
-    if not any(same_bytes(file, root / source) for file in (resources / CORE).rglob(DATA)):
-        yield f"Contents/Resources/{CORE}: no current copy of {source}"
+            yield f"{name}: missing or empty"
+        elif source and file.read_bytes() != (root / source).read_bytes():
+            yield f"{name}: differs from {source}"
 
 
 def path_errors(app, root=ROOT):

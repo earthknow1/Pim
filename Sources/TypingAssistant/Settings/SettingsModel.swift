@@ -914,7 +914,8 @@ struct SettingsItem: Identifiable {
           ).s,
         help: S.perAppKeyboardDetail.s,
         keywords: [
-          S.perAppAssistant.s, S.perAppKeyboardAdd.s, S.perAppKeyboardRow.s, "ผู้ช่วย", "assistance",
+          S.perAppAssistant.s, S.perAppKeyboardAdd.s, S.perAppKeyboardRow.s,
+          "ผู้ช่วย", "Assistant", "assistance",
           "terminal", "keyboard", "input source", "mode", "Last Used", "ABC", "U.S.",
           "Thai", AppKeyboard.lastUsed.title,
         ] + apps + apps.map(Self.displayName))

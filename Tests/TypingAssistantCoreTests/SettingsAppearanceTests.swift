@@ -375,7 +375,7 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 @Test(arguments: [
   (SettingsPane.general, SettingsItem.ID.auto, "auto-correct"),
   (.general, .auto, "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ"),
-  (.general, .apps, "ผู้ช่วย"), (.general, .apps, "assistance"),
+  (.general, .apps, "ผู้ช่วย"), (.general, .apps, "Assistant"), (.general, .apps, "assistance"),
   (.ai, .modelMode, "Default (Apple)"), (.ai, .modelMode, "ค่าเริ่มต้น (Apple)"),
   (.ai, .modelMode, "Recommended"), (.ai, .modelMode, "แนะนำ"),
 ])
