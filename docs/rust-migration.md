@@ -37,6 +37,7 @@ source identity รวม Cargo files และ Rust source เพื่อแ�
 | ข้อมูลและใบอนุญาต | `Resources/LayoutEngine/engine.bin` กับ `NOTICE.txt` |
 | C ABI | [TypingAssistantLayoutEngine.h](../Sources/CTypingAssistantRust/include/TypingAssistantLayoutEngine.h) |
 | Swift | [LayoutEngine](../Sources/TypingAssistantCore/LayoutEngine.swift) |
+| ประวัติปุ่มที่พิมพ์ ในหน่วยความจำเท่านั้น ยังปิดอยู่ | [KeyHistory](../Sources/TypingAssistantCore/KeyHistory.swift) |
 
 ตำแหน่งทุกค่าที่ผ่าน C ABI และ Swift นับเป็น UTF-16 units.
 ถ้า `engine.bin` หาย เสีย หรือเป็นของ engine รุ่นอื่น จะไม่มี engine ใหม่ และส่วนอื่นของ Pim ทำงานตามเดิม.
