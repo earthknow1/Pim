@@ -182,7 +182,7 @@ Each harm or stop for `now`, and where it came from:
 
 What did not run, and why:
 
-- **Edge and Electron did not show the page, Chrome and Safari needed up to a minute.** Python asks for the name of the Mac before a server listens. A slow answer keeps the page away, and Electron does not ask twice. A lookup of 6 s did this in a small test, but the time on GitHub's Mac was not measured. The server does not ask any more, and `run.sh` waits for it.
+- **Edge and Electron did not show the page, Chrome and Safari needed up to a minute.** Python asks for the name of the Mac before a server listens. A slow answer keeps the page away, and Electron does not ask twice. A lookup of 6 s did this in a small test, but the time on GitHub's Mac was not measured. The server does not ask any more, and `run.sh` waits for it. In the second rehearsal each page answered after 1 to 8 seconds.
 - **Edge Dev showed no field**, because Pim does not switch Accessibility on there. See "Known limits".
 
 Changes:
@@ -195,3 +195,21 @@ Changes:
 - **The record** has how each command ended, what the field reported meanwhile, the time of each step of the start, and what was on the screen if a browser did not come up.
 - **Chromium** does not ask for the keychain of the Mac, so no question of macOS can stand in front of the page.
 - **Two jobs for each Mac** in the full run, because one would have needed about 38 minutes, which is all it has.
+
+## The second rehearsal
+
+Commit `1337975`, macOS 26.7.3 on GitHub, run 51827109049, attempt 2. It does not count either.
+Attempt 1 never got a Mac and wrote nothing.
+
+`now` was valid and passed steps 0, 2, 7, 8 and 17 in each browser that has them: Chrome 159, Edge 159, Edge Dev with Chromium 161, Electron 45 and Safari 27.2.
+The older code did each harm that "Red first" names. Each browser kept its version.
+
+**Obsidian is not as marked.** The last line is not fixed, and Pim says nothing, in 2 of 2 tries and also in the 2 tries before.
+
+- `before` does the same, so the check of the lines is not the reason. `before` also fails in this way in a middle line.
+- The record says: the command is cancelled when Obsidian reports another focus, after 1.0 s, or 1.7 s in the first try. Nothing was written until then.
+- The only line of a note is fixed at once. There Pim writes directly. In every later line it selects the word and types over it.
+- Read from the code and not measured: Obsidian seems not to follow the selection that Pim asks for. Pim then waits, tries to copy, and the focus changes. A cancelled command gives no notice.
+- `before` damaged both selections in Obsidian ("firstสวัสดีu"). `now` refuses both and says why.
+
+The mark stays. Until Pim is repaired there, step 12 has no answer and part 1 is not confirmed for Obsidian.
