@@ -23,6 +23,20 @@ public enum InsertionPointText {
     RustText.insertionRange(text, truncated: truncated)
   }
 
+  /// A letter that Option types, such as é, ß or µ, or an accent of its own. A word with one was
+  /// typed as it is meant, because the keys that Pim converts do not have it.
+  package static func isOptionLetter(_ scalar: Unicode.Scalar) -> Bool {
+    switch scalar.value {
+    case 0x300...0x36F, 0x1E00...0x1EFF: true
+    case 0xAA...0x3FF: scalar.properties.isAlphabetic
+    default: false
+    }
+  }
+
+  static func followsOptionLetter(_ offset: Int, in text: String) -> Bool {
+    (text as NSString).substring(to: offset).unicodeScalars.last.map(isOptionLetter) ?? false
+  }
+
   /// Trims a raw read that ends at the Insertion point to the line start or `limit` units.
   /// `truncated` means the window starts at the limit rather than at a line start or field start.
   /// `boundary` is the line break already read immediately before the window, when present.

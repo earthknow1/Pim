@@ -11,8 +11,9 @@
 
 ## ติดตั้ง
 
-ต้องใช้ macOS 14 ขึ้นไป และมีแป้น **ABC** (หรือ **U.S.** หรือ **Canadian** ซึ่งพิมพ์เหมือนกันทุกปุ่ม) กับ **Thai** (เกษมณี) ใน System Settings → Keyboard → Input Sources
-แป้นอื่น เช่น British, ABC – Extended หรือปัตตะโชติ ยังไม่รองรับ
+ต้องใช้ macOS 14 ขึ้นไป และมีแป้น **ABC** (หรือ **ABC – Extended**, **U.S.** หรือ **Canadian** ซึ่งพิมพ์เหมือนกันทุกปุ่มเมื่อไม่ได้กด Option) กับ **Thai** (เกษมณี) ใน System Settings → Keyboard → Input Sources
+แป้นอื่น เช่น British หรือปัตตะโชติ ยังไม่รองรับ
+คำที่มีตัวอักษรจากปุ่ม Option เช่น `café` หรือ `straße` Pim จะไม่แตะทั้งคำ
 
 ### Build จาก source
 

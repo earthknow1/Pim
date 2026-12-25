@@ -335,6 +335,10 @@ import os
   private nonisolated let mayRunTap: @Sendable () -> Bool
   private let readCapsLock: @MainActor () -> Bool
   private let keyboardID: @MainActor () -> String?
+  /// After ⌥E the field gets é and not the key that was pressed, and ⌥S types ß. Pim cannot
+  /// follow a word with such a letter.
+  private enum AccentedWord { case awaitsLetter, open }
+  private var accentedWord: AccentedWord?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
   private var appObservers: NotificationObservers?
 
@@ -531,6 +535,7 @@ import os
 
   private func resetDeliveries(keepHeldKeys: Bool = false) {
     interruptVoice()
+    accentedWord = nil
     stateLock.withLock {
       $0.discardThroughDeliveryID = $0.lastDeliveryID
       $0.queuedInvalidationID = nil
@@ -721,7 +726,17 @@ import os
     case .suppress:
       return nil
     case .invalidate:
-      enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
+      enqueue(coalescing: \TapState.queuedInvalidationID) {
+        $0.accentedWord = nil
+        $0.onInvalidate()
+      }
+      let flags = event.flags
+      if type == .keyDown, !secureInput,
+        flags.intersection([.maskAlternate, .maskControl, .maskCommand]) == .maskAlternate
+      {
+        let key = event.getIntegerValueField(.keyboardEventKeycode)
+        enqueue { $0.deliverOptionKey(key, flags: flags) }
+      }
     case .scroll:
       // Its own queue entry, so a scroll can never stand in for a click or key behind it.
       enqueue(coalescing: \TapState.queuedScrollID) { if !$0.isWriting() { $0.onInvalidate() } }
@@ -1001,6 +1016,19 @@ import os
     return .invalidate
   }
 
+  private func deliverOptionKey(_ key: Int64, flags: CGEventFlags) {
+    guard (0...127).contains(key), let id = keyboardID(),
+      let typed = Keyboard.withOption(
+        keyCode: UInt16(key), shift: flags.contains(.maskShift),
+        capsLock: flags.contains(.maskAlphaShift), in: id)
+    else { return }
+    if typed.isDead {
+      accentedWord = .awaitsLetter
+    } else if typed.text.unicodeScalars.contains(where: InsertionPointText.isOptionLetter) {
+      accentedWord = .open
+    }
+  }
+
   private func deliverTyping(_ event: CGEvent, mode: String) {
     // Unsupported layouts and empty translations still consume their place in the queue.
     defer { if pendingTypingUnits == 0 { onTypingQueueDrained() } }
@@ -1021,6 +1049,14 @@ import os
       : nil
     guard let text = translated ?? NSEvent(cgEvent: event)?.characters, !text.isEmpty
     else { return }
+    // The accent takes the next key whatever it is, also Space. The word ends at the Space after it.
+    let composes = accentedWord == .awaitsLetter
+    let ends = layout != .english || text.allSatisfy(\.isWhitespace)
+    accentedWord = composes || accentedWord == .open && !ends ? .open : nil
+    guard accentedWord == nil else {
+      onInvalidate()
+      return
+    }
     // Home, End, Page Up and function keys produce only control codes and insert no text.
     if text.unicodeScalars.allSatisfy({ $0.properties.generalCategory == .control }) {
       onInvalidate()

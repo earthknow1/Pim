@@ -32,14 +32,43 @@ public struct ConversionSpan: Equatable, Sendable {
   ) -> (text: String, sourceLayout: KeyboardLayout?)? {
     if isSelection && text.unicodeScalars.contains(where: { $0.value == 0xFFFC }) { return nil }
     let layout = KeyboardLayout.inferred(for: text, activeKeyboardID: activeKeyboardID)
-    if let converted = Keyboard.convert(
+    let result = Keyboard.convert(
       layout == .english ? typedQuotes(text) : text, from: layout,
       preservingSelectionLiterals: preservingLiterals && isSelection)
-    {
+    let converted =
+      layout == .english ? result.flatMap { keepingOptionLetters(of: text, in: $0) } : result
+    if let converted {
       guard converted != text else { return nil }
       return (converted, layout)
     }
     return isSelection ? repairMixedSelection(text) : nil
+  }
+
+  /// Puts words like résumé back, also in a Selection. Nil when they leave no word to convert.
+  private static func keepingOptionLetters(of text: String, in converted: String) -> String? {
+    func keeps(_ word: Substring.UnicodeScalarView) -> Bool {
+      word.contains(where: InsertionPointText.isOptionLetter)
+    }
+    // A converted word can start with a Thai vowel or tone mark. As a Character it would be one
+    // with the space before it.
+    let source = text.unicodeScalars
+    let words = source.split(whereSeparator: \.properties.isWhitespace)
+    guard words.contains(where: keeps) else { return converted }
+    let results = converted.unicodeScalars.split(whereSeparator: \.properties.isWhitespace)
+    guard words.count == results.count,
+      words.contains(where: { word in
+        !keeps(word) && word.contains { InsertionPointText.script(of: $0) == .english }
+      })
+    else { return nil }
+    var output = String.UnicodeScalarView()
+    var end = source.startIndex
+    for (word, result) in zip(words, results) {
+      output += source[end..<word.startIndex]
+      output += keeps(word) ? word : result
+      end = word.endIndex
+    }
+    output += source[end...]
+    return String(output)
   }
 
   /// macOS smart quotes replace the typed `'`, the key for ง, with a curly quote. Both are one
