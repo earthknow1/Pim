@@ -111,7 +111,7 @@ private final class RegionPanel: NSPanel {
   var onEnd: () -> Void = {}
   var onImage: (CGImage, AIResultAnchor) -> Void = { _, _ in }
   var onTextImage: (CGImage, Int, CommandTrace) -> Void = { _, _, _ in }
-  var onError: () -> Void = {}
+  var onError: (_ windowChanged: Bool) -> Void = { _ in }
   var canCapture: () -> Bool = { false }
   private let show: (NSPanel) -> Void
   var overlays: [RegionOverlay] { panels.compactMap { $0.contentView as? RegionOverlay } }
@@ -159,7 +159,7 @@ private final class RegionPanel: NSPanel {
     guard !panels.isEmpty else {
       trace.end(.noDisplay)
       self.trace = nil
-      onError()
+      onError(false)
       return
     }
     if destination.copiesText {
@@ -302,7 +302,7 @@ private final class RegionPanel: NSPanel {
         trace = nil
         onAbandon()
         onEnd()
-        onError()
+        onError(outcome == .changed)
       }
       self?.displayObserver = nil
     }

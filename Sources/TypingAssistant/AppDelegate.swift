@@ -307,17 +307,19 @@ import notify
     screenshot.onTextImage = { [weak self] image, revision, trace in
       self?.captureText.read(image, since: revision, trace: trace)
     }
-    screenshot.onError = { [weak self] in
+    screenshot.onError = { [weak self] windowChanged in
       guard let self else { return }
       if screenshot.destination.copiesText {
-        captureText.show(.readFailed)
+        captureText.show(windowChanged ? .windowChanged : .readFailed)
         return
       }
       session.showNotice(
-        Localized(
-          "จับภาพไม่ได้ ตรวจสิทธิ์บันทึกหน้าจอของ Pim แล้วลองอีกครั้ง",
-          "Couldn’t capture the area. Check Pim’s Screen Recording permission and try again."
-        ).s)
+        windowChanged
+          ? S.windowChanged.s
+          : Localized(
+            "จับภาพไม่ได้ ตรวจสิทธิ์บันทึกหน้าจอของ Pim แล้วลองอีกครั้ง",
+            "Couldn’t capture the area. Check Pim’s Screen Recording permission and try again."
+          ).s)
     }
   }
 

@@ -919,7 +919,10 @@ import os
     }
     if type == .keyDown {
       // The keys of the shortcut can still be held, and ⌘Return would send a message in the app.
-      if key == 36 || key == 76, state.awaitsRegion {
+      // Return right after the shortcut waits for the overlay behind it in the queue.
+      if key == 36 || key == 76,
+        state.awaitsRegion || state.queuedAction?.action.isScreenCapture == true
+      {
         // The app already got this press, and gets its release as well.
         if isRepeat { return .suppress }
         state.capturedKeys[key] = .command

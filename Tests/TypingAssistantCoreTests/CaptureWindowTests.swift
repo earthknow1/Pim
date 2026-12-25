@@ -117,6 +117,7 @@ private func document(
   private(set) var pictures = 0
   private(set) var translated: [AIResultAnchor] = []
   private(set) var failures = 0
+  private(set) var changes = 0
   private(set) var events: [DiagnosticEvent] = []
 
   init(voiceOver: Bool = true) throws {
@@ -132,7 +133,13 @@ private func document(
     copy.canCopy = { true }
     capture.canCapture = { true }
     capture.onImage = { [unowned self] _, anchor in translated.append(anchor) }
-    capture.onError = { [unowned self] in failures += 1 }
+    let report = capture.onError
+    capture.onError = { [unowned self] windowChanged in
+      failures += 1
+      changes += windowChanged ? 1 : 0
+      // A failed translation shows its notice in a window.
+      if capture.destination.copiesText { report(windowChanged) }
+    }
     capture.frontWindow = { [unowned self] in await answer($0) }
     let context = try #require(
       CGContext(
@@ -243,6 +250,31 @@ func returnReadsWhatADragOverTheFrontWindowWouldRead(copying: Bool) async throws
   #expect(desk.recorded.prefix(2) == ["region selected", "capture captured"])
 }
 
+/// A person who knows the shortcut presses Return before the overlay is up, and in a chat that Return
+/// would send the unfinished message.
+@Test(arguments: [false, true]) @MainActor
+func returnRightAfterTheShortcutWaitsForTheOverlay(copying: Bool) async throws {
+  let desk = try Desk()
+  defer { desk.close() }
+  desk.input.onActionAtPoint = { [unowned desk] action, _, _ in
+    desk.start(copying: action == .captureText)
+  }
+  desk.input.refreshState()
+  let action = copying ? ShortcutAction.captureText : .screenshot
+  let shortcut = Preferences.shortcut(action)
+  let key = try #require(CGKeyCode(exactly: shortcut.key))
+  try desk.press(key, CGEventFlags(rawValue: shortcut.modifiers))
+  #expect(!desk.capture.isSelecting)
+  #expect(try !desk.key())
+  #expect(try !desk.key(repeats: true))
+  #expect(try !desk.key(down: false))
+  try await desk.until { desk.pictures == 1 }
+  #expect(desk.regions.map(\.source) == [area])
+  // The next Return is for the app again.
+  #expect(try desk.key())
+  #expect(try desk.key(down: false))
+}
+
 @Test(arguments: [false, true], [false, true]) @MainActor
 func withoutAClearWindowPimSaysWhatToDoAndWaitsForAnotherTry(copying: Bool, voiceOver: Bool)
   async throws
@@ -272,8 +304,8 @@ func withoutAClearWindowPimSaysWhatToDoAndWaitsForAnotherTry(copying: Bool, voic
   #expect(Set(desk.events.map(\.traceID)).count == 1)
 }
 
-@Test(arguments: 0..<7) @MainActor
-func aWindowThatChangedBeforeThePictureIsNotRead(change: Int) async throws {
+@Test(arguments: 0..<7, [false, true]) @MainActor
+func aWindowThatChangedBeforeThePictureIsNotRead(change: Int, copying: Bool) async throws {
   let desk = try Desk()
   defer { desk.close() }
   let changed: [FrontWindow?] = [
@@ -282,10 +314,12 @@ func aWindowThatChangedBeforeThePictureIsNotRead(change: Int) async throws {
     document(under: [(1, 200, area)]), nil,
   ]
   desk.answers = [document(), changed[change]]
-  desk.start(copying: true)
+  desk.start(copying: copying)
   try desk.press()
   try await desk.until { desk.failures == 1 }
-  #expect(desk.regions.count == 1 && desk.pictures == 0 && desk.copy.status == nil)
+  #expect(desk.regions.count == 1 && desk.pictures == 0 && desk.changes == 1)
+  // Neither the permission nor the size of the area is the reason.
+  #expect(desk.copy.status == (copying ? .windowChanged : nil))
   #expect(desk.recorded == ["region selected", "capture changed"])
 }
 
@@ -390,7 +424,7 @@ func everyOutcomeOfCopyingIsSaidWithVoiceOver(voiceOver: Bool) async throws {
   let desk = try Desk(voiceOver: voiceOver)
   defer { desk.close() }
   let outcomes: [CaptureText.Status] = [
-    .copied, .noText, .readFailed, .permissionDenied, .busy, .changed, .copyFailed,
+    .copied, .noText, .readFailed, .windowChanged, .permissionDenied, .busy, .changed, .copyFailed,
   ]
   for outcome in outcomes {
     desk.copy.show(outcome)

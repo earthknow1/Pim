@@ -65,6 +65,9 @@ enum S {
   static let settingsMenu = Localized("การตั้งค่า…", "Settings…")
   static let copiedTextBusy = Localized(
     "คลิปบอร์ดกำลังใช้งานอยู่ ลองอีกครั้ง", "The clipboard is busy. Try again.")
+  static let windowChanged = Localized(
+    "หน้าต่างเปลี่ยนไปก่อนที่ Pim จะอ่าน ลองอีกครั้ง",
+    "The window changed before Pim could read it. Try again.")
   static let protectedCopy = Localized(
     "คลิปบอร์ดอาจมีรหัสผ่านหรือข้อมูลชั่วคราว ถ้าต้องการแทนที่ ให้กด Copy ในหน้าต่างผล",
     "The clipboard may hold a password or temporary item. To replace it, click Copy in the result."

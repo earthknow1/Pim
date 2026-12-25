@@ -9,7 +9,7 @@ extension CaptureText.Status {
     case .noText: Localized("ไม่พบข้อความ", "No text found").s
     case .permissionDenied: Localized("ต้องขอสิทธิ์", "Access needed").s
     case .readFailed: Localized("อ่านไม่ได้", "Couldn’t read").s
-    case .busy: Localized("ลองอีกครั้ง", "Try again").s
+    case .windowChanged, .busy: Localized("ลองอีกครั้ง", "Try again").s
     case .changed: Localized("ไม่ได้คัดลอกจากจอ", "Text not copied").s
     case .copyFailed: Localized("คัดลอกไม่ได้", "Copy failed").s
     }
@@ -42,6 +42,7 @@ extension CaptureText.Status {
         "อ่านข้อความจากหน้าจอไม่ได้ ลองเลือกพื้นที่ให้เล็กลง",
         "Couldn’t read text from the screen. Try a smaller area."
       ).s
+    case .windowChanged: S.windowChanged.s
     case .busy: S.copiedTextBusy.s
     case .copyFailed:
       Localized(
