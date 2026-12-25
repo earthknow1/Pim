@@ -13,10 +13,10 @@ jobs:
       # GitHub has few Macs, and other work waits for them too.
       max-parallel: 1
       matrix:
-        # First the rehearsal on one Mac. For the count: [macos-26, xcode-27] and [full-1, full-2].
+        # The count. The rehearsal was [macos-26] and [rehearsal].
         # The second label is a Mac with macOS 27.
-        mac: [macos-26]
-        part: [rehearsal]
+        mac: [macos-26, xcode-27]
+        part: [full-1, full-2]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 45
     defaults:

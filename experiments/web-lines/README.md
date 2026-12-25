@@ -213,3 +213,10 @@ The older code did each harm that "Red first" names. Each browser kept its versi
 - `before` damaged both selections in Obsidian ("firstสวัสดีu"). `now` refuses both and says why.
 
 The mark stays. Until Pim is repaired there, step 12 has no answer and part 1 is not confirmed for Obsidian.
+
+## The full run
+
+It is the run of the commit that brings this sentence, with the marks and the code of the second rehearsal.
+Only the workflow has changed: four jobs, `full-1` and `full-2` on macOS 26 and on macOS 27, one after the other.
+Obsidian is known not to be confirmed. Its mark stays, and it is not repaired in this phase.
+A job that never got a Mac is started again alone, so that no other one is measured twice.
