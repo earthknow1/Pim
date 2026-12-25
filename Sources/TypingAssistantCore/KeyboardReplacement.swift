@@ -489,6 +489,13 @@ import AppKit
     return post(up) ? .posted : .downOnly
   }
 
+  /// Asked after macOS named the focused app. A letter typed during that question would replace
+  /// the selected source, so no text may follow it. Arrows and key-ups still finish their step.
+  static func mayStillPost(_ event: CGEvent, for snapshot: TextSnapshot) -> Bool {
+    event.type != .keyDown || event.getIntegerValueField(.keyboardEventKeycode) != 0
+      || snapshot.layoutWrite?.canContinue != false
+  }
+
   package static func makeEvent(
     _ code: CGKeyCode, keyDown: Bool, source: CGEventSource, flags: CGEventFlags = [],
     text: String? = nil

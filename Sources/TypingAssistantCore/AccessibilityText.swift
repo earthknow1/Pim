@@ -1325,7 +1325,8 @@ struct TextReplacement {
         evidence.permitsKeyboardPost(
           secureInput: IsSecureEventInputEnabled(), origin: self.origin,
           expectedOrigin: snapshot.context.origin,
-          foregroundPID: KeyboardFocus.pid, destination: destination)
+          foregroundPID: KeyboardFocus.pid, destination: destination),
+        KeyboardReplacement.mayStillPost(event, for: snapshot)
       else { return false }
       event.postToPid(destination)
       return true
@@ -1417,7 +1418,10 @@ struct TextReplacement {
     if case .notStarted = direct { capabilities = nil }
     if forDictation { return direct }
     return await Self.replaceWithKeyboardFallback(
-      direct, canFallback: { evidence.mayPrepare && self.matches(snapshot) },
+      direct,
+      canFallback: {
+        evidence.mayPrepare && snapshot.layoutWrite?.canContinue != false && self.matches(snapshot)
+      },
       keyboardWrite: keyboardWrite)
   }
 
@@ -1570,9 +1574,9 @@ struct TextReplacement {
           else { return nil }
         }
       }
-      guard length.stillMatches(submissionCount()), isCurrent(),
-        snapshot.layoutWrite?.canContinue != false, !Task.isCancelled,
-        evidence.confirm(keyboardStays())
+      // A letter can arrive while macOS answers, so what Pim knows by itself comes last.
+      guard length.stillMatches(submissionCount()), evidence.confirm(keyboardStays()),
+        isCurrent(), snapshot.layoutWrite?.canContinue != false, !Task.isCancelled
       else { return nil }
       if snapshot.isAutoCorrection { snapshot.restoreSelection?.step = .write(range) }
       return write(text)

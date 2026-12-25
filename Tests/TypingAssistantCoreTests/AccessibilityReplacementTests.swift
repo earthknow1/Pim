@@ -1110,6 +1110,45 @@ func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool) async throws {
   #expect(field.view.selectedRange() == initial.selection)
 }
 
+/// macOS can be slow to name the focused app. A letter typed meanwhile would replace the source.
+@Test @MainActor func aLetterDuringTheLastFocusQuestionStopsTheWrite() async throws {
+  let field = TestField("I said l;ylfu")
+  let initial = try #require(field.context)
+  var source = TextSnapshot(
+    context: initial, range: NSRange(location: 7, length: 6), text: "l;ylfu")
+  var waiting = 0
+  source.layoutWrite = LayoutWrite(
+    origin: initial.origin, resultEnd: 13, pendingUnits: { waiting })
+  var counted = false
+  var writes = 0
+  let result = await AccessibilityText.replaceSelectedText(
+    source, with: "สวัสดี", caret: .endOfResult, context: { field.context },
+    read: { field.read($0, in: $1) },
+    select: {
+      field.view.setSelectedRange($0)
+      return true
+    }, characterCount: { 13 },
+    confirmedCount: { _ in
+      counted = true
+      return 13
+    },
+    keyboardStays: {
+      // Only the last question. An earlier letter is caught by the checks in between.
+      if counted { waiting = 1 }
+      return true
+    },
+    write: { _ in
+      writes += 1
+      return .success
+    })
+  #expect(counted && writes == 0)
+  #expect(field.view.selectedRange() == initial.selection)
+  guard case .notStarted = result else {
+    Issue.record("A stopped write must not look like a sent one")
+    return
+  }
+}
+
 private enum RetainedResult: CaseIterable {
   case selectedText, longerSource, range, keyboard
 }

@@ -2560,6 +2560,47 @@ private func layoutBindsFallbackToTheFirstContext(selected: Bool, read: InitialR
   #expect(h.statuses.last == (allowed ? CommandStatus.undone : .noUndo).message)
 }
 
+/// The same gap before a posted key. The clipboard must not get a second try either.
+@Test(arguments: [false, true]) @MainActor
+func aLetterDuringTheFocusQuestionStopsThePostedText(selected: Bool) async {
+  let h = SessionHarness("I said wmp", method: .keyboard)
+  defer { h.close() }
+  if selected { h.field.selectText("wmp") }
+  h.useClipboardWithoutFocus("wmp")
+  let before = h.field.view.selectedRange()
+  var waiting = 0
+  h.commands.pendingTypingUnits = { waiting }
+  h.field.canDispatch = { _ in
+    waiting = 1
+    return true
+  }
+  var posted = 0
+  h.field.keyboardEvents = { _ in
+    posted += 1
+    return true
+  }
+  await h.perform(.layout)
+  #expect(waiting == 1 && posted == 0)
+  #expect(h.text == "I said wmp" && h.field.view.selectedRange() == before)
+  #expect(h.clipboard.copies == 0 && h.clipboard.pastedText.isEmpty)
+  #expect(h.statuses.last == CommandStatus.stale.message)
+}
+
+/// The app refuses the direct write while a letter waits. That is no reason to try another way.
+@Test @MainActor func aLetterDuringARefusedWriteEndsTheCommand() async {
+  let h = SessionHarness("wmp")
+  defer { h.close() }
+  h.field.selectText("wmp")
+  h.useClipboardWithoutFocus("wmp")
+  var waiting = 0
+  h.commands.pendingTypingUnits = { waiting }
+  h.field.beforeWrite = { waiting = 1 }
+  h.field.refusesWrite = true
+  await h.perform(.layout)
+  #expect(waiting == 1 && h.text == "wmp" && h.clipboard.copies == 0)
+  #expect(h.statuses.last == CommandStatus.stale.message)
+}
+
 private enum DispatchCheck: CaseIterable {
   case secureInput, otherOrigin, background, refusedTransport, refusedUp, stable
 }

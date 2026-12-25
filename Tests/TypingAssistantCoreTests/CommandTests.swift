@@ -1568,6 +1568,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   var usesSelectedText = false
   var selectedTextStatus: AXError = .success
   var beforeWrite: () -> Void = {}
+  var refusesWrite = false
   var onReplacement: () -> Void = {}
   enum AXRefusal { case range, selectedText, lostReply }
   var axRefusal: AXRefusal?
@@ -1675,7 +1676,11 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
         forDictation: forDictation, modifiers: keyboardModifiers,
         eventSource: {
           CGEventSource(stateID: .privateState) ?? CGEventSource(stateID: .combinedSessionState)
-        }, mayBegin: mayBegin, post: { self.canDispatch(evidence) && keyboardEvents($0) })
+        }, mayBegin: mayBegin,
+        post: {
+          self.canDispatch(evidence) && KeyboardReplacement.mayStillPost($0, for: snapshot)
+            && keyboardEvents($0)
+        })
     }
     if let axRefusal {
       let direct: WriteResult
@@ -1770,7 +1775,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
     }
     if keyboardEvents != nil { return await keyboardWrite() }
     beforeWrite()
-    guard mayBegin(snapshot.context.selection) else { return .notStarted }
+    guard !refusesWrite, mayBegin(snapshot.context.selection) else { return .notStarted }
     replacementStarted = true
     snapshot.layoutWrite?.submit(
       NSRange(location: snapshot.range.location, length: text.utf16.count),

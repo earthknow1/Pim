@@ -1727,8 +1727,10 @@ extension TextAccess {
         else { return false }
         return isCurrent(token) && revision == valueRevision
       }
+      // A waiting letter belongs behind the source. Another way to write would only race with it.
       guard authorized(snapshot.context.selection), stillCurrent(nil),
-        recheck(snapshot, token: token, revision: revision)
+        recheck(snapshot, token: token, revision: revision),
+        source.layoutWrite?.canContinue != false
       else { return .stale }
       onRefusal(stillCurrent)
       return .failed
