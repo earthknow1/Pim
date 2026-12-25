@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the tests read the shipped models from disk"
+)]
 use typing_assistant_core::ffi;
 use typing_assistant_core::layout::{
     append_run, convert, insertion_range, Candidate, ConversionSpan, DetectionOptions, Engine,
