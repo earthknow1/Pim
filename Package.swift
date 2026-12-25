@@ -34,3 +34,13 @@ let package = Package(
       resources: [.copy("Fixtures/layout-detection.tsv")]),
   ]
 )
+
+// A warning that nobody reads is no check, so GitHub Actions, which sets CI, refuses it.
+// Elsewhere it stays a warning: a newer Xcode must not keep anyone from building Pim.
+if Context.environment["CI"] != nil {
+  for target in package.targets {
+    target.swiftSettings = [
+      .unsafeFlags(["-warnings-as-errors", "-Wwarning", "DeprecatedDeclaration"])
+    ]
+  }
+}

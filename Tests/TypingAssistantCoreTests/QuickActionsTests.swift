@@ -694,11 +694,12 @@ import Testing
 @Test @MainActor func onlyTextTheUserEnteredBlocksTheNextScreenshot() async throws {
   launchTestApp()
   let image = try #require(NSBitmapImageRep(data: try sampleImage())?.cgImage)
-  var reply = Result<CommandController.AIResponse, CommandStatus>.success(("คำแปล", "Local"))
+  let reply = Changing(
+    Result<CommandController.AIResponse, CommandStatus>.success(("คำแปล", "Local")))
   let model = QuickInputModel(
     scan: { _ in .init(image: image, text: "Pasted image") },
     scanScreenshot: { .init(image: $0, text: "Screen area") },
-    generate: { _, _, _ in reply })
+    generate: { _, _, _ in reply.value })
   let board = NSPasteboard.withUniqueName()
   defer { board.releaseGlobally() }
   let window = QuickActionsWindow(model: model, panel: makeTestPanel(), pasteboard: { board })
@@ -710,7 +711,7 @@ import Testing
   #expect(!window.hasDraft && model.phase == .reading)
   try await waitForQuickInput { model.phase == .ready }
   #expect(window.isVisible && !window.hasDraft)
-  reply = .failure(.modelFailed)
+  reply.value = .failure(.modelFailed)
   window.translateScreenshot(image, anchor: anchor)
   try await waitForQuickInput { model.phase == .failed }
   #expect(!window.hasDraft)
@@ -718,7 +719,7 @@ import Testing
   // Correcting the text read from the image makes it the user's work, including its answer.
   model.edit("Corrected area")
   #expect(window.hasDraft)
-  reply = .success(("คำแปล", "Local"))
+  reply.value = .success(("คำแปล", "Local"))
   model.run(.translation)
   try await waitForQuickInput { model.phase == .ready }
   #expect(window.hasDraft)
