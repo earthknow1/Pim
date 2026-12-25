@@ -1035,3 +1035,27 @@ private func oldPin(_ url: URL) -> URL {
     #expect(getxattr(model.path, "dev.earthknow.TypingAssistant.download", nil, 0, 0, 0) == -1)
   }
 }
+
+@Test(arguments: [false, true]) @MainActor
+func anotherDownloadsTagProtectsItsBytes(cancel: Bool) async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    let url = root.appending(path: "model.safetensors")
+    let transfer = ModelDownload(url: server.url, bytes: Int64(body.count), destination: url)
+    defer { transfer.release() }
+    let data = Data("unfinished tokenizer".utf8)
+    try data.write(to: transfer.partial)
+    try markAsBegun(transfer.partial, url: server.url.appending(path: "tokenizer.json"))
+    if cancel {
+      transfer.discard()
+      #expect((try? Data(contentsOf: transfer.partial)) == data)
+    } else {
+      _ = try await transfer.run { _ in }
+      let preserved = files(root)?.filter { $0.hasPrefix("Preserved-") }
+      let name = try #require(preserved?.first)
+      #expect(try Data(contentsOf: root.appending(path: name)) == data)
+      #expect(try Data(contentsOf: transfer.partial) == body)
+    }
+  }
+}

@@ -77,7 +77,11 @@ struct ModelDownload: Sendable {
   /// Remove what has arrived, but never a file that Pim did not begin or another transfer owns.
   func discard() {
     guard let file = try? claim.file ?? existing() else { return }
-    if ModelFileStamp(partial)?.matches(file.fileDescriptor) == true { unlink(partial.path) }
+    if Self.tag(of: file)?.url == url.absoluteString,
+      ModelFileStamp(partial)?.matches(file.fileDescriptor) == true
+    {
+      unlink(partial.path)
+    }
     claim.file = nil
     try? file.close()
   }
@@ -242,12 +246,12 @@ struct ModelDownload: Sendable {
     if let file = claim.file { return file }
     let before = ModelFileStamp(partial)
     // Writing to a file with a second name would change that one too.
-    if let file = try existing(), Self.hasOneName(file) {
+    let locked = try existing()
+    defer { withExtendedLifetime(locked) {} }
+    if let file = locked, Self.hasOneName(file), Self.tag(of: file)?.url == url.absoluteString {
       claim.file = file
-      let size = ModelFileStamp(file.fileDescriptor)?.bytes ?? 0
-      if Self.tag(of: file)?.url != url.absoluteString || size > bytes {
-        try restart(file, etag: nil)
-      }
+      guard let stamp = ModelFileStamp(file.fileDescriptor) else { throw POSIXError(.EIO) }
+      if stamp.bytes > bytes { try restart(file, etag: nil) }
       return file
     }
     if let before {
