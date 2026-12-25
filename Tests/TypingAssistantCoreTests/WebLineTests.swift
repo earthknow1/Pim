@@ -667,13 +667,30 @@ func theLastLineOfALongTextIsFixed(linesAbove: Int, isFixed: Bool) async {
   #expect(await fix(editor).status == .lineBelow)
 }
 
-/// The stand-in has its own copy of the calls. These two ask the app itself, about a process that is
-/// not there: it could be a page of Chromium that does not answer.
+/// The stand-in has its own copy of the calls. These three ask the app itself, about a process that
+/// is not there: it could be a page of Chromium that does not answer.
 @Test @MainActor func theAppAsksBeforeItWrites() {
   let (snapshot, element) = silentField(in: .init())
   for field in [AccessibilityText(), AccessibilityText(forDictation: true)] {
     let writer = field.writer(for: snapshot, with: fixed, in: element)
     #expect(writer == .refused(.noFieldAnswer))
+  }
+}
+
+/// The answer is no use unless the writers obey it. Nothing may begin, by any of them.
+@Test(arguments: [false, true]) @MainActor func theAppObeysTheAnswer(forDictation: Bool) async {
+  let (snapshot, element) = silentField(in: .init())
+  var hasBegun = false
+  let result = await AccessibilityText(forDictation: forDictation).replace(
+    snapshot, with: fixed, caret: .endOfResult, in: element, evidence: .init(),
+    mayBegin: { _ in
+      hasBegun = true
+      return false
+    })
+  #expect(!hasBegun)
+  guard case .refused(.noFieldAnswer) = result else {
+    Issue.record("\(result)")
+    return
   }
 }
 
