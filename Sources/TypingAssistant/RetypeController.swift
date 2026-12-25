@@ -74,7 +74,9 @@ import TypingAssistantCore
     }
     guard let eventSource = CGEventSource(stateID: .privateState) else { return .failed }
     // A tap event may be waiting for main while mayBegin checks focus and Copy.
-    guard mayBegin(), run.text == source, runPID == pid, canContinue(in: pid) else { return .stale }
+    guard mayBegin(), run.text == source, runPID == pid,
+      environment.frontmostPID() == pid, canContinue(in: pid)
+    else { return .stale }
     invalidate()
     for _ in 0..<source.count {
       guard await key(51, pid: pid, source: eventSource) else { return .unverified }
@@ -89,7 +91,8 @@ import TypingAssistantCore
   }
 
   func isCurrentApp(_ pid: pid_t) -> Bool {
-    enabled() && environment.externalPID() == pid
+    // After the first Backspace a floating panel alone must not split this PID-directed edit.
+    enabled() && environment.frontAppPID() == pid && !environment.secureInputEnabled()
   }
 
   private func canContinue(in pid: pid_t) -> Bool {
