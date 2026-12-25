@@ -9,7 +9,7 @@ This page matches version 0.29.1, was checked against the code, and names the ex
 
 - Correcting, translating, rewriting and dictation all happen on this Mac. Pim does not send your text or your voice anywhere. For the parts that use Apple's systems, see [what Apple says](#when-the-network-is-used).
 - In some apps Pim has to copy through the clipboard. A clipboard history app, or your other Apple devices, may pick up that text. See [Clipboard](#clipboard).
-- Pim does not save that text to a file, except words you choose to add in Settings.
+- Pim does not save that text to a file, except words you choose to add in Settings and, if you agree, the words of suggestions that you mark as wrong in [Labs](#labs).
 - Pim keeps usage counts and a diagnostic log on your Mac. They show which command you used, in which app, and when. You can turn the log off.
 - There is no account and no advertising, and Pim does not send usage data to anyone, including the developer.
 
@@ -17,7 +17,7 @@ This page matches version 0.29.1, was checked against the code, and names the ex
 
 | What | When | How long it is kept |
 | --- | --- | --- |
-| Keys you press | All the time Pim is running, in every app where you have not turned it off. For what happens while it is off or paused, see [below](#turning-it-off-and-removing-it) | Only what you typed since the last space, which in Thai can be a whole sentence. Dropped when you start a new word, click, press an arrow key or Delete, switch app, or type nothing for 60 seconds |
+| Keys you press | All the time Pim is running, in every app where you have not turned it off. For what happens while it is off or paused, see [below](#turning-it-off-and-removing-it) | Only what you typed since the last space, which in Thai can be a whole sentence. Dropped when you start a new word, click, press an arrow key or Delete, switch app, or type nothing for 60 seconds. [Labs](#labs) remembers more |
 | Text in the field you are typing in | When you press a shortcut. Only the current line before the insertion point, up to 512 characters, or only what you selected. With **Auto-fix wrong keyboard layout** on, Pim reads each time you pause for a fraction of a second, but corrects only after a space | While the command runs. The text from before a fix is kept for undo, for at most 60 seconds |
 | Text you ask to translate or rewrite | Only when you ask. If you just select text, Pim looks at where it is, to place the floating button, and does not read it | Until you close the result window or Quick Actions. With an optional model, the helper program that runs it quits after 5 idle minutes, and may hold the latest text in its memory until then |
 | The screen | After you release the mouse from dragging a frame with ⌃⌥⌘7 or ⌃⌥⌘5, and only inside that frame | While it is read and shown. Never saved as a file |
@@ -61,12 +61,29 @@ Repeating a shortcut to copy a result leaves a marked password or temporary item
 Clicking Copy in a result window or copying text from the screen deliberately replaces the clipboard, including marked items.
 That text stays on this Mac and is not shared with your other devices. Clipboard history apps can still see it.
 
+## Labs
+
+**Show words typed in the wrong layout** in Settings → Labs is an experiment. It is off until you turn it on, and while it is off none of this happens.
+It only shows a word beside your sentence. It never changes your text, presses a key or uses the clipboard.
+
+- Pim remembers up to 512 keys that you typed in the current field, also across spaces, instead of only the latest stretch. It forgets them when you click, press Return or a shortcut, or switch to another app or field, when a password field turns on Secure Input, when the Mac locks or sleeps, when you pause Pim, or when you type nothing for 60 seconds.
+- About 0.8 seconds after you stop typing, Pim reads up to 1,000 characters before the insertion point and 200 after it. It keeps only what belongs to that paragraph.
+- While the line is on screen, Pim checks the word and its place ten times a second.
+- Labs reads only ordinary text fields of Mac apps. It leaves out browsers, Terminal, protected fields and fields whose name speaks of a password, PIN or code. The [limits described under Password fields](#password-fields) still apply to a field that says nothing.
+
+All this stays in the memory of the app.
+On disk Pim keeps only how often it showed a word and how often you answered Right or Wrong, by the name of the app.
+The first time you press Wrong, Pim asks whether it may keep those words. Only if you agree does it write the day, the app, the word you typed and the suggested word to a file on this Mac.
+You can open or delete that file in Settings → Labs, and change your answer there. Pim does not send it to anyone, and leaves it out of Time Machine backups.
+
 ## What is on disk
 
 | What | Where | How long |
 | --- | --- | --- |
 | Settings, shortcuts, per-app rules, the exceptions and glossary words you add, and the old Caps Lock value that Pim will put back, with an ID of the time the Mac was last started | The app's macOS preferences, named `dev.earthknow.TypingAssistant` | Until you change them or [delete them](#turning-it-off-and-removing-it) |
 | Counts of which command was used, in which app, by which method and with what outcome | The same place | Until you clear them in Settings |
+| Counts from [Labs](#labs): shown, right and wrong, by app name | The same place | Until you clear them in Settings → Labs |
+| Words of suggestions that you marked as wrong in [Labs](#labs), only after you agree | `~/Library/Application Support/dev.earthknow.TypingAssistant/Labs/wrong-suggestions.txt` | Until you delete the file in Settings → Labs |
 | Diagnostic log, used to find out why a command failed | `~/Library/Logs/Pim/` | 30 days, at most 1 MiB a day, or until you turn it off and choose to delete it |
 | Optional models, if you download or import any | `~/Library/Application Support/dev.earthknow.TypingAssistant/Models/` | Until you move them to the Trash in Settings |
 | The part of a model that has arrived so far, in a file whose name starts with `Partial-` | The same folder | Until the download finishes, you cancel it or you move it to the Trash in Settings, or until a new version of Pim offers another version of the model |
@@ -128,7 +145,7 @@ To remove Pim completely:
 
 1. Click the P in the menu bar and choose **Settings…**. Under **General**, turn off **Open Pim at login** if it is on.
 2. Click the P again and choose **Quit Pim**, which normally restores the previous Caps Lock delay. Then move Pim from the Applications folder to the Trash.
-3. In Finder choose **Go → Go to Folder…** and enter `~/Library/Logs`. Move the `Pim` folder you find there to the Trash. Do the same with the folder `dev.earthknow.TypingAssistant` in `~/Library/Application Support`. It holds optional models and may not exist.
+3. In Finder choose **Go → Go to Folder…** and enter `~/Library/Logs`. Move the `Pim` folder you find there to the Trash. Do the same with the folder `dev.earthknow.TypingAssistant` in `~/Library/Application Support`. It holds optional models and the file of Labs, and may not exist.
 4. Open Terminal, paste `defaults delete dev.earthknow.TypingAssistant` and press Return. This deletes your settings, usage counts, exceptions and glossary. It prints nothing when it works.
 5. In System Settings → Privacy & Security, remove Pim from Accessibility and from any other permission you gave it.
 
@@ -147,6 +164,7 @@ hidutil property --set '{"CapsLockDelayOverride":-1}'
 | Reading at most 512 characters before the insertion point | [InsertionPoint.swift](Sources/TypingAssistantCore/InsertionPoint.swift) |
 | Using the clipboard when a field cannot be read | [CompatibilityController.swift](Sources/TypingAssistant/CompatibilityController.swift) |
 | Capturing only the frame | [ScreenshotCapture.swift](Sources/TypingAssistant/ScreenshotCapture.swift) |
+| Labs: which fields it reads, when it forgets, what it writes | [SuggestionReader.swift](Sources/TypingAssistantCore/SuggestionReader.swift), [SuggestionSession.swift](Sources/TypingAssistant/SuggestionSession.swift), [LabsRecord.swift](Sources/TypingAssistant/LabsRecord.swift) |
 | Diagnostic log and counts | [Diagnostics.swift](Sources/TypingAssistant/Diagnostics.swift), [UsageCount.swift](Sources/TypingAssistant/UsageCount.swift) |
 | Transcribing, and calling Apple's model | [AppleVoice.swift](Sources/TypingAssistant/Voice/AppleVoice.swift), [AppleFoundationAI.swift](Sources/TypingAssistant/AppleFoundationAI.swift) |
 | Downloading models and checking the files | [ModelDownload.swift](Sources/TypingAssistant/ModelDownload.swift), [LocalModels.swift](Sources/TypingAssistant/LocalModels.swift), [VoiceAssets.swift](Sources/TypingAssistant/Voice/VoiceAssets.swift) |

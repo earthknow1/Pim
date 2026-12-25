@@ -1,0 +1,210 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import TypingAssistant
+@testable import TypingAssistantCore
+
+/// Everything about the line that needs no screen. No test here brings a window to the front.
+@Suite(.serialized) @MainActor struct SuggestionLineTests {
+  static let meeting = SuggestionLineContent(
+    pieces: [.init("พรุ่งนี้มี ", isNew: false), .init("meeting", isNew: true)],
+    note: "Shows only", buttons: ["Right", "Wrong"])
+  static let word = SuggestionLineContent(
+    pieces: [.init("meeting", isNew: true)], buttons: ["Right", "Wrong"])
+  static let contents = [
+    ("sentence", meeting), ("word", word), ("question", SuggestionLineContent.question),
+  ]
+
+  private func view(_ content: SuggestionLineContent, pad: CGFloat = 2) -> SuggestionLineView {
+    let view = SuggestionLineView()
+    let height = SuggestionPlacement.row + 2 * pad
+    view.frame = NSRect(
+      x: 0, y: 0, width: SuggestionLineView.width(of: content) + 2 * SuggestionLineView.margin,
+      height: height + 2 * SuggestionLineView.margin)
+    view.pad = pad
+    view.content = content
+    return view
+  }
+
+  @Test(arguments: [2, 4, 8] as [CGFloat])
+  func everyButtonTakesTheClicksOnIt(_ pad: CGFloat) {
+    for (name, content) in Self.contents {
+      let view = view(content, pad: pad)
+      let glass = view.bounds.insetBy(
+        dx: SuggestionLineView.margin, dy: SuggestionLineView.margin)
+      var pressed: [Int] = []
+      view.onPress = { pressed.append($0) }
+      let targets = view.targets
+      #expect(targets.count == 2)
+      #expect(targets.allSatisfy { glass.contains($0) && $0.height >= 26 && $0.width >= 40 })
+      #expect(!SuggestionPlacement.meets(targets[0], targets[1]), "\(name)")
+      for target in targets { view.press(at: CGPoint(x: target.midX, y: target.midY)) }
+      #expect(pressed == [0, 1])
+      // The words are no button, and neither is the shadow around the glass.
+      view.press(at: CGPoint(x: glass.minX + 20, y: glass.midY))
+      view.press(at: CGPoint(x: glass.maxX + 2, y: glass.midY))
+      #expect(pressed == [0, 1])
+      #expect(view.hitTest(CGPoint(x: glass.maxX + 2, y: glass.midY)) == nil)
+      #expect(view.hitTest(CGPoint(x: glass.midX, y: glass.midY)) === view)
+    }
+  }
+
+  @Test func voiceOverHearsTheWordsAndPressesTheButtons() throws {
+    let view = view(Self.meeting)
+    var pressed: [Int] = []
+    view.onPress = { pressed.append($0) }
+    let children = try #require(view.accessibilityChildren() as? [NSAccessibilityElement])
+    #expect(
+      children.map { $0.accessibilityLabel() } == [
+        "พรุ่งนี้มี meeting. Shows only", "Right", "Wrong",
+      ])
+    #expect(children.map { $0.accessibilityRole() } == [.staticText, .button, .button])
+    #expect(children[2].accessibilityPerformPress() && children[1].accessibilityPerformPress())
+    #expect(pressed == [1, 0])
+    // They keep their identity while the line stays, or VoiceOver loses its place.
+    let again = view.accessibilityChildren() as? [NSAccessibilityElement]
+    #expect(again?.first === children.first)
+  }
+
+  @Test func theLineSaysThatItOnlyShows() throws {
+    let suggestion = try #require(Self.suggestion())
+    let content = SuggestionLineContent.suggestion(suggestion, room: 400)
+    #expect(content.note == "Shows only" && content.buttons == ["Right", "Wrong"])
+    #expect(SuggestionLineView.width(of: content) <= 400)
+    // A narrow field gets the word alone.
+    let narrow = SuggestionLineContent.suggestion(suggestion, room: 220)
+    #expect(narrow.pieces.map(\.text) == ["meeting"])
+    #expect(SuggestionLineView.width(of: narrow) <= 220)
+  }
+
+  private static func suggestion() -> Suggestion? {
+    let text = "พรุ่งนี้มี ทำำะรืเ "
+    let question = LayoutQuestion(
+      text: text, layouts: Array(repeating: .thai, count: text.utf16.count), activeLayout: .thai,
+      mode: .suggest)
+    guard let range = text.range(of: "ทำำะรืเ") else { return nil }
+    let sentence = NSRange(location: 0, length: text.utf16.count)
+    let answer = LayoutAnswer(
+      corrections: [
+        .init(
+          range: NSRange(range, in: text), replacement: "meeting", typedIn: .thai, confidence: 1,
+          isCertain: true, reason: "test", sentence: sentence)
+      ], nextLayout: nil, sentence: sentence, activeSentence: sentence)
+    return Suggestion(question, answer, except: [])
+  }
+
+  @Test func thePanelsNeverTakeTheKeyboard() throws {
+    _ = NSApplication.shared
+    let line = SuggestionLine()
+    line.layOut(
+      Self.meeting,
+      at: .init(
+        box: CGRect(x: 300, y: 200, width: SuggestionLineView.width(of: Self.meeting), height: 26),
+        isAbove: false, pad: 2))
+    for panel in [line.line, line.ink] {
+      #expect(!panel.canBecomeKey && !panel.canBecomeMain && !panel.isVisible)
+      #expect(panel.styleMask.contains(.nonactivatingPanel) && !panel.isReleasedWhenClosed)
+      #expect(panel.level == .floating && !panel.hidesOnDeactivate)
+    }
+    #expect(line.ink.ignoresMouseEvents && !line.line.ignoresMouseEvents)
+    let top = try #require(NSScreen.screens.first).frame.maxY
+    let margin = SuggestionLineView.margin
+    #expect(line.line.frame.minX == 300 - margin && line.line.frame.maxY == top - 200 + margin)
+    #expect(line.view.content == Self.meeting)
+    line.hide()
+    #expect(line.view.content.pieces.isEmpty && line.view.content.buttons.isEmpty)
+  }
+
+  // MARK: Pictures
+
+  /// Draws the line beside a sentence as a text editor shows it. The glass itself needs a screen, so
+  /// a flat colour stands in for it.
+  @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+  func drawsTheLine(_ name: NSAppearance.Name) throws {
+    let appearance = try #require(NSAppearance(named: name))
+    let isDark = name == .darkAqua
+    let page = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))
+    page.appearance = appearance
+    let paper = Paper(frame: page.bounds)
+    paper.isDark = isDark
+    page.addSubview(paper)
+    for (index, (_, content)) in Self.contents.enumerated() {
+      let view = view(content)
+      let y = CGFloat(180 - index * 80) - view.frame.height
+      view.setFrameOrigin(NSPoint(x: 40 - SuggestionLineView.margin, y: y + 8))
+      page.addSubview(view)
+      let mark = SuggestionMarkView(
+        frame: NSRect(x: 40 + paper.start, y: y + 47, width: 0, height: 2))
+      mark.frame.size.width = paper.length
+      mark.rows = [mark.bounds]
+      page.addSubview(mark)
+    }
+    let image = try #require(page.bitmapImageRepForCachingDisplay(in: page.bounds))
+    page.cacheDisplay(in: page.bounds, to: image)
+    // Every line has drawn something other than paper.
+    for index in 0..<3 {
+      let scale = CGFloat(image.pixelsWide) / page.bounds.width
+      let y = Int((CGFloat(260 - (180 - index * 80)) + 13) * scale)
+      let colors = Set(
+        stride(from: Int(50 * scale), to: Int(300 * scale), by: 1).compactMap {
+          image.colorAt(x: $0, y: y)?.brightnessComponent
+        })
+      #expect(colors.count > 5, "line \(index)")
+    }
+    guard let directory = renderDirectory else { return }
+    try image.representation(using: .png, properties: [:])?.write(
+      to: directory.appendingPathComponent("line-\(isDark ? "dark" : "light").png"))
+  }
+
+  private final class Paper: NSView {
+    var isDark = false
+    private let font = NSFont.systemFont(ofSize: 15)
+    private func width(_ text: String) -> CGFloat {
+      NSAttributedString(string: text, attributes: [.font: font]).size().width
+    }
+    var start: CGFloat { width("พรุ่งนี้มี ") }
+    var length: CGFloat { width("ทำำะรืเ") }
+    override func draw(_ dirty: NSRect) {
+      (isDark ? NSColor(white: 0.12, alpha: 1) : .white).setFill()
+      bounds.fill()
+      for index in 0..<3 {
+        NSAttributedString(
+          string: "พรุ่งนี้มี ทำำะรืเ",
+          attributes: [.font: font, .foregroundColor: isDark ? NSColor.white : .black]
+        ).draw(at: NSPoint(x: 40, y: CGFloat(190 - index * 80)))
+      }
+    }
+  }
+
+  @Test(arguments: [
+    (AppLanguage.thai, ColorScheme.light), (.thai, .dark), (.english, .light), (.english, .dark),
+  ])
+  func drawsTheLabsPage(_ language: AppLanguage, _ scheme: ColorScheme) throws {
+    let restore = overrideSettingsAppearance(language, mode: .apple)
+    defer { restore() }
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    desk.record.setOn(true)
+    desk.record.status = .shown
+    for _ in 0..<12 { desk.record.count(.shown, in: "TextEdit") }
+    for _ in 0..<7 { desk.record.count(.right, in: "TextEdit") }
+    desk.record.count(.wrong, in: "TextEdit")
+    for _ in 0..<3 { desk.record.count(.shown, in: "Notes") }
+    let model = SettingsModel(labs: desk.record)
+    model.readAccess = { .allApps }
+    model.select(.labs)
+    let host = NSHostingView(
+      rootView: SettingsView(model: model, window: nil).environment(\.colorScheme, scheme))
+    host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    host.frame = NSRect(x: 0, y: 0, width: 860, height: 640)
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+    host.layoutSubtreeIfNeeded()
+    let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: image)
+    guard let directory = renderDirectory else { return }
+    try image.representation(using: .png, properties: [:])?.write(
+      to: directory.appendingPathComponent("labs-\(language)-\(scheme).png"))
+  }
+}

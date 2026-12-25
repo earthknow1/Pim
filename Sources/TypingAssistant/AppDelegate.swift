@@ -147,6 +147,7 @@ import notify
 
   private let field = AccessibilityText()
   private let input: InputMonitor
+  private lazy var labs = LabsSuggestions(input: input)
   private var voiceStatus: VoiceStatus? { didSet { contextCheck.update() } }
   private lazy var voicePanel = VoiceStatusPanel()
   private let voiceField = AccessibilityText(forDictation: true)
@@ -503,6 +504,7 @@ import notify
         repeats: true),
     ]
     enable()
+    labs.update()
     let requestedSettings = CommandLine.arguments.contains("--settings")
     switch Tutorial.launchRoute(model: settingsWindow.model, requestedSettings: requestedSettings) {
     case .permissionSetup(let thenTutorial):
@@ -594,6 +596,7 @@ import notify
       self?.refreshTarget()
     }
     settingsWindow.model.onModeChange = { [weak self] in self?.modeChanged() }
+    settingsWindow.model.onLabsChange = { [weak self] in self?.labs.update() }
     settingsWindow.model.onEnable = { [weak self] in self?.enable() ?? "" }
     settingsWindow.model.inputStatus = { [weak self] in
       (running: self?.input.isRunning ?? false, paused: self?.input.paused ?? false)
@@ -1383,6 +1386,7 @@ import notify
 
   func applicationWillTerminate(_ notification: Notification) {
     voice.interrupt()
+    labs.stop()
     cancelScreenCapture()
     quickActions.hide()
     tutorial.close()

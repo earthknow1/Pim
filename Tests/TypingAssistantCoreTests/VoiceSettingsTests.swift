@@ -96,7 +96,7 @@ import Testing
     let settings = SettingsModel()
     #expect(
       SettingsPane.allCases.map(\.rawValue) == [
-        "general", "voice", "ai", "localModels", "shortcuts", "permissions",
+        "general", "voice", "ai", "localModels", "shortcuts", "permissions", "labs",
       ])
     #expect(!settings.groups(for: .general).flatMap(\.items).contains { $0.id == .ai })
     #expect(settings.groups(for: .ai).flatMap(\.items).contains { $0.id == .ai })

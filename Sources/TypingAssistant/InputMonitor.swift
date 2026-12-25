@@ -53,6 +53,15 @@ import os
     }
   }
 
+  /// What happened to the text that somebody types, without a word about which keys it was.
+  struct KeyNews: Equatable, Sendable {
+    var keys = 0
+    /// Letters typed less letters deleted.
+    var letters = 0
+    var isInterrupted = false
+    var hasScrolled = false
+  }
+
   private enum QuickOpening: Sendable {
     case queued, delivering, deferredClear, accepted
   }
@@ -99,6 +108,7 @@ import os
     var panelHasKeyboard: Bool { quickMode == .editor || resultHasKeyboard }
     var scrollTargets = ScrollTargets()
     var scrollGesture: ScrollOwner?
+    var suggestionBox: CGRect?
     var selectionPointer: SelectionPointer?
     var awaitsScrollAfterDrag = false
     // An earlier invalidation must not clear a later one queued after typing or a shortcut.
@@ -284,6 +294,12 @@ import os
     get { stateLock.withLock { $0.scrollTargets } }
     set { stateLock.withLock { $0.scrollTargets = newValue } }
   }
+  /// Where the suggestion line stands, in the coordinates of `ResultScrollTarget`. A click there
+  /// belongs to the line and not to the text.
+  var suggestionBox: CGRect? {
+    get { stateLock.withLock { $0.suggestionBox } }
+    set { stateLock.withLock { $0.suggestionBox = newValue } }
+  }
   var dismissesAIOnEscape: Bool {
     get { stateLock.withLock { $0.dismissesAIOnEscape } }
     set {
@@ -310,8 +326,6 @@ import os
     activeBundle = bundle
     // Queued key events belong to the previous target.
     resetDeliveries(keepHeldKeys: keepHeldKeys)
-    // Closed until somebody has looked at the field of the new app.
-    note(.field(isOpen: false))
     refreshState()
   }
   var hasActiveSessionWork: Bool {
@@ -342,9 +356,11 @@ import os
   private enum AccentedWord { case awaitsLetter, open }
   private var accentedWord: AccentedWord?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
-  /// The keys of the text being typed, for the Auto and Suggest engine. Pim itself hands over no
-  /// key table yet, and without one nothing is ever noted.
+  /// The keys of the text being typed, for the Auto and Suggest engine. There is none while Labs is
+  /// off, and then nothing is ever noted.
   nonisolated let keyHistory: OSAllocatedUnfairLock<KeyHistory?>
+  private nonisolated let keyNews = OSAllocatedUnfairLock(initialState: (KeyNews(), isSent: true))
+  var onKeyNews: @MainActor (KeyNews) -> Void = { _ in }
   private var appObservers: NotificationObservers?
 
   var capsLocked: Bool {
@@ -416,7 +432,7 @@ import os
     self.restoreCapsLock = restoreCapsLock
     keyHistory = OSAllocatedUnfairLock(
       initialState: keyTable.map {
-        KeyHistory(table: $0, layout: Keyboard.currentID.flatMap(KeyboardLayout.init(rawValue:)))
+        KeyHistory(table: $0, layout: Keyboard.currentID.flatMap(KeyboardLayout.init(sourceID:)))
       })
     stateLock = OSAllocatedUnfairLock(initialState: TapState())
     refreshState(resetCapsLock: true)
@@ -470,7 +486,7 @@ import os
       state.voice.shortcuts = voiceKeys
     }
     if pausedNow || ownFrontmost || voiceKeys == nil { interruptVoice() }
-    if pausedNow || ownFrontmost { note(.interruption) }
+    note(.interruption)
   }
 
   func start() -> Bool {
@@ -630,7 +646,9 @@ import os
         type == .leftMouseDown && event.getIntegerValueField(.mouseEventClickState) <= 1
         && event.flags.intersection(Shortcut.modifierMask).isEmpty && !secureInputEnabled()
       let (inResult, editID) = stateLock.withLock { state -> (Bool, Int?) in
-        let hit = state.scrollTargets.result?.bounds.contains(point) == true
+        let hit =
+          state.scrollTargets.result?.bounds.contains(point) == true
+          || state.suggestionBox?.contains(point) == true
         if type == .leftMouseDown {
           state.selectionPointer = state.paused || hit ? nil : .init(start: point)
         }
@@ -694,6 +712,7 @@ import os
         || event.getIntegerValueField(.scrollWheelEventDeltaAxis1) != 0
         || event.getIntegerValueField(.scrollWheelEventDeltaAxis2) != 0
       let dismissSelection: Bool
+      if moved, stateLock.withLock({ $0.suggestionBox != nil }) { tell { $0.hasScrolled = true } }
       (decision, dismissSelection) = stateLock.withLock { state in
         let hit =
           scrollPointer.flatMap { state.scrollTargets.owner(at: $0) }
@@ -875,7 +894,39 @@ import os
   }
 
   nonisolated func note(_ event: KeyHistory.Event, at now: ContinuousClock.Instant = .now) {
-    keyHistory.withLock { $0?.note(event, at: now) }
+    guard
+      keyHistory.withLock({ history in
+        history?.note(event, at: now)
+        return history != nil
+      })
+    else { return }
+    switch event {
+    case .key(let key, _, _, _):
+      tell {
+        $0.keys += 1
+        $0.letters += key == KeyHistory.backspace ? -1 : 1
+      }
+    case .interruption: tell { $0 = KeyNews(isInterrupted: true) }
+    case .layout: break
+    }
+  }
+
+  /// One visit to the main thread for all the news until it gets there.
+  private nonisolated func tell(_ change: @Sendable (inout KeyNews) -> Void) {
+    let isFirst = keyNews.withLock { news in
+      change(&news.0)
+      defer { news.isSent = false }
+      return news.isSent
+    }
+    guard isFirst else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let news = keyNews.withLock { news in
+        defer { news = (KeyNews(), true) }
+        return news.0
+      }
+      onKeyNews(news)
+    }
   }
 
   /// What the key history learns from an event, nil when the event does not concern the text.

@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/SuggestionSession.swift",
+  "boundary": "From the Labs switch in Settings, through noting keys, the rest, reading the paragraph and asking the engine, to the line beside the sentence and the answer Right or Wrong, or to an interruption that ends all of it.",
+  "noLogReason": "Labs runs without a command and changes nothing, so there is no result of a command to trace. An event for each rest, field or suggestion would write down when and where a person types. Settings shows in memory only how far Labs got: no engine, no layouts, waiting, a field that it does not read, an app that did not answer, nothing found or shown.",
+  "metadata": [],
+  "privacy": "Keep keys, the paragraph, the sentence, both words of a suggestion, the role and the name of the field and the path of the file of wrong suggestions out of daily files, exports, the system log and the latest message.",
+  "test": "Tests/TypingAssistantCoreTests/SuggestionSessionTests.swift#theFilesOfLabsHoldNoWayToWriteOrToSend",
+  "verification": "Type synthetic text into a field in memory through the real event tap handler and the shipped engine. Check that a wrong word is shown and the field stays as it was, that each interruption empties the history, the line and the engine, that protected fields are never read, that only counts reach the defaults, that a file appears only after a yes, and that nothing exists while the switch is off."
+}

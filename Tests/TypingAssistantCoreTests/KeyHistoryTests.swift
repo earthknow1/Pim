@@ -5,24 +5,12 @@ import Testing
 @testable import TypingAssistant
 @testable import TypingAssistantCore
 
-/// The two layouts of a US keyboard, so that these tests do not depend on what is installed.
-private let table: KeyTable = {
-  let keys: [UInt16] = [
-    50, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24, 12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33,
-    30, 42, 0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39, 6, 7, 8, 9, 11, 45, 46, 43, 47, 44, 49,
-  ]
-  let rows: [(KeyboardLayout, Bool, String)] = [
-    (.english, false, "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./ "),
-    (.english, true, "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>? "),
-    (.thai, false, "-ๅ/_ภถุึคตจขชๆไำพะัีรนยบลฃฟหกดเ้่าสวงผปแอิืทมใฝ "),
-    (.thai, true, "%+๑๒๓๔ู฿๕๖๗๘๙๐\"ฎฑธํ๊ณฯญฐ,ฅฤฆฏโฌ็๋ษศซ.()ฉฮฺ์?ฒฬฦ "),
-  ]
-  var units: [String: UInt16] = [:]
-  for (layout, shift, row) in rows {
-    for (key, unit) in zip(keys, row.utf16) { units["\(layout) \(key) \(shift)"] = unit }
-  }
-  return KeyTable { key, shift, _, layout in units["\(layout) \(key) \(shift)"] ?? 0 }
-}()
+private let table = testKeyTable
+
+extension KeyHistory {
+  /// Somebody looked at the field, and it is an ordinary one.
+  fileprivate mutating func open() { _ = open(since: generation) }
+}
 
 /// Types into a history and into a field at the same time.
 private struct Typist {
@@ -30,7 +18,7 @@ private struct Typist {
   var now = ContinuousClock.now
   private(set) var layout = KeyboardLayout.english
 
-  init() { history.note(.field(isOpen: true), at: now) }
+  init() { history.open() }
   static func key(for unit: UInt16, _ layout: KeyboardLayout) -> (code: UInt16, shift: Bool)? {
     (0..<UInt16(128)).lazy.flatMap { [($0, false), ($0, true)] }
       .first { table.unit($0.0, shift: $0.1, layout: layout) == unit }
@@ -212,14 +200,19 @@ private func layouts(_ question: LayoutQuestion?) -> String {
   #expect(new.isEmpty)
   var typist = Typist()
   typist.type("ab")
-  typist.history.note(.field(isOpen: false), at: typist.now)
+  typist.history.note(.interruption, at: typist.now)
   #expect(typist.history.isEmpty)
   typist.type("secret")
   typist.delete()
+  #expect(typist.history.isEmpty && typist.history.due == nil)
+  // Somebody looked at the field, but the focus moved on before the answer came.
+  let old = typist.history.generation
   typist.history.note(.interruption, at: typist.now)
+  let isOpen = typist.history.open(since: old)
+  #expect(!isOpen)
   typist.type("s")
   #expect(typist.history.isEmpty && typist.history.due == nil)
-  typist.history.note(.field(isOpen: true), at: typist.now)
+  typist.history.open()
   typist.type("cd")
   #expect(typist.rest("cd").map(layouts) == ["e", "ee"])
 }
@@ -321,7 +314,7 @@ private func layouts(_ question: LayoutQuestion?) -> String {
   for _ in 0..<400 {
     var history = KeyHistory(table: table, layout: .english)
     var now = ContinuousClock.now
-    history.note(.field(isOpen: true), at: now)
+    history.open()
     var live = Live(units: [], layouts: [], active: .english)
     var wanted: [Live] = []
     var typed = 0
@@ -348,6 +341,7 @@ private func layouts(_ question: LayoutQuestion?) -> String {
         if late == 0 { history.note(.layout(live.active), at: now) }
       case 1 where late == 0:
         history.note(.interruption, at: now)
+        history.open()
         forget()
       case 2...4 where late == 0 && !unsure.contains(live.units.count):
         history.note(
@@ -560,10 +554,11 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
   }
   func count() -> Int? { monitor.keyHistory.withLock { $0?.count } }
   func typeThree() throws { for key in [4, 14, 37] as [CGKeyCode] { try press(key) } }
+  func open() { monitor.keyHistory.withLock { $0?.open() } }
 
   try typeThree()
   #expect(count() == 0, "nobody has opened a field yet")
-  monitor.note(.field(isOpen: true))
+  open()
   try typeThree()
   #expect(count() == 3)
   try press(51)
@@ -580,7 +575,6 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
       scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
   _ = monitor.handle(.scrollWheel, scroll)
   #expect(count() == 3)
-  try press(36)
   // A program can post a whole word as one key, here the key of the letter A.
   let word = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
   word.keyboardSetUnicodeString(stringLength: 4, unicodeString: Array("visa".utf16))
@@ -606,16 +600,17 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
     { monitor.activateApp(enabled: true, bundle: "another.app") },
   ]
   for (index, end) in ends.enumerated() {
+    open()
     try typeThree()
     #expect(count() == 3, "before \(index)")
     try end()
     #expect(count() == 0, "after \(index)")
+    // The field is closed until somebody has looked at it.
+    try typeThree()
+    #expect(count() == 0, "closed after \(index)")
   }
 
-  // The field of the new app is closed until somebody has looked at it.
-  try typeThree()
-  #expect(count() == 0)
-  monitor.note(.field(isOpen: true))
+  open()
   try typeThree()
   #expect(count() == 3)
   secure.isOn = true

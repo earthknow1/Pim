@@ -60,6 +60,7 @@ struct SettingsView: View {
       if model.pane == .ai { await model.refreshAppleServices() }
       if model.pane == .voice { model.refreshVoice() }
       if model.pane == .permissions { model.refreshVoiceAccess() }
+      if model.pane == .labs { model.labs.refresh() }
     }
     .alert(
       pendingConfirmation?.title ?? "",
@@ -409,6 +410,8 @@ struct SettingsView: View {
       voiceAssetControls
     case .voiceShortcut(let gesture):
       voiceShortcutControl(gesture, item: item)
+    case .labsSuggestions, .labsStatus, .labsCounts, .labsKeepsWords, .labsFile:
+      labsControl(item)
     case .caps:
       toggle(item, "capsNoDelay", model.caps, model.setCaps)
     case .auto:
@@ -696,7 +699,7 @@ struct SettingsView: View {
     .labelsHidden()
   }
 
-  private func toggle(
+  func toggle(
     _ item: SettingsItem, _ id: String, _ isOn: Bool, _ set: @escaping @MainActor (Bool) -> Void
   ) -> some View {
     Toggle(item.title, isOn: Binding(get: { isOn }, set: { set($0) }))

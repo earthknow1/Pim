@@ -59,11 +59,9 @@ public struct KeyHistory: Sendable {
     /// The layout that macOS reports, nil for any other than the two that Pim converts.
     case layout(KeyboardLayout?)
     /// A click, a shortcut, Paste, another app, Pause, sleep, Secure Input, a write by Pim: anything
-    /// after which the next letter may stand somewhere else, or must not be seen.
+    /// after which the next letter may stand somewhere else, or must not be seen. It closes the
+    /// history until somebody has looked at the field and calls `open`.
     case interruption
-    /// Another field has the focus. Nothing is noted in a closed one, such as a password field, and
-    /// a new history starts closed.
-    case field(isOpen: Bool)
   }
 
   struct Letter: Sendable {
@@ -95,7 +93,7 @@ public struct KeyHistory: Sendable {
   public static let capacity = 512
   public static let rest = Duration.milliseconds(800)
   public static let lifetime = Duration.seconds(60)
-  static let backspace: UInt16 = 51
+  public static let backspace: UInt16 = 51
 
   private let table: KeyTable
   private var layout: KeyboardLayout?
@@ -107,7 +105,7 @@ public struct KeyHistory: Sendable {
   private(set) var count = 0
   private var last: ContinuousClock.Instant?
   /// Changes whenever a batch that was handed out no longer belongs to what is noted here.
-  private var generation = 0
+  private(set) public var generation = 0
 
   public init(table: KeyTable, layout: KeyboardLayout?) {
     self.table = table
@@ -130,9 +128,7 @@ public struct KeyHistory: Sendable {
     switch event {
     case .interruption:
       forget()
-    case .field(let isOpen):
-      forget()
-      self.isOpen = isOpen
+      isOpen = false
     case .layout(let new):
       guard new != layout else { return }
       layout = new
@@ -157,6 +153,17 @@ public struct KeyHistory: Sendable {
       let letter = Letter(unit: unit, other: other, layout: layout, isRepeat: isRepeat)
       add(Step(change: .typed(letter), active: layout))
     }
+  }
+
+  /// Begins to note keys, once the field turned out to be an ordinary one. A new history is closed,
+  /// and nothing is ever noted in a closed one, such as a password field.
+  ///
+  /// `generation` is the one from before the look. False means that something came after it, so the
+  /// field that was looked at may not be the one that has the keyboard now.
+  public mutating func open(since generation: Int) -> Bool {
+    guard generation == self.generation else { return false }
+    isOpen = true
+    return true
   }
 
   /// Leaves nothing behind, also not in the memory that it goes on using.
@@ -318,10 +325,10 @@ public struct KeyBatch: Sendable {
       var matched = 0
       for (origin, unit) in zip(standing.reversed(), front.reversed()) {
         if origin < start.count {
-          guard Self.isSame(start[origin].unit, unit) else { break }
+          guard KeyBatch.isSame(start[origin].unit, unit) else { break }
         } else if case .typed(var letter) = steps[origin - start.count].change {
-          if !Self.isSame(letter.unit, unit) { letter = letter.opposite }
-          guard Self.isSame(letter.unit, unit) else { break }
+          if !KeyBatch.isSame(letter.unit, unit) { letter = letter.opposite }
+          guard KeyBatch.isSame(letter.unit, unit) else { break }
           letter.isSeen = true
           steps[origin - start.count].change = .typed(letter)
         }
@@ -377,15 +384,20 @@ public struct KeyBatch: Sendable {
       steps = result
     }
 
-    /// Fields turn straight quotes into curly ones and publish a Space as a no-break space.
-    private static func isSame(_ typed: UInt16, _ shown: UInt16) -> Bool {
-      switch typed {
-      case 0x20: shown == typed || shown == 0xA0
-      case 0x27: shown == typed || shown == 0x2018 || shown == 0x2019
-      case 0x22: shown == typed || shown == 0x201C || shown == 0x201D
-      default: shown == typed
-      }
+  }
+
+  /// Fields turn straight quotes into curly ones and publish a Space as a no-break space.
+  private static func isSame(_ typed: UInt16, _ shown: UInt16) -> Bool {
+    switch typed {
+    case 0x20: shown == typed || shown == 0xA0
+    case 0x27: shown == typed || shown == 0x2018 || shown == 0x2019
+    case 0x22: shown == typed || shown == 0x201C || shown == 0x201D
+    default: shown == typed
     }
+  }
+
+  static func isSame(typed: String, shown: String) -> Bool {
+    typed.utf16.count == shown.utf16.count && zip(typed.utf16, shown.utf16).allSatisfy(isSame)
   }
 }
 

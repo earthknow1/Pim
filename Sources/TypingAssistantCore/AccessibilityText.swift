@@ -1798,7 +1798,7 @@ struct TextReplacement {
     element.attribute(kAXSelectedTextRangeAttribute).value.flatMap { range($0) }
   }
 
-  static func range(_ raw: CFTypeRef) -> NSRange? {
+  nonisolated static func range(_ raw: CFTypeRef) -> NSRange? {
     // The other app chooses these numbers, and callers add text lengths to them.
     let offsets = 0...Int(Int32.max)
     guard let range = decodeValue(raw, as: .cfRange, into: CFRange()),
@@ -1807,7 +1807,9 @@ struct TextReplacement {
     return NSRange(location: range.location, length: range.length)
   }
 
-  static func decodeValue<T>(_ raw: CFTypeRef?, as type: AXValueType, into initial: T) -> T? {
+  nonisolated static func decodeValue<T>(
+    _ raw: CFTypeRef?, as type: AXValueType, into initial: T
+  ) -> T? {
     guard let raw, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
     var value = initial
     guard
@@ -1830,7 +1832,7 @@ struct TextReplacement {
     return element.setAttribute(kAXSelectedTextRangeAttribute, to: value) == .success
   }
 
-  private static func rangeValue(_ range: NSRange) -> AXValue? {
+  nonisolated static func rangeValue(_ range: NSRange) -> AXValue? {
     var value = CFRange(location: range.location, length: range.length)
     return AXValueCreate(.cfRange, &value)
   }

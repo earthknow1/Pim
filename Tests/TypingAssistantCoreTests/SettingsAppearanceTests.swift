@@ -157,7 +157,7 @@ import Testing
       let rows = groups.flatMap(\.items)
       #expect(
         groups.count
-          == (pane == .voice || pane == .localModels
+          == (pane == .voice || pane == .localModels || pane == .labs
             ? 2 : pane == .general ? 3 : pane == .permissions ? 1 : 4))
       #expect(groups.allSatisfy { !$0.title.isEmpty && !$0.items.isEmpty })
       #expect(Set(rows.map(\.id)).count == rows.count)
@@ -831,7 +831,7 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
     CommandTrace.$current.withValue(trace) {
       #expect(
         SettingsPane.allCases.map(\.rawValue) == [
-          "general", "voice", "ai", "localModels", "shortcuts", "permissions",
+          "general", "voice", "ai", "localModels", "shortcuts", "permissions", "labs",
         ])
       model.select(.ai)
       model.revealRow(.model(LocalModel.chinda4.id))

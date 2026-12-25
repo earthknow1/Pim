@@ -5,7 +5,7 @@ import TypingAssistantCore
 import UniformTypeIdentifiers
 
 enum SettingsPane: String, CaseIterable {
-  case general, voice, ai, localModels, shortcuts, permissions
+  case general, voice, ai, localModels, shortcuts, permissions, labs
 
   private var sidebar: (title: Localized, symbol: String) {
     switch self {
@@ -15,6 +15,7 @@ enum SettingsPane: String, CaseIterable {
     case .ai: (S.aiPane, "character.bubble")
     case .localModels: (Localized("โมเดลในเครื่อง", "Local Models"), "internaldrive")
     case .shortcuts: (S.shortcuts, "keyboard")
+    case .labs: (Localized("ทดลอง", "Labs"), "flask")
     }
   }
 
@@ -25,7 +26,7 @@ enum SettingsPane: String, CaseIterable {
   var searchNames: [String] {
     let aliases: [String] =
       switch self {
-      case .general, .shortcuts: []
+      case .general, .shortcuts, .labs: []
       case .permissions:
         [
           "สิทธิ์", S.macOSAccessGroup.en, S.macOSAccessGroup.th, S.permissionGroup.en,
@@ -59,6 +60,7 @@ struct SettingsItem: Identifiable {
     case voiceShortcut(VoiceGesture)
     case shortcut(ShortcutAction)
     case reset
+    case labsSuggestions, labsStatus, labsCounts, labsKeepsWords, labsFile
   }
 
   let id: ID
@@ -116,6 +118,8 @@ struct SettingsItem: Identifiable {
     else { return nil }
     return failure.model.id
   }
+  let labs: LabsRecord
+  @ObservationIgnored var onLabsChange: () -> Void = {}
   var onModeChange: () -> Void = {}
   var onEnable: () -> String = { "" }
   @ObservationIgnored var inputStatus: () -> (running: Bool, paused: Bool) = { (true, false) }
@@ -234,8 +238,9 @@ struct SettingsItem: Identifiable {
 
   init(
     models: LocalModelStore = LocalModelStore(), apple: AppleServices = AppleServices(),
-    voiceAssets: VoiceAssets = .shared
+    voiceAssets: VoiceAssets = .shared, labs: LabsRecord = .shared
   ) {
+    self.labs = labs
     self.apple = apple
     self.models = models
     self.voiceAssets = voiceAssets
@@ -1005,6 +1010,7 @@ struct SettingsItem: Identifiable {
       ]
 
     case .voice: return voiceGroups(forSearch: forSearch)
+    case .labs: return labsGroups
     case .ai:
       let floating: [SettingsItem] = [
         .init(
@@ -1406,6 +1412,11 @@ extension SettingsItem.ID {
     case .voiceShortcut(.twice): ("row.voice.twice", "mic")
     case .voiceShortcut(.single): ("row.voice.single", "waveform")
     case .reset: ("row.reset", "arrow.counterclockwise")
+    case .labsSuggestions: ("row.labs.suggestions", "flask")
+    case .labsStatus: ("row.labs.status", "dot.radiowaves.left.and.right")
+    case .labsCounts: ("row.labs.counts", "chart.bar")
+    case .labsKeepsWords: ("row.labs.keepsWords", "square.and.pencil")
+    case .labsFile: ("row.labs.file", "doc.text")
     }
   }
 }

@@ -161,7 +161,7 @@ let onlyHere: [OnlyHere] = [
     ],
     files: [
       "AccessibilityText.swift", "AppDelegate.swift", "CompatibilityController.swift",
-      "FocusedElement.swift", "KeyboardFocus.swift",
+      "FocusedElement.swift", "KeyboardFocus.swift", "SuggestionReader.swift",
     ],
     instead: "Ask through FocusedElement. It limits how long a slow app can hold up the keyboard."),
   OnlyHere(
@@ -215,7 +215,7 @@ let onlyHere: [OnlyHere] = [
   OnlyHere(
     names: ["UserDefaults", "CFPreferencesSetAppValue", "AppStorage", "SceneStorage"],
     files: [
-      "AIFloatingWindows.swift", "LocalModels.swift", "PermissionSetup.swift",
+      "AIFloatingWindows.swift", "LabsRecord.swift", "LocalModels.swift", "PermissionSetup.swift",
       "PersonalGlossary.swift", "Preferences.swift", "SettingsModel.swift", "Tutorial.swift",
       "UsageCount.swift", "VoicePreferences.swift", "VoiceStatusPanel.swift",
     ],
@@ -298,7 +298,7 @@ let textOnlyHere: [(pattern: String, files: Set<String>, instead: String)] = [
 /// Floating surfaces are English only, as Earth decided. Settings, menu and notices are bilingual.
 let floating: Set = [
   "AIFloatingWindows.swift", "LiquidGlassStyle.swift", "QuickActionsWindow.swift",
-  "QuickInput.swift",
+  "QuickInput.swift", "SuggestionLine.swift",
 ]
 /// Files that hold English on purpose: floating surfaces, instructions for a model, diagnostics,
 /// model names and search words. A whole English sentence anywhere else misses its Thai half.
