@@ -125,6 +125,23 @@ import Testing
   try await waitForQuickInput { draft.isKeyWindow }
 }
 
+/// The user went back into the empty draft while Translate was still reading the selection.
+@Test @MainActor func aLateLanguageChooserLeavesADraftInUseAlone() async throws {
+  launchTestApp()
+  let panel = makeTestPanel()
+  let quick = QuickActionsWindow(
+    model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: panel)
+  defer { quick.hide() }
+  var modes: [InputMonitor.QuickMode?] = []
+  quick.onModeChange = { modes.append($0) }
+  let anchor = try topCenterTestAnchor()
+  quick.show(preferred: .quickActions, selection: nil, anchor: anchor)
+  try await waitForQuickInput { panel.isKeyWindow }
+  let shown = quick.show(
+    preferred: .translation, selection: .init(text: "12345", writable: nil), anchor: anchor)
+  #expect(!shown && !quick.isMenu && panel.isKeyWindow && modes.last == .editor)
+}
+
 /// Selecting text to copy it needs the keyboard, a button does not. A click on a real text view
 /// would run an event loop inside the test, and its end also ends the test process.
 @Test @MainActor func aClickTakesTheKeyboardOnlyWhereItIsNeeded() async throws {

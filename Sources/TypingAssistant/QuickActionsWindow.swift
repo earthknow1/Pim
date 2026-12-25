@@ -442,7 +442,8 @@ extension View {
       focusDraft()
       return true
     }
-    guard !hasDraft else { return false }
+    // A late language chooser must not replace an empty draft that the user went back into.
+    guard !hasDraft, selection == nil || !panel.isKeyWindow else { return false }
     guard
       let anchor = anchor
         ?? AIResultAnchor.capture(
