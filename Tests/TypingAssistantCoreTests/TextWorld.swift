@@ -1399,8 +1399,8 @@ extension TextWorld {
       change.isRetype = command.retyped
       if command.status == .unverified { change.verified = false }
       lastChange = change
-      if command.status == .stale, command.wrote, !unsure {
-        // Written down in `undoIsDoneWhenTheCaretComesAfterTheText`.
+      if command.status == .stale, command.wrote, !unsure, !change.undone {
+        // Another app came forward or a key arrived after the write.
         known("a command calls itself cancelled after it has written", command)
       } else if let status = command.status, !unsure,
         ![.replaced, .undone, .unverified].contains(status), field?.habits.reply != .deniesAndWrites

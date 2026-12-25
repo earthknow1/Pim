@@ -198,6 +198,12 @@ public struct TextSnapshot: Sendable {
     step = .settled
   }
 
+  /// The notice of the place where the caret stands now can come after this request.
+  func requestCaret(_ selection: NSRange, from context: TextContext) {
+    if !moved { current = context }
+    step = .select(selection)
+  }
+
   var began = false
 
   func beginWrite(_ result: NSRange, caret: CaretTarget) {
@@ -651,7 +657,7 @@ extension TextAccess {
       if case .bestEffort(let selection) = caret, after.selection != selection,
         after.selection == end || after.selection == range
       {
-        restore?.step = .select(selection)
+        restore?.requestCaret(selection, from: after)
         if select(selection, from: after) {
           restoringFrom = after.selection
           return .restoringCaret(verified)
@@ -1007,7 +1013,16 @@ extension TextAccess {
     guard let context = typingContext(), context.origin == origin,
       let next = capture?.following(context, ahead: ahead)
     else {
-      if !missedLayoutRead { contextChanged() }
+      if !hasSubmittedLayout, let restoreSelection, restoreSelection.began,
+        !restoreSelection.moved, field.context?.origin == origin
+      {
+        // Pim's own write moves the caret away from the Typing run. That ends the run and not the
+        // command, or Undo would leave the keyboard language behind.
+        endCapture()
+        candidate = nil
+      } else if !missedLayoutRead {
+        contextChanged()
+      }
       return
     }
     capture = next
