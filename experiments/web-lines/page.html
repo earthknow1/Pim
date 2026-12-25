@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>pim-web-lines</title>
+<style>
+  body { margin: 24px; font: 18px/30px sans-serif }
+  .field { width: 640px; min-height: 160px; border: 1px solid; white-space: normal }
+  textarea.field { height: 160px; font: inherit }
+  input.field { min-height: 0; height: 34px; font: inherit }
+  iframe { width: 720px; height: 300px; border: 1px solid }
+  .hint::before { content: "Message the team"; color: gray; float: left; height: 0; pointer-events: none }
+</style>
+<script>
+  // The page holds no text of its own, so an editor is the first text of the document.
+  let r = null, model = null, redraw = 0;
+  const doc = () => r.ownerDocument, view = () => doc().defaultView;
+  const css = document.currentScript.previousElementSibling.textContent;
+
+  function clear() {
+    clearInterval(redraw); model = null; document.body.replaceChildren();
+  }
+  // kind: rich, area, input, frame (a rich field that is alone in a frame).
+  function put(html, kind = "rich", after = "") {
+    clear();
+    let body = document.body;
+    if (kind === "frame") {
+      const frame = document.createElement("iframe");
+      const title = document.createElement("p");
+      title.textContent = "Compose"; body.append(title, frame);
+      frame.contentDocument.head.innerHTML = "<style>" + css + "</style>";
+      body = frame.contentDocument.body; frame.contentWindow.focus();
+    }
+    const tag = { area: "textarea", input: "input" }[kind] ?? "div";
+    r = body.ownerDocument.createElement(tag);
+    r.className = "field"; r.spellcheck = false; r.setAttribute("aria-label", "Field");
+    if (tag === "div") { r.contentEditable = "true"; r.innerHTML = html } else r.value = html;
+    body.append(r);
+    if (after) body.insertAdjacentHTML("beforeend", after);
+    r.focus();
+  }
+  // An editor with a model of its own. It can redraw its lines while Pim works.
+  function mount(kind, lines, every = 0) {
+    clear();
+    const host = document.createElement("div");
+    document.body.append(host);
+    model = editors[kind](host, lines);
+    r = model.element; r.classList.add("field");
+    if (every) redraw = setInterval(model.redraw, every);
+    model.focus();
+  }
+  // A path is a list of child numbers from the field. The place is "start", "end" or a number.
+  function place(path, at) {
+    let node = r;
+    for (const i of path) node = node.childNodes[i];
+    if (typeof at === "number") return [node, at];
+    const deeper = n => at === "start" ? n.firstChild : n.lastChild;
+    while (deeper(node) && node.nodeType !== 3) node = deeper(node);
+    if (node.nodeType === 3) return [node, at === "start" ? 0 : node.length];
+    // A <br> and a picture hold no caret. It stands in front of the one, behind the other.
+    const index = [...node.parentNode.childNodes].indexOf(node);
+    const isEmpty = node.nodeName === "BR" || at === "start";
+    return node === r || node.nodeName === "P" || node.nodeName === "DIV"
+      ? [node, 0] : [node.parentNode, index + (isEmpty ? 0 : 1)];
+  }
+  function caret(path, at) { getSelectionOf().collapse(...place(path, at)) }
+  function select(path, at, toPath, toAt) {
+    getSelectionOf().setBaseAndExtent(...place(path, at), ...place(toPath, toAt));
+  }
+  const getSelectionOf = () => view().getSelection();
+  function chars(from, to = from) { r.setSelectionRange(from, to) }
+  function modelCaret(line) { model.caret(line) }
+  // Where a click hits this line, from the upper left corner of the field.
+  function spot(path) {
+    let node = r;
+    for (const i of path) node = node.childNodes[i];
+    const box = (node.nodeType === 3 ? node.parentNode : node).getBoundingClientRect();
+    const field = r.getBoundingClientRect();
+    return [box.left - field.left + 20, box.top - field.top + Math.min(box.height, 30) / 2];
+  }
+  function where(node, offset) {
+    const path = [];
+    while (node && node !== r) { path.unshift([...node.parentNode.childNodes].indexOf(node)); node = node.parentNode }
+    return node ? [path, offset] : null;
+  }
+  function state() {
+    const isValue = r.value !== undefined;
+    const s = getSelectionOf();
+    return {
+      html: isValue ? null : r.innerHTML,
+      text: isValue ? r.value : model ? model.text() : null,
+      selection: isValue ? [r.selectionStart, r.selectionEnd]
+        : [where(s.anchorNode, s.anchorOffset), where(s.focusNode, s.focusOffset)],
+      focus: document.hasFocus() && doc().activeElement === r,
+    };
+  }
+  // Takes one command after the other from the program that runs the test.
+  async function work() {
+    for (;;) {
+      try {
+        const next = await fetch("/next", { cache: "no-store" });
+        if (next.status !== 200) continue;
+        const { id, code } = await next.json();
+        const answer = { id };
+        try { answer.value = (0, eval)(code) ?? null } catch (error) { answer.error = String(error) }
+        await fetch("/answer", { method: "POST", body: JSON.stringify(answer) });
+      } catch { await new Promise(done => setTimeout(done, 200)) }
+    }
+  }
+  addEventListener("load", work);
+</script>
+<script src="editors.js"></script>
+<body></body>
+</html>

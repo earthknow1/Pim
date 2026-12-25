@@ -1,0 +1,20 @@
+{
+  "name": "web-lines-experiment",
+  "private": true,
+  "description": "An experiment beside Pim. The app does not use any of it.",
+  "scripts": {
+    "build": "esbuild editors.mjs --bundle --outfile=editors.js --log-level=warning"
+  },
+  "devDependencies": {
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "electron": "45.8.2",
+    "esbuild": "0.28.2",
+    "prosemirror-commands": "1.7.3",
+    "prosemirror-history": "1.5.3",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-schema-basic": "1.2.5",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-view": "1.45.0"
+  }
+}
