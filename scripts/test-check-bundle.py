@@ -26,6 +26,12 @@ class BundleTests(unittest.TestCase):
         notices = "aaa111 aaa222 bbb111 bbb222 1.2.3 ccc222\n"
         self.write(self.root, "Resources/THIRD_PARTY_NOTICES.md", notices)
         self.resource("THIRD_PARTY_NOTICES.md", notices)
+        for name in ("LICENSE", "NOTICE"):
+            self.write(self.root, name, name)
+            self.resource(name, name)
+        self.write(self.root, "Sources/TypingAssistantCore/Resources/DATA-NOTICE.md", "data")
+        self.data = "TypingAssistant_TypingAssistantCore.bundle/Contents/Resources/DATA-NOTICE.md"
+        self.resource(self.data, "data")
         self.resource("Rust-COPYRIGHT-library.html", "rust")
         self.resource("llama.cpp-LICENSE.txt", "llama")
         self.resource("MLX-LICENSE.txt", "mlx")
@@ -85,6 +91,26 @@ class BundleTests(unittest.TestCase):
         self.assert_only("THIRD_PARTY_NOTICES.md: differs")
         notices.unlink()
         self.assert_only("THIRD_PARTY_NOTICES.md: missing")
+
+    def test_rejects_a_missing_or_stale_licence_of_pim(self):
+        for name in ("LICENSE", "NOTICE"):
+            with self.subTest(name=name):
+                self.resource(name, "old")
+                self.assert_only(f"Contents/Resources/{name}: differs from {name}")
+                (self.app / "Contents/Resources" / name).unlink()
+                self.assert_only(f"Contents/Resources/{name}: missing")
+                self.resource(name, name)
+
+    def test_rejects_a_missing_or_stale_data_notice(self):
+        self.resource(self.data, "old")
+        self.assert_only("no current copy", "DATA-NOTICE.md")
+        (self.app / "Contents/Resources" / self.data).unlink()
+        self.assert_only("no current copy", "DATA-NOTICE.md")
+
+    def test_accepts_the_flat_bundle_of_the_native_build_system(self):
+        (self.app / "Contents/Resources" / self.data).unlink()
+        self.resource("TypingAssistant_TypingAssistantCore.bundle/DATA-NOTICE.md", "data")
+        self.assertEqual(self.errors(), [])
 
     def test_rejects_a_checkout_without_notices(self):
         (self.root / "Resources/THIRD_PARTY_NOTICES.md").unlink()

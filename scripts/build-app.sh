@@ -43,7 +43,7 @@ if ! xcrun vtool -show-build "$app_dir/Contents/MacOS/TypingAssistant" | awk -v 
   exit 1
 fi
 cp Resources/Info.plist "$app_dir/Contents/Info.plist"
-cp Resources/THIRD_PARTY_NOTICES.md "$app_dir/Contents/Resources/"
+cp LICENSE NOTICE Resources/THIRD_PARTY_NOTICES.md "$app_dir/Contents/Resources/"
 cp "$rust_notices" "$app_dir/Contents/Resources/Rust-COPYRIGHT-library.html"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$app_dir/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :TACommitHash string $commit" "$app_dir/Contents/Info.plist"

@@ -127,9 +127,15 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 
 - Found a problem? [Open an issue](https://github.com/earthknow1/Pim/issues/new/choose), in Thai or English. Please use made-up text, not real messages.
 - Found a security hole? Do not open an issue. Report it privately as described in [SECURITY.md](SECURITY.md).
-- Interested in the code? Read [CONTRIBUTING.md](CONTRIBUTING.md). The part that converts between keyboards is written in Rust and can be tested on Linux. Before you send code, please wait for the licence below to be chosen.
+- Interested in the code? Read [CONTRIBUTING.md](CONTRIBUTING.md). The part that converts between keyboards is written in Rust and can be tested on Linux. Code you send comes under the [licence below](#licence).
 
 ## Licence
 
-**[Not chosen yet]**
-Until one is named here, there is no licence to modify or redistribute the code.
+Pim's own code is under the [Apache License 2.0](LICENSE).
+You may use, change, share and sell it. If you pass it on, include the licence and [NOTICE](NOTICE), keep the notices in the files, and say which files you changed.
+
+The licence does not cover everything in this repository:
+
+- **Three data files.** `en_words.txt` is under CC BY-SA 4.0. The sources of `layout-thai.lm` and `layout-english.lm` were not recorded, so we cannot promise that you may reuse or share those two. To publish your own version of Pim, replace them with files made from texts you have the rights to. [Where the data comes from](Sources/TypingAssistantCore/Resources/DATA-NOTICE.md) says what we know and how to replace them.
+- **Work by others,** which keeps its own licence. It is listed in the [third-party notices](Resources/THIRD_PARTY_NOTICES.md).
+- **The name Pim and its logo.** You may say that your work is based on Pim, but give your own version its own name and icon. [Publish your own version](CONTRIBUTING.md#publish-your-own-version) lists what to change.

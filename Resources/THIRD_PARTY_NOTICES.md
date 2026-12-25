@@ -1,7 +1,8 @@
 # Third-party notices
 
 The Pim app contains or uses the works below.
-Each one stays under its own licence, and nothing here gives a licence to Pim's own code.
+Each one stays under its own licence.
+Pim's own code is under the Apache License 2.0, see `LICENSE` and `NOTICE`.
 The English word list and the two letter models are data, and `DATA-NOTICE.md` says what is known about where they come from.
 
 ## Checked versions
@@ -21,6 +22,7 @@ Read the licences of the new version before changing this table.
 
 | File | Covers |
 | --- | --- |
+| `LICENSE` and `NOTICE` | Pim's own code |
 | `llama.cpp-LICENSE.txt` | llama.cpp and ggml |
 | `llama.cpp-jsonhpp-LICENSE.txt` | the JSON library in the llama.cpp source, which Pim's helper does not use |
 | `MLX-LICENSE.txt` | MLX, only in the build for Apple silicon |

@@ -2,7 +2,8 @@
 
 Issues and pull requests can be in Thai or English. เขียนเป็นภาษาไทยหรืออังกฤษก็ได้
 
-> **Please hold code until there is a licence.** None has been chosen yet, so there are no agreed terms for using what you send. Bug reports and ideas are welcome now, and so is describing a fix in words in an issue. You can already build Pim and run its tests with the steps below. This note goes away when the README names a licence.
+Pim's own code is under the [Apache License 2.0](LICENSE). Unless you say otherwise, code and documents you send for Pim come in under the same licence, as its section 5 describes. Changes to the word list `en_words.txt` come in under its own licence, CC BY-SA 4.0.
+Send only what you wrote yourself or have the right to pass on. If any code, text or data comes from somewhere else, name its source and licence in the pull request. The README lists [what the licence does not cover](README.en.md#licence).
 
 For a new feature or a large change, open an issue first, so that nobody builds something that will not be merged.
 
@@ -151,6 +152,15 @@ Pim sees what people type, so these are not negotiable:
 
 The code still uses the app's former name, `TypingAssistant`.
 Words with a fixed meaning in this project are listed in [GLOSSARY.md](GLOSSARY.md), and the reasons behind larger decisions are in [docs/adr/](docs/adr/). Both are in Thai.
+
+## Publish your own version
+
+The [README](README.en.md#licence) says what you may do with the code. Before you publish a changed Pim under your own name:
+
+- Change the name and the icon. Start with `Resources/Info.plist`, `Resources/Pim.svg`, `scripts/generate-icon.swift` and `Sources/TypingAssistant/Settings/PimWordmark.swift`.
+- Change the identifier `dev.earthknow.TypingAssistant` everywhere in `Resources/`, `Sources/` and `scripts/`. Otherwise your app and Pim share their settings.
+- Replace the two `.lm` files, as [DATA-NOTICE.md](Sources/TypingAssistantCore/Resources/DATA-NOTICE.md) describes. The old ones stay in the Git history of a fork.
+- Keep `LICENSE`, `NOTICE` and the notices of the works that are still in your app.
 
 ## Security problems
 
