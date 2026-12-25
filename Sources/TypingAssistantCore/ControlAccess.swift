@@ -1,0 +1,68 @@
+import ApplicationServices
+import os
+
+/// How much of the Mac macOS lets Pim read and control.
+public enum ControlAccess: Equatable, Sendable {
+  case missing
+  /// From macOS 27.3 a person can allow Pim for single apps. Its event tap then hears no keys.
+  case someApps
+  case allApps
+
+  @TaskLocal public static var check = ControlAccessCheck.system
+
+  /// Asks macOS each time. Apple calls the answer advisory and says that it can change at any time.
+  public static var current: Self { check.answer }
+  public static var isFull: Bool { current == .allApps }
+}
+
+public struct ControlAccessCheck: Sendable {
+  private let trusted: @Sendable () -> Bool
+  private let trustedForAllApps: (@Sendable () -> Bool)?
+  private let mayPostEvents: @Sendable () -> Bool
+  private let hasSaidYes = OSAllocatedUnfairLock(initialState: false)
+
+  /// `trustedForAllApps` is nil where macOS has no such question.
+  public init(
+    trusted: @escaping @Sendable () -> Bool,
+    trustedForAllApps: (@Sendable () -> Bool)?,
+    mayPostEvents: @escaping @Sendable () -> Bool
+  ) {
+    self.trusted = trusted
+    self.trustedForAllApps = trustedForAllApps
+    self.mayPostEvents = mayPostEvents
+  }
+
+  public var answer: ControlAccess {
+    guard trusted() else { return .missing }
+    guard let trustedForAllApps else { return .allApps }
+    if trustedForAllApps() {
+      hasSaidYes.withLock { $0 = true }
+      return .allApps
+    }
+    // Only access to all apps lets Pim post keys anywhere. If macOS allows that while the new
+    // question has never said yes, do not let the new question alone switch Pim off.
+    if !hasSaidYes.withLock({ $0 }), mayPostEvents() { return .allApps }
+    return .someApps
+  }
+
+  static let system = ControlAccessCheck(
+    trusted: { AXIsProcessTrusted() }, trustedForAllApps: allAppsQuestion(),
+    mayPostEvents: { CGPreflightPostEventAccess() })
+
+  static func allAppsQuestion(
+    constant: (String) -> String? = constant
+  ) -> (@Sendable () -> Bool)? {
+    guard let target = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+      let allApps = constant("kAXTrustedCheckTargetAllApplications")
+    else { return nil }
+    nonisolated(unsafe) let options = [target: allApps] as CFDictionary
+    return { AXIsProcessTrustedWithOptions(options) }
+  }
+
+  /// Looked up by name, so that Pim builds with an SDK from before macOS 27.3 and runs on older
+  /// systems.
+  static func constant(_ name: String) -> String? {
+    let everyLoadedImage = UnsafeMutableRawPointer(bitPattern: -2)
+    return dlsym(everyLoadedImage, name)?.load(as: AnyObject?.self) as? String
+  }
+}

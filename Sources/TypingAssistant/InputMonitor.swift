@@ -510,10 +510,11 @@ import os
     return started
   }
 
-  /// Asks the window server, which knows about a revoke while `AXIsProcessTrusted` can still say
-  /// yes. The probe matches no real event and is removed at once.
+  /// With access to some apps only, macOS can still create a tap, but one that hears nothing.
+  /// The window server knows about a revoke while `AXIsProcessTrusted` can still say yes.
+  /// The probe matches no real event and is removed at once.
   nonisolated static func mayRunActiveTap() -> Bool {
-    guard AXIsProcessTrusted(),
+    guard ControlAccess.isFull,
       let probe = CGEvent.tapCreate(
         tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
         eventsOfInterest: 1 << CGEventType.null.rawValue,

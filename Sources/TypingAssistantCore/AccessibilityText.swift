@@ -337,12 +337,12 @@ struct TextReplacement {
   /// Warms Electron's AX tree asynchronously before preflight without blocking the main thread.
   public func warmFocusAsync() async {
     warmedFocus = nil
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+    guard ControlAccess.isFull, !IsSecureEventInputEnabled(),
       let app = NSWorkspace.shared.frontmostApplication
     else { return }
     let pid = app.processIdentifier
     guard let element = await FocusedElement.ofAsync(pid: pid), !Task.isCancelled,
-      AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+      ControlAccess.isFull, !IsSecureEventInputEnabled(),
       NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     else { return }
     warmedFocus = (pid, element, .now)
@@ -396,7 +396,7 @@ struct TextReplacement {
   ) {
     let warm = warmedFocus
     warmedFocus = nil
-    guard AXIsProcessTrusted() else { return (false, nil, false) }
+    guard ControlAccess.isFull else { return (false, nil, false) }
     guard !IsSecureEventInputEnabled() else { return (true, nil, false) }
     guard let app = NSWorkspace.shared.frontmostApplication else { return (false, nil, false) }
     let recent = warm.flatMap { cache in
@@ -516,7 +516,7 @@ struct TextReplacement {
     guard case .editable(let field, let selection) = probed else {
       let secure: Bool = if case .secure = probed { true } else { false }
       let sameUnprotectedApp =
-        AXIsProcessTrusted() && !IsSecureEventInputEnabled()
+        ControlAccess.isFull && !IsSecureEventInputEnabled()
         && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && !secure
       if Self.shouldForgetFocus(sameUnprotectedApp: sameUnprotectedApp) {
         // A synchronous focus notification would cancel the command before it can fall back.
@@ -577,7 +577,7 @@ struct TextReplacement {
   }
 
   package var focusedWindowFrame: CGRect? {
-    guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication else {
+    guard ControlAccess.isFull, let app = NSWorkspace.shared.frontmostApplication else {
       return nil
     }
     let application = AXUIElementCreateApplication(app.processIdentifier)
@@ -708,7 +708,7 @@ struct TextReplacement {
     includeText: Bool = false, matching original: DragSelection? = nil,
     dragEndpoints: (CGPoint, CGPoint)? = nil
   ) -> AISelectionAccess {
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+    guard ControlAccess.isFull, !IsSecureEventInputEnabled(),
       let app = NSWorkspace.shared.frontmostApplication
     else { return .init() }
     let pid = app.processIdentifier
@@ -1120,7 +1120,7 @@ struct TextReplacement {
   }
 
   private func probe() -> Probe {
-    guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication != nil else {
+    guard ControlAccess.isFull, NSWorkspace.shared.frontmostApplication != nil else {
       return .none
     }
     guard !IsSecureEventInputEnabled() else { return .secure }
@@ -1144,7 +1144,7 @@ struct TextReplacement {
   private func textField(
     prefetched: (NSRunningApplication, AXUIElement)? = nil, includingCount: Bool = false
   ) -> Field? {
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+    guard ControlAccess.isFull, !IsSecureEventInputEnabled(),
       let app = prefetched?.0 ?? NSWorkspace.shared.frontmostApplication,
       let target = prefetched?.1 ?? FocusedElement.of(pid: app.processIdentifier)
     else { return nil }
@@ -1233,7 +1233,7 @@ struct TextReplacement {
   }
 
   public func holds(_ snapshot: TextSnapshot) -> Bool {
-    guard AXIsProcessTrusted(), let element = element(in: snapshot.context.origin) else {
+    guard ControlAccess.isFull, let element = element(in: snapshot.context.origin) else {
       return false
     }
     let (status, subrole) = element.attribute(kAXSubroleAttribute)

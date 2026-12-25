@@ -504,7 +504,8 @@ struct SettingsView: View {
       }
     case .permission:
       permissionControls(
-        id: "permission", granted: model.trusted, requestTitle: S.openPermission.s,
+        id: "permission", granted: model.trusted, someApps: model.access == .someApps,
+        requestTitle: S.openPermission.s,
         manageLabel: Localized("จัดการสิทธิ์การช่วยการเข้าถึง", "Manage Accessibility permission").s,
         action: model.openPermission)
     case .screenPermission:
@@ -703,10 +704,11 @@ struct SettingsView: View {
   }
 
   private func permissionControls(
-    id: String, granted: Bool, requestTitle: String, manageLabel: String,
+    id: String, granted: Bool, someApps: Bool = false, requestTitle: String, manageLabel: String,
     action: @escaping @MainActor () -> Void
   ) -> some View {
-    let status = granted ? S.permissionGranted.s : S.permissionMissing.s
+    let status =
+      granted ? S.permissionGranted.s : someApps ? S.permissionSomeApps.s : S.permissionMissing.s
     let color: Color = granted ? .green : .orange
     return HStack(spacing: SettingsStyle.controlGap) {
       HStack(spacing: SettingsStyle.detailGap) {
@@ -730,13 +732,15 @@ struct SettingsView: View {
     if status != .granted {
       HStack(spacing: SettingsStyle.controlGap) {
         switch status {
-        case .missing:
+        case .missing, .someApps:
           Text(
-            Localized(
-              "เปิดใช้ Pim ในการตั้งค่าระบบ แล้วกลับมาที่นี่",
-              "Turn on Pim in System Settings, then return here."
-            ).s
-          ).settingsDetail()
+            status == .someApps
+              ? S.someAppsOnly.s
+              : Localized(
+                "เปิดใช้ Pim ในการตั้งค่าระบบ แล้วกลับมาที่นี่",
+                "Turn on Pim in System Settings, then return here."
+              ).s
+          ).settingsDetail().accessibilityIdentifier("permission.steps")
           if model.awaitingPermission {
             Spacer(minLength: 0)
             Button(S.recheckPermission.s, action: model.recheck)

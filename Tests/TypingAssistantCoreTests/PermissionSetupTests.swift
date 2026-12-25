@@ -13,7 +13,7 @@ import Testing
   var trusted = false
   var running = false
   var screen = false
-  model.readAccess = { trusted }
+  model.readAccess = { trusted ? .allApps : .missing }
   model.inputStatus = { (running, false) }
   model.readScreenAccess = { screen }
   model.openSystemSettings = { Issue.record("Unexpected Accessibility settings") }
@@ -68,7 +68,7 @@ import Testing
     var screen = false
     var requests = 0
     var opens = 0
-    model.readAccess = { trusted }
+    model.readAccess = { trusted ? .allApps : .missing }
     model.readScreenAccess = { screen }
     model.openSystemSettings = { opens += 1 }
     model.openScreenSettings = { opens += 1 }

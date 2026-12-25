@@ -4,7 +4,7 @@ import Carbon
 import TypingAssistantCore
 
 @MainActor struct ReplacementEnvironment {
-  var processTrusted: () -> Bool = { AXIsProcessTrusted() }
+  var processTrusted: () -> Bool = { ControlAccess.isFull }
   var secureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
   var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
   var focusedElement: (pid_t) -> AXUIElement? = { FocusedElement.of(pid: $0) }

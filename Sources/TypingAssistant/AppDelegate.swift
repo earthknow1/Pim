@@ -15,17 +15,18 @@ import notify
   mutating func retryOnNextPoll() { wasTrusted = false }
 
   mutating func enable(
-    _ input: InputMonitor, on trigger: Trigger, trusted: @autoclosure () -> Bool,
+    _ input: InputMonitor, on trigger: Trigger, access: @autoclosure () -> ControlAccess,
     running: @autoclosure () -> Bool, bundle: @autoclosure () -> String?, start: () -> Bool,
     stop: () -> Void
   ) -> String? {
     if trigger == .poll {
       let previous = wasTrusted
-      wasTrusted = trusted()
+      let access = access()
+      wasTrusted = access == .allApps
       let runs = running()
       if !wasTrusted, runs {
         stop()
-        return S.needsAccessibility.s
+        return S.accessProblem(access)
       }
       // Time without permission or on pause must not use up the one new start.
       let expected = previous && wasTrusted && !input.paused
@@ -40,11 +41,13 @@ import notify
 
     let bundle = bundle()
     input.activateApp(enabled: Preferences.assistantEnabled(in: bundle), bundle: bundle)
-    wasTrusted = trusted()
-    guard wasTrusted else { return S.needsAccessibility.s }
+    let before = access()
+    wasTrusted = before == .allApps
+    guard wasTrusted else { return S.accessProblem(before) }
     guard running() || start() else {
-      wasTrusted = trusted()
-      return wasTrusted ? S.stopped.s : S.needsAccessibility.s
+      let after = access()
+      wasTrusted = after == .allApps
+      return wasTrusted ? S.stopped.s : S.accessProblem(after)
     }
     if trigger == .request && input.paused { input.paused = false }
     return S.ready.s
@@ -674,7 +677,7 @@ import notify
 
   private var inactiveState: MenuBarIndicator? {
     MenuBarIndicator.inactive(
-      trusted: AXIsProcessTrusted(), running: input.isRunning, paused: input.paused,
+      access: ControlAccess.current, running: input.isRunning, paused: input.paused,
       enabled: !input.suspended)
   }
 
@@ -683,7 +686,7 @@ import notify
     let inactive = inactiveState
     pauseItem.title =
       switch inactive {
-      case .needsAccessibility: S.openPermissionMenu.s
+      case .needsAccessibility, .someAppsOnly: S.openPermissionMenu.s
       case .stopped: S.retry.s
       case .paused: S.resume.s
       default: S.pause.s
@@ -757,7 +760,7 @@ import notify
 
   private func canCaptureScreenshot(_ action: ShortcutAction) -> Bool {
     guard input.isRunning, !input.suspended, ownAppIsFrontmost == false,
-      AXIsProcessTrusted(), Preferences.commandEnabled(action),
+      ControlAccess.isFull, Preferences.commandEnabled(action),
       let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
       bundle == input.activeBundle, Preferences.assistantEnabled(in: bundle),
       !IsSecureEventInputEnabled()
@@ -767,7 +770,7 @@ import notify
 
   private var canDictate: Bool {
     input.isRunning && !input.suspended && ownAppIsFrontmost == false
-      && !IsSecureEventInputEnabled() && AXIsProcessTrusted()
+      && !IsSecureEventInputEnabled() && ControlAccess.isFull
       && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == input.activeBundle
   }
 
@@ -1072,7 +1075,7 @@ import notify
   @discardableResult private func enable(on trigger: InputRecovery.Trigger = .request) -> String {
     guard
       let status = recovery.enable(
-        input, on: trigger, trusted: AXIsProcessTrusted(), running: input.isRunning,
+        input, on: trigger, access: ControlAccess.current, running: input.isRunning,
         bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, start: input.start,
         stop: stopInput)
     else { return "" }
@@ -1104,7 +1107,7 @@ import notify
     let pid = ProcessInfo.processInfo.processIdentifier
     let build = info["CFBundleVersion"] as? String ?? "-"
     let commit = info["TACommitHash"] as? String ?? "-"
-    let trusted = AXIsProcessTrusted()
+    let trusted = ControlAccess.isFull
     let eventTap = input.isRunning
     DiagnosticEvent(stage: .lifecycle, accessibility: trusted, eventTap: eventTap).record()
     lifecycle.notice(
@@ -1300,7 +1303,7 @@ import notify
 
   @objc private func togglePause() {
     voice.interrupt()
-    guard AXIsProcessTrusted() else {
+    guard ControlAccess.isFull else {
       settingsWindow.model.openPermission()
       return
     }

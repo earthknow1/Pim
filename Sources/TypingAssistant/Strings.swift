@@ -26,6 +26,14 @@ enum S {
   static let needsAccessibility = Localized(
     "เปิดสิทธิ์การช่วยการเข้าถึงให้ Pim ในการตั้งค่าระบบ เพื่อใช้ปุ่มลัดและแก้ข้อความ",
     "Allow Accessibility for Pim in System Settings to use shortcuts and edit text.")
+  /// Only macOS 27.3 and later can give access to single apps, so this uses its button names.
+  static let someAppsOnly = Localized(
+    "อนุญาต Pim ไว้แค่บางแอป ปุ่มลัดจึงใช้ไม่ได้ ในการตั้งค่าระบบ ให้ลบ Pim ด้วยปุ่ม − แล้วเพิ่มใหม่ โดยเลือก Override System Protections",
+    "Pim is allowed for some apps only, so shortcuts won’t work. In System Settings, remove Pim with −, then add it again and choose Override System Protections."
+  )
+  @MainActor static func accessProblem(_ access: ControlAccess) -> String {
+    access == .someApps ? someAppsOnly.s : needsAccessibility.s
+  }
   static let pause = Localized("พัก Pim", "Pause Pim")
   static let resume = Localized("ใช้ Pim ต่อ", "Resume Pim")
   static let openPermissionMenu = Localized(
@@ -229,6 +237,7 @@ enum S {
   static let permissionGranted = Localized("อนุญาตแล้ว", "Granted")
   static let permissionMissing = Localized(
     "ยังไม่ได้อนุญาต", "Not granted")
+  static let permissionSomeApps = Localized("แค่บางแอป", "Some apps only")
 
   // Shortcuts page
   static let shortcutInstruction = Localized(

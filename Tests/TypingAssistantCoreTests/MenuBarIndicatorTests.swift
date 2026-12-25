@@ -10,13 +10,20 @@ import TypingAssistantCore
   #expect(I(field: .none) == .noField)
   #expect(I(field: .unsupported) == .unsupported)
   #expect(I(field: .secure) == .secure)
-  #expect(I.inactive(trusted: true, running: true, paused: false, enabled: true) == nil)
-  #expect(I.inactive(trusted: true, running: true, paused: false, enabled: false) == .disabledInApp)
-  #expect(I.inactive(trusted: true, running: true, paused: true, enabled: false) == .paused)
-  #expect(I.inactive(trusted: true, running: false, paused: true, enabled: true) == .paused)
-  #expect(I.inactive(trusted: true, running: false, paused: false, enabled: true) == .stopped)
+  #expect(I.inactive(access: .allApps, running: true, paused: false, enabled: true) == nil)
   #expect(
-    I.inactive(trusted: false, running: false, paused: true, enabled: false) == .needsAccessibility)
+    I.inactive(access: .allApps, running: true, paused: false, enabled: false) == .disabledInApp)
+  #expect(I.inactive(access: .allApps, running: true, paused: true, enabled: false) == .paused)
+  #expect(I.inactive(access: .allApps, running: false, paused: true, enabled: true) == .paused)
+  #expect(I.inactive(access: .allApps, running: false, paused: false, enabled: true) == .stopped)
+  #expect(
+    I.inactive(access: .missing, running: false, paused: true, enabled: false)
+      == .needsAccessibility)
+  // A tap can count as running although it hears nothing.
+  #expect(
+    I.inactive(access: .someApps, running: true, paused: false, enabled: true) == .someAppsOnly)
+  #expect(
+    I.inactive(access: .someApps, running: false, paused: true, enabled: false) == .someAppsOnly)
 }
 
 @Test func secureInputOverridesCachedFieldDuringCooldown() {
@@ -89,6 +96,7 @@ import TypingAssistantCore
   for (state, name) in [
     (MenuBarIndicator.editable, "green"), (.noField, "gray"), (.secure, "red"),
     (.paused, "paused"), (.disabledInApp, "disabled"), (.needsAccessibility, "permission"),
+    (.someAppsOnly, "some-apps"),
     (.unsupported, "unsupported"), (.stopped, "stopped"),
   ] {
     for dark in [false, true] {
@@ -116,7 +124,7 @@ import TypingAssistantCore
       case .editable: #expect(dot.greenComponent > dot.redComponent + 0.5)
       case .noField, .unsupported, .disabledInApp:
         #expect(abs(dot.greenComponent - dot.redComponent) < 0.05)
-      case .secure, .stopped, .needsAccessibility:
+      case .secure, .stopped, .needsAccessibility, .someAppsOnly:
         #expect(dot.redComponent > dot.greenComponent + 0.5)
       }
       if let directory {
@@ -265,7 +273,7 @@ import TypingAssistantCore
       input.paused = paused
       let state = try #require(
         MenuBarIndicator.inactive(
-          trusted: AXIsProcessTrusted(), running: false, paused: paused, enabled: !paused))
+          access: ControlAccess.current, running: false, paused: paused, enabled: !paused))
       delegate.menuWillOpen(menu)
       let shown = try #require(menu.items.first?.attributedTitle?.string)
       #expect(shown.replacing("\n", with: "") == MenuBarIcon.field(state).tooltip)

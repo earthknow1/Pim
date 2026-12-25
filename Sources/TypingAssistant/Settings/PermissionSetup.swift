@@ -33,7 +33,7 @@ extension SettingsStyle {
     let first = firstLaunch(defaults: defaults)
     if first { defaults.set(true, forKey: firstLaunchKey) }
     if requestedSettings { return .settings }
-    if !model.readAccess() { return first ? .setup : .settings }
+    if model.readAccess() != .allApps { return first ? .setup : .settings }
     return model.inputStatus().running ? .background : .settings
   }
 
