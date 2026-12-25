@@ -345,11 +345,14 @@ func voiceOverHearsTheWordTheResultAndTheKeys(language: AppLanguage) {
 }
 
 /// These need a real window, so they run on an isolated Mac only.
+/// They never ask macOS to put the test process in front. It has no event loop to read the answer,
+/// and until then none of its windows gets the keyboard, also in the tests that follow.
 @Test @MainActor func theFirstRunWorksWithTheKeyboardAlone() async throws {
   launchTestApp()
   let restore = overrideSettingsAppearance(.english, mode: .apple)
   defer { restore() }
   let tutorial = Tutorial(ai: AIService())
+  tutorial.activate = {}
   var ended = 0
   tutorial.show(firstRun: true) { ended += 1 }
   let window = try #require(tutorial.window)
@@ -391,6 +394,7 @@ func voiceOverHearsTheWordTheResultAndTheKeys(language: AppLanguage) {
 @Test @MainActor func settingsOrQuittingEndThePracticeWithoutAskingForThePermission() {
   launchTestApp()
   let tutorial = Tutorial(ai: AIService())
+  tutorial.activate = {}
   tutorial.show(firstRun: true) { Issue.record("The permission window must not open") }
   #expect(tutorial.dismiss() && tutorial.window == nil)
   tutorial.show()
@@ -406,6 +410,7 @@ func voiceOverHearsTheWordTheResultAndTheKeys(language: AppLanguage) {
   settings.model.readScreenAccess = { false }
   settings.model.requestAccess = {}
   settings.model.openSystemSettings = {}
+  settings.permissionSetup.activate = {}
   settings.permissionSetup.show(firstRun: true)
   let window = try #require(settings.permissionSetup.window)
   settings.model.openPermission()

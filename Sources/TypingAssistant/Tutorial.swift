@@ -206,6 +206,7 @@ enum TutorialStyle {
 
   private(set) var window: NSWindow?
   private var onEnd: (() -> Void)?
+  var activate: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
 
   /// `onEnd` runs once, however the person leaves the practice of the first run.
   func show(firstRun: Bool = false, onEnd: (() -> Void)? = nil) {
@@ -218,7 +219,7 @@ enum TutorialStyle {
       self.window = window
       self.onEnd = onEnd
     }
-    NSApp.activate(ignoringOtherApps: true)
+    activate()
     window?.makeKeyAndOrderFront(nil)
   }
 
