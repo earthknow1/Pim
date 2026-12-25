@@ -1498,7 +1498,7 @@ func aTerminalKeepsItsEmptyPrompt(prompt: String) async {
   // Only the end of the word was typed since the last click. The whole word is still meant.
   ("pim% l;ylfu", "pim% สวัสดี", "fu"),
 ]) @MainActor
-func aTerminalStillConvertsEnglishText(line: String, result: String, typed: Bool) async {
+func aTerminalStillConvertsEnglishText(line: String, result: String, typed: String) async {
   let h = SessionHarness(line)
   defer { h.close() }
   h.useWritableTerminal()
@@ -2609,6 +2609,165 @@ private func layoutBindsFallbackToTheFirstContext(selected: Bool, read: InitialR
   #expect(h.statuses.last == (allowed ? CommandStatus.replaced : .stale).message)
   await h.perform(.undo)
   #expect(h.statuses.last == (allowed ? CommandStatus.undone : .noUndo).message)
+}
+
+/// What can happen while Pim asks macOS where the keyboard is.
+private enum DuringTheQuestion: CaseIterable {
+  /// The app handles these after Pim has stopped.
+  case arrow, letter
+  /// The app handled the click already.
+  case click
+  /// The second one is gone again before Pim puts the caret back.
+  case panel, briefPanel
+}
+
+private enum WriteWay: CaseIterable {
+  case range, selectedText, keys, arrowKeys
+}
+
+private enum Rewriting: CaseIterable {
+  case layout, repeatedUndo, redo, undo
+}
+
+extension SessionHarness {
+  fileprivate func use(_ way: WriteWay) {
+    switch way {
+    case .range, .selectedText:
+      field.usesSelectedText = way == .selectedText
+      field.axWrite = { [unowned field] in field.view.insertText($1, replacementRange: $0) }
+    case .keys, .arrowKeys:
+      field.rejectsSelect = way == .arrowKeys
+      field.useKeyboardTransport()
+    }
+  }
+
+  /// Real events through the real queue, as the app wires them.
+  fileprivate func connect() -> InputMonitor {
+    let input = InputMonitor(
+      secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
+      keyboardID: { KeyboardLayout.english.rawValue })
+    input.trackPendingInput(for: commands)
+    input.onInvalidate = { [weak self] in self?.session.contextChanged() }
+    input.onTyping = { [weak self] in
+      self?.session.typed($0, layout: $1, mode: $2, asynchronous: true)
+    }
+    return input
+  }
+}
+
+/// Before each write, and before each ⇧← that selects the source, Pim asks where the keyboard is.
+/// Whatever comes during any of these questions, the text stays as it was and nothing stays selected.
+@Test(arguments: WriteWay.allCases, Rewriting.allCases) @MainActor
+private func nothingIsWrittenOnceThePersonMoves(way: WriteWay, rewriting: Rewriting) async throws {
+  func run(_ event: DuringTheQuestion?, at moment: Int = 0) async throws -> Int {
+    let h = SessionHarness("I said wmp")
+    defer { h.close() }
+    let input = h.connect()
+    h.use(way)
+    if rewriting != .layout { await h.perform(.layout) }
+    if rewriting == .redo { await h.perform(.layout) }
+    let (text, caret) = (h.text, h.range)
+    try #require(text == (rewriting == .layout || rewriting == .redo ? "I said wmp" : "I said ไทย"))
+    let key = try #require(
+      CGEvent(keyboardEventSource: nil, virtualKey: event == .letter ? 7 : 124, keyDown: true))
+    key.flags = []
+    let click = try #require(
+      CGEvent(
+        mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero,
+        mouseButton: .left))
+    var questions = 0
+    h.field.onKeyboardQuestion = { [unowned h] in
+      questions += 1
+      guard questions == moment else { return }
+      switch event {
+      case .arrow, .letter: #expect(input.handle(.keyDown, key) != nil)
+      case .click:
+        #expect(input.handle(.leftMouseDown, click) != nil)
+        h.range = NSRange(location: 0, length: 0)
+      case .panel, .briefPanel: h.field.keyboardIsElsewhere = true
+      case nil: break
+      }
+    }
+    h.field.afterKeyboardQuestion = { [unowned h] in
+      if event == .briefPanel { h.field.keyboardIsElsewhere = false }
+    }
+    await h.perform(rewriting == .undo ? .undo : .layout)
+    guard let event else {
+      #expect(h.text != text && h.range.length == 0)
+      return questions
+    }
+    #expect(questions >= moment && h.text == text, "\(event) at question \(moment)")
+    #expect(h.range == (event == .click ? NSRange(location: 0, length: 0) : caret))
+    #expect(h.statuses.last == CommandStatus.stale.message)
+    h.field.onKeyboardQuestion = {}
+    h.field.keyboardIsElsewhere = false
+    if event == .letter { h.field.insert("x") }
+    await drainInputQueue()
+    if rewriting == .undo || rewriting == .repeatedUndo {
+      await h.perform(.undo)
+      #expect(h.text == (event == .letter ? "I said wmpx" : "I said wmp"), "\(event)")
+    }
+    return questions
+  }
+  let questions = try await run(nil)
+  try #require(questions > 0)
+  for event in DuringTheQuestion.allCases {
+    for moment in 1...questions { _ = try await run(event, at: moment) }
+  }
+}
+
+/// A scroll moves no caret, and its momentum can last longer than any command.
+@Test(arguments: WriteWay.allCases) @MainActor
+private func aScrollDuringTheQuestionStopsNothing(way: WriteWay) async throws {
+  let h = SessionHarness("I said wmp")
+  defer { h.close() }
+  let input = h.connect()
+  input.hasActiveSessionWork = true
+  input.isWriting = { true }
+  h.use(way)
+  let wheel = try #require(
+    CGEvent(
+      scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0))
+  var scrolls = 0
+  h.field.onKeyboardQuestion = {
+    scrolls += 1
+    #expect(input.handle(.scrollWheel, wheel) != nil && input.hasPendingInput)
+  }
+  await h.perform(.layout)
+  #expect(scrolls > 0 && h.text == "I said ไทย")
+  #expect(h.statuses.last == CommandStatus.replaced.message)
+  await drainInputQueue()
+}
+
+/// ⇧⌫ and Spotlight at once: the text is out before the panel hides the field.
+@Test(arguments: WriteWay.allCases) @MainActor
+private func aPanelRightAfterTheWriteKeepsTheResult(way: WriteWay) async {
+  let h = SessionHarness("I said wmp")
+  defer { h.close() }
+  h.use(way)
+  if let write = h.field.axWrite {
+    h.field.axWrite = { [unowned h] in
+      write($0, $1)
+      h.field.keyboardIsElsewhere = true
+    }
+  } else if let post = h.field.keyboardEvents {
+    h.field.keyboardEvents = { [unowned h] event in
+      defer {
+        if event.type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 0 {
+          h.field.keyboardIsElsewhere = true
+        }
+      }
+      return post(event)
+    }
+  }
+  await h.perform(.layout)
+  #expect(h.field.keyboardIsElsewhere && h.text == "I said ไทย")
+  #expect(h.statuses.last == CommandStatus.replaced.message)
+  #expect(h.keyboard == KeyboardLayout.thai.rawValue)
+  h.field.keyboardIsElsewhere = false
+  h.use(way)
+  await h.perform(.undo)
+  #expect(h.text == "I said wmp")
 }
 
 /// The same gap before a posted key. The clipboard must not get a second try either.

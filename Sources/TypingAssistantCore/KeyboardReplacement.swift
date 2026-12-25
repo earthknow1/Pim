@@ -244,11 +244,10 @@ import AppKit
     else { return await abort() }
 
     let layout = snapshot.layoutWrite
-    var submitted = false
     var expected = selected
     var expectedCount = originalCount
     func maySubmit() -> Bool {
-      if submitted {
+      if evidence.submitted {
         if let expectedCount, field.characterCount(ifMatching: expected) != expectedCount {
           return false
         }
@@ -275,8 +274,9 @@ import AppKit
     for chunk in chunks {
       // A previous chunk's readback may have yielded to a focus or caret change.
       guard !Task.isCancelled,
-        !submitted || ((!forDictation || mayBegin(expected.selection)) && field.context == expected)
-      else { return submitted ? .unverified : await abort() }
+        !evidence.submitted
+          || ((!forDictation || mayBegin(expected.selection)) && field.context == expected)
+      else { return evidence.submitted ? .unverified : await abort() }
       let range = NSRange(location: offset, length: chunk.utf16.count)
       tracker?.step = .write(range)
       let step = key(
@@ -285,10 +285,10 @@ import AppKit
       // A dispatch interruption on key-up cannot undo the accepted down.
       if step == .downOnly { return .unverified }
       guard evidence.confirm(step != .interrupted) else {
-        return submitted ? .unverified : .notStarted
+        return evidence.submitted ? .unverified : .notStarted
       }
-      guard step == .posted else { return submitted ? .unverified : await abort() }
-      submitted = true
+      guard step == .posted else { return evidence.submitted ? .unverified : await abort() }
+      evidence.submitted = true
       let remaining = NSMaxRange(replacement.resultRange) - NSMaxRange(range)
       guard
         let verified = await field.verifiedReplacement(
@@ -489,11 +489,15 @@ import AppKit
     return post(up) ? .posted : .downOnly
   }
 
-  /// Asked after macOS named the focused app. A letter typed during that question would replace
-  /// the selected source, so no text may follow it. Arrows and key-ups still finish their step.
-  static func mayStillPost(_ event: CGEvent, for snapshot: TextSnapshot) -> Bool {
-    event.type != .keyDown || event.getIntegerValueField(.keyboardEventKeycode) != 0
-      || snapshot.layoutWrite?.canContinue != false
+  /// The first text and the ⇧← that selects its source need the keyboard of the app. A key-up, a
+  /// plain arrow and the rest of a text only finish what has begun, so nothing stops them here.
+  static func mayPost(
+    _ event: CGEvent, evidence: ReplacementEvidence, keyboardStays: @autoclosure () -> Bool
+  ) -> Bool {
+    let code = event.getIntegerValueField(.keyboardEventKeycode)
+    let isPlainArrow = (code == 123 || code == 124) && !event.flags.contains(.maskShift)
+    guard event.type == .keyDown, !isPlainArrow, !evidence.submitted else { return true }
+    return evidence.mayWrite(ifKeyboardStays: keyboardStays())
   }
 
   package static func makeEvent(

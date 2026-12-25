@@ -35,6 +35,8 @@ import TypingAssistantCore
   var keyboardID: () -> String? = { Keyboard.currentID }
   var selectKeyboard: (String) -> Bool = { Keyboard.select($0) }
   var modifiers: () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) }
+  /// See `InputMonitor.hasPendingKeyOrClick`.
+  var hasPendingKeyOrClick: () -> Bool = { false }
   var eventSource: () -> CGEventSource? = { CGEventSource(stateID: .privateState) }
   var post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }
 
@@ -215,7 +217,7 @@ extension NSPasteboard: CompatibilityPasteboard {
     // PID-directed shortcuts carry their own flags, even while the trigger's Shift is held.
     let copyStarted = ContinuousClock.now
     guard post(key: 8, pid: pid, ifUnchangedSince: beforeCount) else {
-      return pasteboard.changeCount == beforeCount ? .unavailable : .stale
+      return hasMovedOn(since: beforeCount) ? .stale : .unavailable
     }
     let fromTarget = await waitForCopy(after: beforeCount, pid: pid)
     let copyTime = copyStarted.duration(to: .now)
@@ -267,7 +269,7 @@ extension NSPasteboard: CompatibilityPasteboard {
     let originalKeyboard = targetKeyboard != nil ? environment.keyboardID() : nil
     guard stillCurrent(source) else { return .stale }
     guard post(key: 9, pid: pid, ifUnchangedSince: write.claimed) else {
-      return pasteboard.changeCount == write.claimed ? .failed : .stale
+      return hasMovedOn(since: write.claimed) ? .stale : .failed
     }
     selectionUndo = (target, originalKeyboard)
     onCommitted()
@@ -304,7 +306,7 @@ extension NSPasteboard: CompatibilityPasteboard {
       invalidate()
       return .stale
     }
-    guard post(key: 6, pid: previous.target.pid) else { return .failed }
+    guard post(key: 6, pid: previous.target.pid) else { return hasMovedOn() ? .stale : .failed }
     selectionUndo = nil
     try? await Task.sleep(for: .milliseconds(50))
     if let keyboard = previous.keyboard, selectionFallbackIsCurrent(token, target: previous.target)
@@ -347,6 +349,10 @@ extension NSPasteboard: CompatibilityPasteboard {
     }.value
   }
 
+  private func hasMovedOn(since revision: Int? = nil) -> Bool {
+    revision.map { pasteboard.changeCount != $0 } == true || environment.hasPendingKeyOrClick()
+  }
+
   private func post(key: CGKeyCode, pid: pid_t, ifUnchangedSince revision: Int? = nil) -> Bool {
     guard let source = environment.eventSource(),
       let down = KeyboardReplacement.makeEvent(
@@ -354,7 +360,8 @@ extension NSPasteboard: CompatibilityPasteboard {
       let up = KeyboardReplacement.makeEvent(
         key, keyDown: false, source: source, flags: .maskCommand)
     else { return false }
-    if let revision, pasteboard.changeCount != revision || Task.isCancelled { return false }
+    // Asked last. Behind a letter or a click the shortcut would reach another place.
+    guard !hasMovedOn(since: revision), revision == nil || !Task.isCancelled else { return false }
     environment.post(down, pid)
     environment.post(up, pid)
     return true

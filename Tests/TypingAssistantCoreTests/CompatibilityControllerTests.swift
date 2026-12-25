@@ -407,6 +407,44 @@ func selectionClipboardFallbackRestoresOwnedSnapshotAfterCancellation(committed:
   #expect(harness.pastedText.isEmpty)
 }
 
+/// A letter or a click can come while Pim still builds the shortcut, which would then reach
+/// another place. ⌘C, ⌘V and ⌘Z all ask last.
+@Test(arguments: [8, 9, 6] as [CGKeyCode]) @MainActor
+func aWaitingKeyStopsEachShortcut(key: CGKeyCode) async {
+  let h = CompatibilityHarness()
+  h.fallbackSelection = "wmp"
+  #expect(h.pasteboard.writeString("saved"))
+  let earlier = key == 8 ? 0 : key == 9 ? 1 : 2
+  var built = 0
+  h.onEventSource = { [unowned h] in
+    if built == earlier { h.hasPendingKeyOrClick = true }
+    built += 1
+  }
+  let controller = h.controller()
+  let status = await controller.performSelectionFallback(.layout, settings: .init())
+  if key == 6 {
+    #expect(status == .replaced)
+    #expect(await controller.undoSelectionFallback() == .stale)
+    #expect(h.fallbackSelection == "ไทย" && controller.hasSelectionUndo)
+  } else {
+    #expect(status == .stale && !controller.hasSelectionUndo)
+    #expect(h.fallbackSelection == "wmp" && h.pastedText.isEmpty)
+    #expect(h.keyboardID == KeyboardLayout.english.rawValue)
+  }
+  #expect(built == earlier + 1 && h.postedFlags.count == earlier * 2)
+  #expect(h.pasteboard.copiedString() == "saved")
+}
+
+/// An app that got the key-down also gets the key-up, whatever comes in between.
+@Test @MainActor func aKeyDuringPasteDoesNotKeepItsKeyDown() async {
+  let h = CompatibilityHarness()
+  h.fallbackSelection = "wmp"
+  h.onPosted = { [unowned h] in if h.postedFlags.count == 3 { h.hasPendingKeyOrClick = true } }
+  #expect(
+    await h.controller().performSelectionFallback(.layout, settings: .init()) == .replaced)
+  #expect(h.hasPendingKeyOrClick && h.postedFlags.count == 4 && h.pastedText == ["ไทย"])
+}
+
 /// What editors write next to the text when ⌘C had nothing selected.
 private let wholeLineMarks: [(type: String, data: Data)] = [
   ("zed-metadata", Data(#"[{"len":14,"is_entire_line":true,"first_line_indent":0}]"#.utf8)),
@@ -538,6 +576,9 @@ final class CompatibilityHarness {
   let pid: pid_t = 42_424
   var frontmost: pid_t?
   var panelHasKeyboard = false
+  var hasPendingKeyOrClick = false
+  var onEventSource: () -> Void = {}
+  var onPosted: () -> Void = {}
   var element = AXUIElementCreateApplication(811_004)
   let pasteboard = MemoryCompatibilityPasteboard()
   var fallbackSelection: String?
@@ -594,13 +635,18 @@ final class CompatibilityHarness {
         self.keyboardID = requested
         return true
       },
-      eventSource: { [unowned self] in self.canPost ? CGEventSource(stateID: .privateState) : nil },
+      hasPendingKeyOrClick: { [unowned self] in self.hasPendingKeyOrClick },
+      eventSource: { [unowned self] in
+        self.onEventSource()
+        return self.canPost ? CGEventSource(stateID: .privateState) : nil
+      },
       post: { [unowned self] event, pid in self.post(event, to: pid) })
   }
 
   private func post(_ event: CGEvent, to pid: pid_t) {
     precondition(pid == self.pid)
     postedFlags.append(event.flags)
+    onPosted()
     let key = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
     guard event.type == .keyDown else { return }
     if key == 8 && event.flags.contains(.maskCommand) {

@@ -16,14 +16,35 @@ extension NSRange {
 @MainActor public final class ReplacementEvidence {
   private var originalCount: Int?
   private(set) var isCurrent = true
+  /// The person moved on, or a panel took the keyboard. Nothing may go out any more, but the source
+  /// is not in doubt, so what Pim selected itself can still be put back.
+  private(set) var isHeldBack = false
+  /// The first part of a posted text is out. Stopping now would leave half of it.
+  var submitted = false
+  private let hasPendingInput: () -> Bool
   private let commandIsCurrent: () -> Bool
 
-  init(commandIsCurrent: @escaping () -> Bool = { true }) {
+  /// `hasPendingInput` is true while a key or click waits for main, where it will end the command.
+  init(
+    hasPendingInput: @escaping () -> Bool = { false },
+    commandIsCurrent: @escaping () -> Bool = { true }
+  ) {
+    self.hasPendingInput = hasPendingInput
     self.commandIsCurrent = commandIsCurrent
   }
 
   // Preparation must not start a content submission or disown a selection we can still restore.
-  var mayPrepare: Bool { isCurrent && commandIsCurrent() }
+  var mayPrepare: Bool {
+    if hasPendingInput() { isHeldBack = true }
+    return isCurrent && !isHeldBack && commandIsCurrent()
+  }
+
+  /// The last check of every write. macOS takes time to say where the keyboard is, so the answer
+  /// comes in first and what Pim knows by itself is asked after it.
+  func mayWrite(ifKeyboardStays stays: Bool) -> Bool {
+    if !stays { isHeldBack = true }
+    return mayPrepare
+  }
 
   // Voice can revoke permission during an AX query. AI's gate enters the writing phase.
   func permitsPreparation(forDictation: Bool, mayBegin: () -> Bool) -> Bool {
@@ -324,6 +345,7 @@ struct TextReplacement {
   }
   private var capabilities: FieldCapabilities?
   private var warmedFocus: (pid: pid_t, element: AXUIElement, at: ContinuousClock.Instant)?
+  private var isWriting = false
   public var onFocusChange: () -> Void = {}
   public var onTextChange: () -> Void = {}
   public var readObserver: TextReadObserver?
@@ -1117,12 +1139,18 @@ struct TextReplacement {
     case editable(Field, NSRange)
   }
 
+  /// During its own write Pim reads the field also behind a panel, to see the result or to take back
+  /// its selection. The write itself asks where the keyboard is.
+  private var app: NSRunningApplication? {
+    isWriting ? NSWorkspace.shared.frontmostApplication : KeyboardFocus.app
+  }
+
   private func probe() -> Probe {
     guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication != nil else {
       return .none
     }
     guard !IsSecureEventInputEnabled() else { return .secure }
-    guard let app = KeyboardFocus.app else { return .behindPanel }
+    guard let app else { return .behindPanel }
     guard let element = FocusedElement.of(pid: app.processIdentifier),
       let target = textField(prefetched: (app, element))
     else { return .none }
@@ -1146,7 +1174,7 @@ struct TextReplacement {
     prefetched: (NSRunningApplication, AXUIElement)? = nil, includingCount: Bool = false
   ) -> Field? {
     guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
-      let app = prefetched?.0 ?? KeyboardFocus.app,
+      let app = prefetched?.0 ?? app,
       let target = prefetched?.1 ?? FocusedElement.of(pid: app.processIdentifier)
     else { return nil }
     var raw: CFArray?
@@ -1228,7 +1256,7 @@ struct TextReplacement {
 
   private func element(in origin: UUID) -> AXUIElement? {
     guard self.origin == origin, let element, !IsSecureEventInputEnabled(),
-      KeyboardFocus.pid == pid
+      app?.processIdentifier == pid
     else { return nil }
     return element
   }
@@ -1324,14 +1352,18 @@ struct TextReplacement {
     guard !Task.isCancelled, evidence.confirm(matches(snapshot)), let element else {
       return .notStarted
     }
+    isWriting = true
+    defer { isWriting = false }
     let destination = pid
     let postKeyboard: @MainActor (CGEvent) -> Bool = { event in
       guard
         evidence.permitsKeyboardPost(
           secureInput: IsSecureEventInputEnabled(), origin: self.origin,
           expectedOrigin: snapshot.context.origin,
-          foregroundPID: KeyboardFocus.pid, destination: destination),
-        KeyboardReplacement.mayStillPost(event, for: snapshot)
+          foregroundPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+          destination: destination),
+        KeyboardReplacement.mayPost(
+          event, evidence: evidence, keyboardStays: KeyboardFocus.pid == destination)
       else { return false }
       event.postToPid(destination)
       return true
@@ -1386,9 +1418,10 @@ struct TextReplacement {
         },
         matchesCount: { length.stillMatches(confirmedCount(snapshot.context)) },
         maySubmit: {
-          evidence.permitsPreparation(forDictation: self.forDictation) {
-            mayBegin(snapshot.context.selection)
-          } && evidence.confirm(KeyboardFocus.pid == destination)
+          evidence.mayWrite(ifKeyboardStays: KeyboardFocus.pid == destination)
+            && evidence.permitsPreparation(forDictation: self.forDictation) {
+              mayBegin(snapshot.context.selection)
+            }
         },
         write: { range, text in
           guard let value = Self.rangeValue(range) else { return (.illegalArgument, nil) }
@@ -1421,12 +1454,9 @@ struct TextReplacement {
         })
     }
     if case .notStarted = direct { capabilities = nil }
-    if forDictation { return direct }
+    if forDictation || evidence.isHeldBack { return direct }
     return await Self.replaceWithKeyboardFallback(
-      direct,
-      canFallback: {
-        evidence.mayPrepare && snapshot.layoutWrite?.canContinue != false && self.matches(snapshot)
-      },
+      direct, canFallback: { evidence.mayPrepare && self.matches(snapshot) },
       keyboardWrite: keyboardWrite)
   }
 
@@ -1506,16 +1536,7 @@ struct TextReplacement {
       snapshot.restoreSelection?.step = .select(range)
       return select(range)
     }
-    var selects = false
     func abort() async -> WriteResult {
-      // The field cannot be read behind a panel. Put the caret back there all the same, or the
-      // next letter would replace the source.
-      if selects, !keyboardStays() {
-        if snapshot.restoreSelection?.moved != true {
-          _ = requestSelection(snapshot.context.selection)
-        }
-        return length.refusal
-      }
       await temporary?.restore(
         original: snapshot, target: snapshot, length: length, evidence: evidence,
         context: context, read: { read($0, $1.origin) }, characterCount: characterCount,
@@ -1536,13 +1557,12 @@ struct TextReplacement {
     let status = withSelectedTextBudget { () -> AXError? in
       guard evidence.confirm(context() == snapshot.context), !Task.isCancelled else { return nil }
       if selected != snapshot.context {
-        guard isCurrent(), mayPrepareSelection(), evidence.confirm(keyboardStays()),
-          requestSelection(snapshot.range)
+        guard isCurrent(), mayPrepareSelection(),
+          evidence.mayWrite(ifKeyboardStays: keyboardStays()), requestSelection(snapshot.range)
         else {
           return nil
         }
         temporary = .pendingAX
-        selects = true
       } else {
         // AI can query the field in its write gate. Confirm the selection again below.
         guard evidence.mayPrepare, mayBegin() else { return nil }
@@ -1579,9 +1599,9 @@ struct TextReplacement {
           else { return nil }
         }
       }
-      // A letter can arrive while macOS answers, so what Pim knows by itself comes last.
-      guard length.stillMatches(submissionCount()), evidence.confirm(keyboardStays()),
-        isCurrent(), snapshot.layoutWrite?.canContinue != false, !Task.isCancelled
+      guard length.stillMatches(submissionCount()),
+        evidence.mayWrite(ifKeyboardStays: keyboardStays()), isCurrent(),
+        snapshot.layoutWrite?.canContinue != false, !Task.isCancelled
       else { return nil }
       if snapshot.isAutoCorrection { snapshot.restoreSelection?.step = .write(range) }
       return write(text)
@@ -1671,7 +1691,7 @@ struct TextReplacement {
     onMismatch: @MainActor (TextContext?) -> Void
   ) -> Bool {
     guard matchesContext(expected, onMismatch: onMismatch), let element, maySelect(),
-      KeyboardFocus.pid == pid
+      app?.processIdentifier == pid
     else { return false }
     return setRange(range, element: element)
   }

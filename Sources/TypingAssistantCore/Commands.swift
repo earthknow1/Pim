@@ -809,6 +809,9 @@ extension TextAccess {
   /// without letting uncommitted keys or moved carets authorize Auto detection.
   public var pendingTypingUnits: @MainActor () -> Int = { 0 }
   package var hasPendingAutoInterruption: @MainActor () -> Bool = { false }
+  /// A letter, arrow, shortcut or click that the app may already have and main has not handled.
+  /// Handled, each one would end a command that has not written yet.
+  package var hasPendingKeyOrClick: @MainActor () -> Bool = { false }
   public var onUndoInvalidated: () -> Void = {}
   /// A Replacement was sent to the field before verification; superseded history must retire.
   public var onWriteSubmitted: () -> Void = {}
@@ -1624,9 +1627,11 @@ extension TextAccess {
       : .endOfResult
     let selection = RestoreSelection(context)
     let source = TextSnapshot(context: context, range: undo.after.range, text: undo.after.text)
-    let evidence = ReplacementEvidence {
-      self.isCurrent(token) && self.undoLifetime == lifetime && !selection.moved
-    }
+    let evidence = ReplacementEvidence(
+      hasPendingInput: { self.hasPendingInput() },
+      commandIsCurrent: {
+        self.isCurrent(token) && self.undoLifetime == lifetime && !selection.moved
+      })
     let restored = await write(
       source, with: undo.before, caret: caret, evidence: evidence, observing: selection
     ) { _ in
@@ -1647,7 +1652,7 @@ extension TextAccess {
         self.undo?.restoring = false
         if action == .redo && self.undo?.repeatAction == nil { self.undo = nil }
       }
-      return isCurrent(token) ? .failed : .stale
+      return isCurrent(token) && !evidence.isHeldBack ? .failed : .stale
     case .written, .unverified: break
     }
     if lifetime == undoLifetime { self.undo = nil }
@@ -1682,6 +1687,8 @@ extension TextAccess {
     token == generation && !Task.isCancelled
   }
 
+  private func hasPendingInput() -> Bool { pendingTypingUnits() > 0 || hasPendingKeyOrClick() }
+
   private func replace(
     _ snapshot: TextSnapshot, with result: String, isLayout: Bool = false,
     switchingTo keyboard: KeyboardLayout? = nil,
@@ -1711,11 +1718,13 @@ extension TextAccess {
     // the editor can report our own edit, so only readback decides whether it succeeded.
     let lifetime = undoLifetime
     let selection = RestoreSelection(snapshot.context)
-    let evidence = ReplacementEvidence {
-      self.isCurrent(token) && revision == self.valueRevision && !selection.moved
-    }
+    let evidence = ReplacementEvidence(
+      hasPendingInput: { self.hasPendingInput() },
+      commandIsCurrent: {
+        self.isCurrent(token) && revision == self.valueRevision && !selection.moved
+      })
     func authorized(_ expected: NSRange) -> Bool {
-      evidence.mayPrepare && evidence.confirm(mayBegin(expected) && evidence.mayPrepare)
+      evidence.mayPrepare && evidence.confirm(mayBegin(expected)) && evidence.mayPrepare
     }
     let replacement = await write(
       source, with: result, caret: .endOfResult, evidence: evidence, observing: selection,
@@ -1737,10 +1746,8 @@ extension TextAccess {
         else { return false }
         return isCurrent(token) && revision == valueRevision
       }
-      // A waiting letter belongs behind the source. Another way to write would only race with it.
       guard authorized(snapshot.context.selection), stillCurrent(nil),
-        recheck(snapshot, token: token, revision: revision),
-        source.layoutWrite?.canContinue != false
+        recheck(snapshot, token: token, revision: revision)
       else { return .stale }
       onRefusal(stillCurrent)
       return .failed

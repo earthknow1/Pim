@@ -166,7 +166,10 @@ import notify
         status, sourceWindow: FocusedElement.withInputBudget { field.focusedWindowFrame })
     },
     failure: { [weak self] error in self?.session.showNotice(error.message.s) })
-  private let compatibility = CompatibilityController()
+  private lazy var compatibility = CompatibilityController(
+    environment: .init(hasPendingKeyOrClick: { [weak input] in
+      input?.hasPendingKeyOrClick == true
+    }))
   private lazy var commands = CommandController(
     field: field,
     generateResponse: { [ai] command, selection, settings in
