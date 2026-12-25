@@ -174,7 +174,7 @@ import Testing
     let general = model.groups(for: .general)
     #expect(general.count == 3 && general.last?.title == S.systemGroup.s)
     // Layout correction is the main job, so it comes before the keyboard's own setting.
-    #expect(general.first?.items.map(\.id) == [.auto, .shortcuts, .caps])
+    #expect(general.first?.items.map(\.id) == [.auto, .shortcuts, .tutorial, .caps])
     #expect(
       !general.flatMap(\.items).contains {
         $0.id == .permission || $0.id == .screenPermission

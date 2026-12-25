@@ -467,6 +467,9 @@ struct SettingsView: View {
     case .shortcuts:
       Button(S.openShortcuts.s) { model.select(.shortcuts) }
         .accessibilityIdentifier("general.shortcuts")
+    case .tutorial:
+      Button(Localized("เปิด…", "Open…").s) { model.onShowTutorial() }
+        .accessibilityIdentifier("tutorial.open")
     case .apps:
       Button(Localized("จัดการ…", "Manage…").s) { model.dialog = .applications }
         .accessibilityIdentifier("perApp.manage")

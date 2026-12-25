@@ -58,7 +58,7 @@ struct SettingsItem: Identifiable {
     case voicePermission(VoiceAccess)
     case voiceShortcut(VoiceGesture)
     case shortcut(ShortcutAction)
-    case reset
+    case tutorial, reset
   }
 
   let id: ID
@@ -132,6 +132,26 @@ struct SettingsItem: Identifiable {
     NSWorkspace.shared.open(
       URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
   }
+  enum SetupStage {
+    /// Opened from Settings, with every permission.
+    case all
+    /// After the practice of the first run, with what the first correction elsewhere needs.
+    case firstRun
+    /// The person closed the first run without the permission.
+    case declined
+  }
+
+  var setup = SetupStage.all
+  @ObservationIgnored var readMissingKeyboard: () -> KeyboardLayout? = {
+    Keyboard.missingLayouts.first
+  }
+  /// Named as System Settings lists it. Nil unless the first run has to ask for it.
+  private(set) var missingKeyboard: String?
+  @ObservationIgnored var openKeyboardSettings: () -> Void = {
+    NSWorkspace.shared.open(
+      URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+  }
+  @ObservationIgnored var onShowTutorial: () -> Void = {}
   @ObservationIgnored var onShowPermissionSetup: () -> Void = {}
   @ObservationIgnored var onPermissionGuide: (PermissionGuide.Access) -> Void = { _ in }
   var onLanguageChange: () -> Void = {}
@@ -640,6 +660,9 @@ struct SettingsItem: Identifiable {
     if trusted && awaitingPermission { awaitingPermission = false }
     if pane == .permissions { refreshVoiceAccess() }
     recheckScreenAccess()
+    let layout = setup == .all ? nil : readMissingKeyboard()
+    let keyboard = layout.map { Keyboard.shippedName(of: $0) ?? ($0 == .thai ? "Thai" : "ABC") }
+    if missingKeyboard != keyboard { missingKeyboard = keyboard }
   }
 
   func recheckScreenAccess() {
@@ -909,6 +932,16 @@ struct SettingsItem: Identifiable {
           ]),
         .init(
           id: .shortcuts, title: S.shortcuts.s, keywords: [S.openShortcuts.s]),
+        .init(
+          id: .tutorial, title: Tutorial.windowTitle.s,
+          detail: Localized(
+            "ฝึกแก้ผิดแป้น แปล และพิมพ์ด้วยเสียงในหน้าต่างของ Pim",
+            "Practice fixing layout, translating and dictating in Pim’s own window."
+          ).s,
+          keywords: [
+            Tutorial.windowTitle.en, Tutorial.windowTitle.th, "first run", "practice", "help",
+            "เริ่มต้นใช้งาน", "ลองใช้",
+          ]),
         .init(
           id: .caps, title: S.capsLock.s,
           detail: (capsSetting.failed ? S.capsLockFailed : S.capsLockSummary).s,
@@ -1366,6 +1399,7 @@ extension SettingsItem.ID {
     switch self {
     case .caps: ("row.caps", "capslock")
     case .auto: ("row.auto", "text.cursor")
+    case .tutorial: ("row.tutorial", "play.circle")
     case .ai: ("row.ai", "character.bubble")
     case .selectionButton: ("row.selectionButton", nil)
     case .modelName: ("row.modelName", "macwindow")

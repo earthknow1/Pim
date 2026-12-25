@@ -41,9 +41,39 @@ public enum Keyboard {
     forName: .init(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
     object: nil, queue: .main
   ) { _ in
-    MainActor.assumeIsolated { cache.reset() }
+    MainActor.assumeIsolated { forgetLayouts() }
   }
   private static var cache = LayoutCache()
+  private static var readsShippedLayouts = false
+
+  /// The sources that the person turned on or, with true, every one that macOS ships.
+  @TaskLocal static var listSources:
+    @MainActor @Sendable (CFDictionary?, Bool) -> [TISInputSource] =
+      { TISCreateInputSourceList($0, $1)?.takeRetainedValue() as? [TISInputSource] ?? [] }
+
+  static func forgetLayouts() { cache.reset() }
+
+  /// The layouts that a correction needs and no enabled source types.
+  public static var missingLayouts: [KeyboardLayout] {
+    let enabled = enabledSources().compactMap(id)
+    return [.thai, .english].filter {
+      enabledSource(for: $0, enabled: enabled, lastLatin: nil) == nil
+    }
+  }
+
+  /// Lets Pim show a correction before both keyboards are turned on. Never use it for text of
+  /// other apps, where the person could not go on typing in the missing one.
+  public static func withShippedLayouts<Result>(_ body: () -> Result) -> Result {
+    guard !missingLayouts.isEmpty else { return body() }
+    let enabled = cache
+    forgetLayouts()
+    readsShippedLayouts = true
+    defer {
+      cache = enabled
+      readsShippedLayouts = false
+    }
+    return body()
+  }
 
   public static var currentID: String? {
     guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return nil }
@@ -73,6 +103,12 @@ public enum Keyboard {
       .flatMap { string($0, kTISPropertyLocalizedName) }
   }
 
+  /// The name that System Settings lists for a layout that is not turned on.
+  public static func shippedName(of layout: KeyboardLayout) -> String? {
+    listSources([kTISPropertyInputSourceID as String: layout.rawValue] as CFDictionary, true)
+      .first.flatMap { string($0, kTISPropertyLocalizedName) }
+  }
+
   static func enabledSource(
     for layout: KeyboardLayout, enabled: [String], lastLatin: String?
   ) -> String? {
@@ -95,9 +131,7 @@ public enum Keyboard {
       .flatMap(id)
   }
 
-  private static func enabledSources() -> [TISInputSource] {
-    TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource] ?? []
-  }
+  private static func enabledSources() -> [TISInputSource] { listSources(nil, false) }
 
   public static func convert(
     _ text: String, from layout: KeyboardLayout, preservingSelectionLiterals: Bool = false
@@ -146,9 +180,8 @@ public enum Keyboard {
   private static func loadLayouts() -> [KeyboardLayout: InstalledLayout] {
     _ = enabledSourcesObserver
     let filter = [kTISPropertyInputSourceType as String: kTISTypeKeyboardLayout] as CFDictionary
-    let sources = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource]
     var installed: [KeyboardLayout: InstalledLayout] = [:]
-    for source in sources ?? [] {
+    for source in listSources(filter, readsShippedLayouts) {
       guard let layout = id(source).flatMap(KeyboardLayout.init(sourceID:)),
         let data = layoutData(source)
       else { continue }
