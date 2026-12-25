@@ -17,6 +17,12 @@ public enum Command: String, CaseIterable, Sendable {
   package static func acceptsTerminalText(_ text: String) -> Bool {
     !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
   }
+
+  /// Terminals disagree on what one Backspace removes from a base letter with marks.
+  package static func countableInTerminal(_ text: String) -> Bool {
+    // Include a base outside the text so a leading mark cannot hide a deletion of that base.
+    !text.isEmpty && ("ก" + text).count == text.unicodeScalars.count + 1
+  }
 }
 
 package enum RewriteTone: String, CaseIterable, Sendable {
@@ -81,6 +87,8 @@ public enum CommandStatus: String, Error, Sendable {
   case noInsertionPoint
   /// A panel of another app, such as Spotlight, has the keyboard in front of the text.
   case keyboardElsewhere
+  /// A terminal does not remove a Thai letter with marks the way Pim counts it.
+  case terminalMarks
   /// The write was sent but the field never showed the result within the readback deadline.
   case unverified
   case noSmartFix
@@ -1187,7 +1195,8 @@ extension TextAccess {
       let found = LayoutDetection.detect(
         before: window.snapshot.text, mode: mode, truncated: window.truncated,
         autoConvertsOnSpace: autoConvertsOnSpace),
-      found.layout == layout
+      found.layout == layout,
+      !field.isTerminal || Command.countableInTerminal(found.source)
     else { return nil }
     let protection = exceptions.protection(in: window.snapshot.text)
     guard
@@ -1312,7 +1321,7 @@ extension TextAccess {
     }
     return await performLayout(
       settings: settings, preflight: layoutPreflight, expected: nil, sourceReadable: true,
-      onRefusal: onRefusal)
+      typedWord: false, onRefusal: onRefusal)
   }
 
   package struct LayoutPreflight {
@@ -1324,9 +1333,10 @@ extension TextAccess {
     LayoutPreflight(token: generation, revision: valueRevision)
   }
 
+  /// `typedWord` is true when Pim saw letters typed up to the Insertion point.
   package func performLayout(
     settings: Settings, preflight: LayoutPreflight, expected: TextContext?, sourceReadable: Bool,
-    onRefusal: (@escaping @MainActor (String?) -> Bool) -> Void
+    typedWord: Bool, onRefusal: (@escaping @MainActor (String?) -> Bool) -> Void
   ) async -> CommandStatus {
     replacedBeyondLastWordSpan = false
     requiresVerifiedLayout = false
@@ -1384,6 +1394,10 @@ extension TextAccess {
         return unavailable()
       }
       guard check(window.snapshot.context), confirmSource() else { return .stale }
+      // A prompt ends in a space too. With nothing typed behind it, it is all there is to convert.
+      if field.isTerminal, !typedWord, window.snapshot.text.last?.isWhitespace == true {
+        return .nothingToConvert
+      }
       guard
         let span = LayoutDetection.conversionSpan(
           before: window.snapshot.text, truncated: window.truncated,
@@ -1395,6 +1409,7 @@ extension TextAccess {
         length: span.range.length)
       let text = (window.snapshot.text as NSString).substring(with: span.range)
       snapshot = TextSnapshot(context: context, range: range, text: text)
+      guard !field.isTerminal || Command.countableInTerminal(text) else { return .terminalMarks }
     }
     guard current() else { return .stale }
     guard Command.layout.acceptsSourceLength(snapshot.text) else { return unavailable() }
@@ -1569,6 +1584,9 @@ extension TextAccess {
     -> CommandStatus
   {
     guard let undo, !undo.restoring else { return .noUndo }
+    guard !field.isTerminal || Command.countableInTerminal(undo.after.text) else {
+      return .terminalMarks
+    }
     let lifetime = undoLifetime
     let token = generation
     guard let count = verifiedUndoCount(undo, at: context.selection), lifetime == undoLifetime

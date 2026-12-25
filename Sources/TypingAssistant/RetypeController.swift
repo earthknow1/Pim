@@ -21,6 +21,7 @@ import TypingAssistantCore
   }
 
   var hasRun: Bool { !run.text.isEmpty }
+  var hasWord: Bool { run.text.contains { !$0.isWhitespace } }
 
   /// Runs off the tap callback via async dispatch, so it reads nothing from the target app.
   func typed(_ text: String, layout: KeyboardLayout) {
@@ -52,7 +53,7 @@ import TypingAssistantCore
       invalidate()
       return .stale
     }
-    guard Self.countable(source) else { return .noInsertionPoint }
+    guard Command.countableInTerminal(source) else { return .noInsertionPoint }
     // Shift is the default trigger and our private-state events carry no modifiers.
     let held: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
     let deadline = ContinuousClock.now.advanced(by: .seconds(1))
@@ -76,12 +77,6 @@ import TypingAssistantCore
     }
     if switchKeyboard { _ = environment.selectKeyboard(Keyboard.sourceID(for: layout.opposite)) }
     return .replaced
-  }
-
-  /// Terminals disagree on what one Backspace removes from a base letter with marks.
-  static func countable(_ text: String) -> Bool {
-    // Include a base outside the run so a leading mark cannot hide a deletion of that base.
-    !text.isEmpty && ("ก" + text).count == text.unicodeScalars.count + 1
   }
 
   func isCurrentApp(_ pid: pid_t) -> Bool {

@@ -201,6 +201,13 @@ import Testing
     clipboard.focusAvailable = false
   }
 
+  /// Terminal and iTerm2 show their cursor and accept a write.
+  func useWritableTerminal() {
+    field.isTerminal = true
+    clipboard.isTerminal = true
+    allowsClipboardFallback = true
+  }
+
   func onContextRead(_ index: Int, perform: @escaping () -> Void) {
     var reads = 0
     field.onContextRead = {
@@ -1376,6 +1383,54 @@ func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async
   }
 }
 
+/// Measured in Terminal 2.15 and iTerm2 3.7.10: with a mark in the source they remove one letter
+/// too many or none, and the line is garbled.
+@Test(arguments: ["ผมพูดว่า ้ำสสน", "ชอบ้ำสสน", "สวัสดี"]) @MainActor
+func aTerminalKeepsThaiWithMarks(line: String) async {
+  let h = SessionHarness(line)
+  defer { h.close() }
+  h.useWritableTerminal()
+  h.field.keyboardID = KeyboardLayout.thai.rawValue
+  await h.perform(.layout)
+  #expect(h.text == line && h.clipboard.copies == 0)
+  #expect(h.notice == CommandStatus.terminalMarks.message)
+}
+
+/// Nothing is typed yet, so the text before the cursor is the prompt itself.
+@Test(arguments: ["pim% ", "~ ❯ ", "$ "]) @MainActor
+func aTerminalKeepsItsEmptyPrompt(prompt: String) async {
+  let h = SessionHarness(prompt)
+  defer { h.close() }
+  h.useWritableTerminal()
+  await h.perform(.layout)
+  #expect(h.text == prompt && h.clipboard.copies == 0)
+  #expect(h.notice == CommandStatus.nothingToConvert.message)
+}
+
+@Test(arguments: [
+  ("pim% I said l;ylfu", "pim% I said สวัสดี", false),
+  ("pim% l;ylfu8iy[ ;yoouhwxwsoc]h;", "pim% สวัสดีครับ วันนี้ไปไหนแล้ว", false),
+  ("pim% I said l;ylfu ", "pim% I said สวัสดี ", true),
+]) @MainActor
+func aTerminalStillConvertsEnglishText(line: String, result: String, typed: Bool) async {
+  let h = SessionHarness(line)
+  defer { h.close() }
+  h.useWritableTerminal()
+  if typed { h.session.typed("l;ylfu ", layout: .english, mode: "Manual") }
+  await h.perform(.layout)
+  #expect(h.text == result)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func autoLeavesThaiWithMarksInATerminalAlone(terminal: Bool) {
+  let (field, commands) = commandFixture("")
+  field.isTerminal = terminal
+  field.keyboardID = KeyboardLayout.thai.rawValue
+  commands.typed("้ำสสน ", layout: .thai)
+  field.insert("้ำสสน ")
+  #expect((commands.detect(.auto) == nil) == terminal)
+}
+
 /// The answer lands at the prompt, not over the Selection, so the line break must stay behind.
 @Test @MainActor func terminalPromptReceivesAOneLineAnswerForALineWithItsBreak() async {
   let h = SessionHarness("echo one\n", method: .keyboard) { _, _, _ in "echo two" }
@@ -2052,7 +2107,8 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
   defer { restore() }
   let failures: [CommandStatus] = [
     .unavailable, .noSelection, .nothingToConvert, .unconvertibleSelection, .noInsertionPoint,
-    .keyboardElsewhere, .stale, .failed, .undeterminedLanguage, .translationUnsupported,
+    .keyboardElsewhere, .terminalMarks, .stale, .failed, .undeterminedLanguage,
+    .translationUnsupported,
     .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
     .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified,

@@ -300,7 +300,7 @@ import TypingAssistantCore
 
   private func perform(
     _ action: ShortcutAction?, target: Target, settings: Settings,
-    preflight: CommandController.LayoutPreflight
+    preflight: CommandController.LayoutPreflight, typedWord: Bool
   ) async -> (CommandStatus, ReplacementMethod) {
     let revision = layoutInputRevision
     let command: Command
@@ -329,7 +329,7 @@ import TypingAssistantCore
     } else {
       primaryStatus = await commands.performLayout(
         settings: settings, preflight: preflight, expected: target.layoutContext,
-        sourceReadable: target.blocked == nil
+        sourceReadable: target.blocked == nil, typedWord: typedWord
       ) { validateSource = $0 }
       // A failed toggle or selective edit must never become a whole-selection paste.
       guard
@@ -984,6 +984,7 @@ import TypingAssistantCore
       let preflight = commands.layoutPreflight
       let inspected = target(.init(action: action, drag: invocation.drag))
       let retypes = action == .layout && inspected?.retype == true
+      let typedWord = retype?.hasWord == true
       // Retire the source before a different write can race with further typing.
       if !retypes { retype?.invalidate() }
       guard var currentTarget = inspected else {
@@ -1018,7 +1019,8 @@ import TypingAssistantCore
         (result, usedMethod) = (status, currentTarget.method)
       } else {
         let (status, method) = await perform(
-          action, target: currentTarget, settings: settings, preflight: preflight)
+          action, target: currentTarget, settings: settings, preflight: preflight,
+          typedWord: typedWord)
         result = status == .stale && revision != layoutInputRevision ? .unverified : status
         usedMethod = method
       }
