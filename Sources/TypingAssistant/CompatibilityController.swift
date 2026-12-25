@@ -381,8 +381,9 @@ extension NSPasteboard: CompatibilityPasteboard {
       var inFront = true
       var milliseconds = 2
       while waiting(), ContinuousClock.now < deadline {
-        // A panel does not make the Copy of the app behind it someone else's.
-        if environment.frontAppPID() != pid { inFront = false }
+        // A panel does not make the Copy of the app behind it someone else's. Once the target has
+        // cleared the board, the types that follow are its own, wherever the user went.
+        if pasteboard.changeCount == count, environment.frontAppPID() != pid { inFront = false }
         try? await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(milliseconds))))
         milliseconds =
           switch milliseconds {

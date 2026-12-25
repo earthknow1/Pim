@@ -935,3 +935,24 @@ func copyWaitsForTheSameRevisionToPublishItsTypes(protected: Bool) async {
     #expect(board.restores == 1 && board.string(forType: .string) == "note")
   }
 }
+
+@Test @MainActor func switchingAppsWhileTheTargetPublishesKeepsTheOldClipboard() async {
+  let h = CompatibilityHarness()
+  let board = h.pasteboard
+  board.setString("note", forType: .string)
+  h.fallbackSelection = nil
+  var publication: Task<Void, Never>?
+  h.onCopyAttempt = {
+    // The target clears the board while it is in front, and only then the user leaves it.
+    board.clearContents()
+    h.frontmost = h.pid + 1
+    publication = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(20))
+      board.setString("wmp", forType: .string)
+    }
+  }
+  let status = await h.controller().performSelectionFallback(.layout, settings: .init())
+  await publication?.value
+  #expect(status == .stale && h.pastedText.isEmpty)
+  #expect(board.restores == 1 && board.string(forType: .string) == "note")
+}
