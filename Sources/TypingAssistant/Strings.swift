@@ -23,9 +23,7 @@ struct Localized {
 enum S {
   /// macOS 27.3 moved the permission to a page with another name and other steps. The Thai text
   /// keeps Apple’s English names until the Thai ones are known.
-  @TaskLocal static var accessMoved: Bool = {
-    if #available(macOS 27.3, *) { true } else { false }
-  }()
+  @TaskLocal static var accessMoved = ControlAccess.canBePartial
 
   // Menu bar and status
   static let ready = Localized("พร้อมทำงาน", "Ready")

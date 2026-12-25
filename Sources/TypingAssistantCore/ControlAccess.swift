@@ -10,6 +10,11 @@ public enum ControlAccess: Equatable, Sendable {
   case someApps
   case allApps
 
+  /// Whether this macOS lets a person allow an app for single apps only.
+  public static let canBePartial: Bool = {
+    if #available(macOS 27.3, *) { true } else { false }
+  }()
+
   @TaskLocal public static var check = ControlAccessCheck.system
 
   /// Asks macOS each time. Apple calls the answer advisory and says that it can change at any time.
@@ -57,9 +62,9 @@ public struct ControlAccessCheck: Sendable {
     mayPostEvents: { CGPreflightPostEventAccess() })
 
   static func allAppsQuestion(
-    constant: (String) -> CFString? = constant
+    canBePartial: Bool = ControlAccess.canBePartial, constant: (String) -> CFString? = constant
   ) -> (@Sendable () -> Bool)? {
-    guard let target = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+    guard canBePartial, let target = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
       let allApps = constant("kAXTrustedCheckTargetAllApplications")
     else { return nil }
     nonisolated(unsafe) let options = [target: allApps] as CFDictionary

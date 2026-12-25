@@ -61,10 +61,16 @@ private let someApps = answers(trusted: true, allApps: false)
     "kAXTrustedCheckOptionTargetBundleIdentifier": "target",
     "kAXTrustedCheckTargetAllApplications": "all",
   ]
-  #expect(ControlAccessCheck.allAppsQuestion { known[$0] as CFString? } != nil)
+  func question(canBePartial: Bool, without missing: String? = nil) -> (@Sendable () -> Bool)? {
+    ControlAccessCheck.allAppsQuestion(canBePartial: canBePartial) {
+      $0 == missing ? nil : known[$0] as CFString?
+    }
+  }
+  #expect(question(canBePartial: true) != nil)
+  // An older macOS keeps the old answer even if it should have both names.
+  #expect(question(canBePartial: false) == nil)
   for missing in known.keys {
-    #expect(
-      ControlAccessCheck.allAppsQuestion { $0 == missing ? nil : known[$0] as CFString? } == nil)
+    #expect(question(canBePartial: true, without: missing) == nil)
   }
 }
 
