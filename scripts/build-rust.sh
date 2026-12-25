@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 profile=${1:-debug}
 case "$profile" in debug | release) ;; *) echo 'usage: sh scripts/build-rust.sh [debug|release]' >&2; exit 2 ;; esac
 command -v cargo >/dev/null 2>&1 || {
-  echo 'error: Rust 1.85 or newer is required; install from https://rustup.rs' >&2
+  echo 'error: current stable Rust is required; install it from https://rustup.rs' >&2
   exit 1
 }
 target_dir="$PWD/.build/rust/target"

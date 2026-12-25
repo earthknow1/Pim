@@ -6,7 +6,7 @@ status: retired
 
 Earth ต้องการลองคำสั่งกับ engine จริงภายใน Settings ของ Typing Assistant โดยไม่ต้องเปิดแอปอื่น.
 การให้แอปทำงานกับหน้าต่างของตัวเองต้องไม่แปลงช่องอื่นของแอปโดยไม่ตั้งใจ ต้องคงขอบเขตข้อมูลตาม [ADR 0001](0001-separate-layout-and-ai-text-boundaries.md) และต้องใช้ได้กับ Earth ที่ตั้งวิธีมาตรฐาน (Compatibility) เป็นวิธีเขียนผลหลัก.
-Spike วันที่ 2026-09-15 ยืนยันว่า Accessibility กับหน้าต่างของตัวเองทำงานได้ทั้งบน main thread และใน event tap ตามหัวข้อ "ผลตรวจความเป็นไปได้ของช่องลองพิมพ์" ใน [spec](../../.scratch/typing-assistant/spec.md).
+Spike วันที่ 2026-09-15 ยืนยันว่า Accessibility กับหน้าต่างของตัวเองทำงานได้ทั้งบน main thread และใน event tap.
 
 จึงให้ช่องลองพิมพ์ใน Settings ของ Typing Assistant เป็น Text origin ของ engine จริง โดยตัดสินเมื่อ 2026-09-15.
 เมื่อ Typing Assistant อยู่หน้า คำสั่งที่ทำกับช่องและ Typing capture ทำงานเฉพาะเมื่อช่องลองพิมพ์เป็น first responder ที่แก้ไขได้ของ Settings window ที่เป็น key window.

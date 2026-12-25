@@ -10,8 +10,18 @@ checker = runpy.run_path(Path(__file__).with_name("check-bundle.py"))
 pin_errors = checker["pin_errors"]
 notice_errors = checker["notice_errors"]
 path_errors = checker["path_errors"]
+promise_errors = checker["promise_errors"]
 source_errors = checker["source_errors"]
 CORE = checker["CORE"]
+PINS = "aaa111 aaa222 bbb111 bbb222 1.2.3 ccc222\n"
+PROMISES = """
+## Files beside this one
+
+| File | Covers |
+| --- | --- |
+| `LICENSE` and `NOTICE` | Pim |
+| `llama.cpp-LICENSE.txt` | llama.cpp |
+"""
 
 
 class BundleTests(unittest.TestCase):
@@ -24,9 +34,7 @@ class BundleTests(unittest.TestCase):
         self.write(self.root, "scripts/build-langslip.sh", "revision=aaa111\nsha256=aaa222\n")
         self.write(self.root, "scripts/build-local-model.sh", "revision=bbb111\nsha256=bbb222\n")
         self.write(self.root, "scripts/build-voice.sh", "version=1.2.3\nhash=ccc222\n")
-        notices = "aaa111 aaa222 bbb111 bbb222 1.2.3 ccc222\n"
-        self.write(self.root, "Resources/THIRD_PARTY_NOTICES.md", notices)
-        self.resource("THIRD_PARTY_NOTICES.md", notices)
+        self.notices(PINS + PROMISES)
         for name in ("LICENSE", "NOTICE"):
             self.write(self.root, name, name)
             self.resource(name, name)
@@ -36,6 +44,7 @@ class BundleTests(unittest.TestCase):
             self.resource(f"{self.core}/{name}", name)
         self.resource("Rust-COPYRIGHT-library.html", "rust")
         self.resource("llama.cpp-LICENSE.txt", "llama")
+        self.resource("llama.cpp-jsonhpp-LICENSE.txt", "json")
         self.resource("MLX-LICENSE.txt", "mlx")
         self.write(self.app, "Contents/Frameworks/libmlx.dylib", "\0/Users/runner/actions-runner/_work/mlx/mlx/build/x\0")
         self.write(self.app, "Contents/MacOS/TypingAssistant", "\0/usr/lib/x\0/rustc/abc/library/core/src/str.rs\0")
@@ -48,9 +57,14 @@ class BundleTests(unittest.TestCase):
     def resource(self, name, content):
         self.write(self.app, f"Contents/Resources/{name}", content)
 
+    def notices(self, text):
+        self.write(self.root, "Resources/THIRD_PARTY_NOTICES.md", text)
+        self.resource("THIRD_PARTY_NOTICES.md", text)
+
     def errors(self):
         return [
             *pin_errors(self.root),
+            *promise_errors(self.root),
             *source_errors(self.root),
             *notice_errors(self.app, self.root),
             *path_errors(self.app, self.root),
@@ -159,6 +173,28 @@ class BundleTests(unittest.TestCase):
             self.root, "Cargo.lock",
             '[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry"\n')
         self.assert_only("serde 1.0.0")
+
+    def test_rejects_a_missing_licence_of_another_project(self):
+        for name in (*checker["LICENCES"], checker["MLX_LICENCE"]):
+            with self.subTest(name=name):
+                (self.app / "Contents/Resources" / name).unlink()
+                self.assert_only(f"Contents/Resources/{name}: missing or empty")
+                self.resource(name, name)
+
+    def test_rejects_a_promised_licence_that_nothing_checks(self):
+        self.notices(PINS + PROMISES + "| `new-LICENSE.txt` | a new library |\n")
+        self.assert_only("promises new-LICENSE.txt", "scripts/check-bundle.py")
+        for row, reason in (
+            ("|  `new-LICENSE.txt`  | two spaces |", "nothing checks it"),
+            ("`new-LICENSE.txt` | no first line", "nothing checks it"),
+            ("| new-LICENSE.txt | no code marks |", "cannot read"),
+            ("| [`new-LICENSE.txt`](new-LICENSE.txt) | a link |", "cannot read"),
+        ):
+            with self.subTest(row=row):
+                self.notices(PINS + PROMISES + row + "\n")
+                self.assert_only("new-LICENSE.txt", reason)
+        self.notices(PINS)
+        self.assert_only("no table under 'Files beside this one'")
 
     def test_rejects_sources_that_compile_in_the_build_folder(self):
         for code in ("let bundle = found ?? Bundle.module", "let root = #filePath"):

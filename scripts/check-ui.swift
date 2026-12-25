@@ -111,10 +111,478 @@ final class UIChecks: SyntaxVisitor {
   }
 }
 
+/// Names that few files may use, and what to use everywhere else. A listed file that no longer
+/// uses its names is an error too, so the lists stay exact and can only shrink.
+///
+/// `name` matches anywhere, `.name` a member, `name(` a call, `name(label:` a call with that
+/// first label, `label:` any argument with that label and `Base.name` a member of that base.
+struct OnlyHere {
+  let names: Set<String>
+  let files: Set<String>
+  let instead: String
+}
+
+let onlyHere: [OnlyHere] = [
+  OnlyHere(
+    names: [
+      "AXIsProcessTrusted", "AXIsProcessTrustedWithOptions", "CGPreflightPostEventAccess",
+      ".processTrusted(",
+    ],
+    files: [
+      "AccessibilityText.swift", "AppDelegate.swift", "CompatibilityController.swift",
+      "InputMonitor.swift", "SettingsModel.swift",
+    ],
+    instead: "Take the answer from the caller. Every part must hear when the permission goes away."
+  ),
+  OnlyHere(
+    names: ["AXUIElementSetAttributeValue", "AXUIElementPerformAction"],
+    files: ["AccessibilityText.swift", "FocusedElement.swift"],
+    instead: "Write with TextAccess.replace. It checks the field before and reads it back after."),
+  OnlyHere(
+    names: ["postToPid", "postToPSN", "tapPostEvent", "post(tap:", ".post(tap:"],
+    files: ["AccessibilityText.swift", "CompatibilityController.swift"],
+    instead: "Type with TextAccess.replace. It stops when the field, the app or the focus changes."),
+  OnlyHere(
+    names: ["atPrompt:"],
+    files: ["CompatibilityController.swift", "FieldText.swift", "RetypeController.swift"],
+    instead: "Use FieldText(text, for: field). It asks the field itself if it is a terminal."),
+  OnlyHere(
+    names: ["keyboardEventSource:"], files: ["KeyboardReplacement.swift"],
+    instead: "Build key events with KeyboardReplacement, which marks them as typed by Pim."),
+  OnlyHere(
+    names: ["tapCreate", "tapEnable", "tapCreateForPid", "CGEventTapCreate"],
+    files: ["InputMonitor.swift"],
+    instead: "Add the case to InputMonitor. A second tap can freeze the keyboard of the whole Mac."),
+  OnlyHere(
+    names: [
+      "AXUIElementCopyAttributeValue", "AXUIElementCopyAttributeValues",
+      "AXUIElementCopyMultipleAttributeValues", "AXUIElementCopyParameterizedAttributeValue",
+      "AXUIElementIsAttributeSettable", "AXUIElementSetMessagingTimeout",
+    ],
+    files: [
+      "AccessibilityText.swift", "AppDelegate.swift", "CompatibilityController.swift",
+      "FocusedElement.swift",
+    ],
+    instead: "Ask through FocusedElement. It limits how long a slow app can hold up the keyboard."),
+  OnlyHere(
+    names: ["AXValueGetValue"], files: ["AccessibilityText.swift"],
+    instead: "Read with the helpers in AccessibilityText. They refuse numbers that would crash Pim."
+  ),
+  OnlyHere(
+    names: ["NSPasteboard"],
+    files: [
+      "AppDelegate.swift", "CaptureText.swift", "CompatibilityController.swift",
+      "QuickActionsWindow.swift", "QuickInput.swift", "Strings.swift",
+    ],
+    instead: "Pass the text to a copy that exists. The clipboard belongs to the user."),
+  OnlyHere(
+    names: [
+      "URLSession", "URLRequest", "NSURLConnection", "NWConnection", "CFSocketCreate",
+      "CFStreamCreatePairWithSocketToHost", "WKWebView", "AsyncImage", "socket(",
+    ],
+    files: ["LocalModels.swift", "VoiceAssets.swift"],
+    instead: "Pim only goes online to download a model. Use the download that LocalModels has."),
+  OnlyHere(
+    names: [
+      "Data(contentsOf:", "NSData(contentsOf:", "String(contentsOf:", "NSImage(contentsOf:",
+      "XMLParser(contentsOf:", "NSImage(byReferencing:", "URL.lines", ".resourceBytes",
+    ],
+    files: ["RustBridge.swift", "SmartFix.swift"],
+    instead: "Take the bytes as a parameter. With a web address this call goes online."),
+  OnlyHere(
+    names: [
+      "Process", "posix_spawn", "NSAppleScript", "NSUserAppleScriptTask", "system(", "popen",
+    ],
+    files: [
+      "CapsLockDelay.swift", "LocalModelRunner.swift", "LomasubVoice.swift", "OCRRecovery.swift",
+      "TranslationModelSession.swift",
+    ],
+    instead: "Use a runner that exists. It ends its helper and limits how much it may answer."),
+  OnlyHere(
+    names: [
+      "Logger", "OSLog", "os_log", "NSLog", "print(", "debugPrint(", "dump(", "fputs", "fopen",
+      "FileHandle.standardError",
+    ],
+    files: ["AppDelegate.swift", "Diagnostics.swift"],
+    instead: "Record a DiagnosticEvent with fixed values. Typed text must never reach a log."),
+  OnlyHere(
+    names: [
+      ".createFile", "forWritingTo:", "forWritingAtPath:", "forUpdating:", "OutputStream",
+      "NSKeyedArchiver", ".write(to:", ".write(toFile:", ".write(toFileAt:",
+    ],
+    files: ["Diagnostics.swift"],
+    instead: "Keep it in memory. Only diagnostics go to a file, and never with the user's text."),
+  OnlyHere(
+    names: ["UserDefaults", "CFPreferencesSetAppValue", "AppStorage", "SceneStorage"],
+    files: [
+      "AIFloatingWindows.swift", "LocalModels.swift", "PermissionSetup.swift",
+      "PersonalGlossary.swift", "Preferences.swift", "SettingsModel.swift", "Tutorial.swift",
+      "UsageCount.swift", "VoicePreferences.swift", "VoiceStatusPanel.swift",
+    ],
+    instead: "Add the setting to Preferences. It must never hold text that the user typed."),
+  OnlyHere(
+    names: [
+      "NSApp.activate", "shared.activate", ".activateIgnoringOtherApps", "ignoringOtherApps:",
+      "current.activate", "NSAlert", ".runModal",
+    ],
+    files: ["PermissionSetup.swift", "SettingsWindow.swift", "Tutorial.swift"],
+    instead: "Show a non-activating panel or a notice. The app of the user keeps the focus."),
+  OnlyHere(
+    names: [".styleMask"], files: [],
+    instead: "Give the style where the panel is made, so that one place shows it takes no focus."),
+  OnlyHere(
+    names: ["main.sync"], files: [],
+    instead: "Use async, or enqueue in InputMonitor. The key waits for as long as the main thread."
+  ),
+  OnlyHere(
+    names: ["readToEnd", "readDataToEndOfFile", ".availableData"],
+    files: ["LocalModelRunner.swift", "OCRRecovery.swift"],
+    instead: "Use a runner that exists. It reads off the main thread and stops a slow helper."),
+  OnlyHere(
+    names: [".waitUntilExit"],
+    files: ["CapsLockDelay.swift", "LocalModelRunner.swift", "OCRRecovery.swift"],
+    instead: "Use a runner that exists. It waits off the main thread and stops a slow helper."),
+  OnlyHere(
+    names: [".localizedDescription"], files: [],
+    instead: "Say what happened and what to do with Localized. This follows the language of macOS."
+  ),
+  OnlyHere(
+    names: [
+      "Thread", "sleep(", "usleep(", "DispatchSemaphore", "DispatchGroup", ".sync", ".sync(",
+    ],
+    files: ["InputMonitor.swift"],
+    instead: "Use async code and Task.sleep. A blocked main thread holds up every key on the Mac."),
+  OnlyHere(
+    names: ["@unchecked", "nonisolated(unsafe)"],
+    files: [
+      "InputMonitor.swift", "RecognizedLine.swift", "RustBridge.swift", "VoiceCapture.swift",
+    ],
+    instead: "Use an actor, @MainActor or a lock that owns the value, so the compiler can check it."
+  ),
+  OnlyHere(
+    names: ["SFSpeechAudioBufferRecognitionRequest", "SFSpeechURLRecognitionRequest"],
+    files: ["AppleVoice.swift"],
+    instead: "Use AppleVoice. It sets requiresOnDeviceRecognition, so no recording leaves the Mac."),
+  OnlyHere(
+    names: ["processInfo.environment", "getenv", "setenv"], files: [],
+    instead: "Use a parameter or a preference. Whoever starts Pim must not change what it does."),
+  OnlyHere(
+    names: [".custom(", "NSFont(name:", "Font(name:"], files: [],
+    instead: "Use the system font. It has Thai letters and follows the settings of the Mac."),
+]
+
+/// Address and app names that only the file with the matching check may hold.
+let textOnlyHere: [(pattern: String, files: Set<String>, instead: String)] = [
+  (
+    #"^https?://"#,
+    ["LocalModels.swift", "MenuBarIcon.swift", "PimWordmark.swift", "VoiceAssets.swift"],
+    "Pim opens no address of its own except the pinned model downloads."
+  ),
+  (
+    #"^(com\.apple\.Terminal|com\.googlecode\.iterm2|com\.mitchellh\.ghostty|net\.kovidgoyal\.kitty|org\.alacritty|dev\.warp\..*|.*wezterm)$"#,
+    ["AccessibilityText.swift"],
+    "Ask AccessibilityText.isTerminal. A second list of terminals would miss the next one."
+  ),
+  (
+    "^AXReplaceRangeWithText$", ["AccessibilityText.swift"],
+    "Write with TextAccess.replace. It checks the field before and reads it back after."
+  ),
+]
+
+/// Floating surfaces are English only, as Earth decided. Settings, menu and notices are bilingual.
+let floating: Set = [
+  "AIFloatingWindows.swift", "LiquidGlassStyle.swift", "QuickActionsWindow.swift",
+  "QuickInput.swift",
+]
+/// Files that hold English on purpose: floating surfaces, instructions for a model, diagnostics,
+/// model names and search words. A whole English sentence anywhere else misses its Thai half.
+let english: Set = floating.union([
+  "AIOptions.swift", "AppleFoundationAI.swift", "Diagnostics.swift", "ModelSummary.swift",
+  "OCRPreparation.swift", "Preferences.swift", "RegionOverlay.swift", "ResultComparison.swift",
+  "SettingsModel.swift", "Strings.swift", "TranslationWorkflow.swift", "Tutorial.swift",
+  "VoiceSettings.swift",
+])
+/// Real windows, which may take the focus.
+let windows: Set = ["PermissionSetup.swift", "SettingsWindow.swift", "Tutorial.swift"]
+let thai = #/[\u{0E00}-\u{0E7F}]/#
+
+/// Keep each risky system call in the file that has the checks around it.
+final class Boundaries: SyntaxVisitor {
+  private let location: SourceLocationConverter
+  private let file: String
+  private let app: Bool
+  private var lines: Set<[Int]> = []
+  private(set) var findings: [String] = []
+  /// The rules that this file is listed for and needs.
+  private(set) var used: Set<Int> = []
+
+  init(_ tree: SourceFileSyntax, file: String) {
+    self.location = SourceLocationConverter(fileName: file, tree: tree)
+    self.file = String(file.split(separator: "/").last ?? "")
+    self.app = !file.contains("TypingAssistantCore/") && !file.contains("PimOCR/")
+    super.init(viewMode: .sourceAccurate)
+  }
+
+  private func report(_ node: some SyntaxProtocol, _ reason: String) {
+    let start = node.startLocation(converter: location)
+    findings.append("\(start.file):\(start.line):\(start.column): error: \(reason)")
+  }
+
+  private func use(_ keys: String..., at node: some SyntaxProtocol) {
+    for (index, rule) in onlyHere.enumerated() {
+      guard let key = keys.first(where: rule.names.contains) else { continue }
+      if rule.files.contains(file) {
+        used.insert(index)
+      } else if lines.insert([index, node.startLocation(converter: location).line]).inserted {
+        report(node, "\(key) does not belong in this file. \(rule.instead)")
+      }
+    }
+  }
+
+  override func visit(_ token: TokenSyntax) -> SyntaxVisitorContinueKind {
+    if case .identifier(let name) = token.tokenKind {
+      use(name.replacingOccurrences(of: "`", with: ""), at: token)
+    }
+    return .skipChildren
+  }
+
+  override func visit(_ attribute: AttributeSyntax) -> SyntaxVisitorContinueKind {
+    use("@" + attribute.attributeName.trimmedDescription, at: attribute)
+    return .visitChildren
+  }
+
+  override func visit(_ modifier: DeclModifierSyntax) -> SyntaxVisitorContinueKind {
+    use(modifier.trimmedDescription, at: modifier)
+    return .visitChildren
+  }
+
+  override func visit(_ macro: MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
+    use("#" + macro.macroName.text, at: macro)
+    return .visitChildren
+  }
+
+  override func visit(_ argument: LabeledExprSyntax) -> SyntaxVisitorContinueKind {
+    if let label = argument.label?.text { use(label + ":", at: argument) }
+    return .visitChildren
+  }
+
+  override func visit(_ member: MemberAccessExprSyntax) -> SyntaxVisitorContinueKind {
+    let name = member.declName.baseName.text
+    let base =
+      member.base?.as(MemberAccessExprSyntax.self)?.declName.baseName.text
+      ?? member.base?.trimmedDescription ?? ""
+    use("." + name, base + "." + name, at: member.declName)
+    // The lines of a web address have to be awaited. Those of a String or a view model do not.
+    if name == "lines", base != "bytes",
+      base.contains(#/(?i)url|address/#) || isAwaited(member)
+    {
+      use("URL.lines", at: member.declName)
+    }
+    if floating.contains(file), base == "S" {
+      report(member, "Write this label in English. Floating surfaces are English only.")
+    }
+    return .visitChildren
+  }
+
+  private func isAwaited(_ node: some SyntaxProtocol) -> Bool {
+    var child = Syntax(node)
+    while let parent = child.parent, !parent.is(CodeBlockItemSyntax.self) {
+      if parent.is(AwaitExprSyntax.self) { return true }
+      if let loop = parent.as(ForStmtSyntax.self) {
+        return loop.awaitKeyword != nil && loop.sequence.id == child.id
+      }
+      child = parent
+    }
+    return false
+  }
+
+  override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    let member = call.calledExpression.as(MemberAccessExprSyntax.self)
+    let plain = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName
+    guard let callee = member?.declName.baseName ?? plain else { return .visitChildren }
+    let name = (member == nil ? "" : ".") + callee.text + "("
+    use(name, name + (call.arguments.first?.label?.text ?? "") + ":", at: callee)
+
+    if let mask = call.arguments.first(where: { $0.label?.text == "styleMask" })?.expression {
+      if !windows.contains(file), !keepsFocus(mask.trimmedDescription) {
+        report(mask, "Add .nonactivatingPanel, or the app of the user loses its focus.")
+      }
+    } else if plain?.text == "NSPanel" || plain?.text == "NSWindow" {
+      report(callee, "Give the window a styleMask with .nonactivatingPanel.")
+    }
+    if plain?.text == "FieldText",
+      call.arguments.contains(where: { $0.expression.is(BooleanLiteralExprSyntax.self) })
+    {
+      report(
+        callee, "Ask isTerminal for this field. A fixed answer lets a line break press Return.")
+    }
+    if plain?.text == "Localized" {
+      if floating.contains(file) {
+        report(callee, "Write this label in English. Floating surfaces are English only.")
+      }
+      checkLanguages(call)
+    }
+    return .visitChildren
+  }
+
+  /// Every choice has to name it, as in `large ? [.titled, .nonactivatingPanel] : [.borderless]`.
+  private func keepsFocus(_ mask: String) -> Bool {
+    let lists = mask.matches(of: #/\[[^\]]*\]/#).map(\.output)
+    let rest = mask.replacing(#/\[[^\]]*\]/#, with: "")
+    return mask.contains(".nonactivatingPanel")
+      && lists.allSatisfy { $0.contains(".nonactivatingPanel") }
+      && !rest.contains(#/\.(?:titled|borderless|closable|resizable|utilityWindow|hudWindow)\b/#)
+  }
+
+  /// `request.requiresOnDeviceRecognition = …` takes nothing but `true`.
+  override func visit(_ sequence: SequenceExprSyntax) -> SyntaxVisitorContinueKind {
+    let parts = Array(sequence.elements)
+    if parts.count > 2, parts[1].is(AssignmentExprSyntax.self),
+      parts[0].as(MemberAccessExprSyntax.self)?.declName.baseName.text
+        == "requiresOnDeviceRecognition",
+      parts.count > 3 || parts[2].trimmedDescription != "true"
+    {
+      report(sequence, "Set this to true and nothing else, or the recording goes to Apple.")
+    }
+    return .visitChildren
+  }
+
+  private func checkLanguages(_ pair: FunctionCallExprSyntax) {
+    let texts = pair.arguments.compactMap { argument in
+      argument.expression.as(StringLiteralExprSyntax.self)?.segments
+        .compactMap { $0.as(StringSegmentSyntax.self)?.content.text }.joined()
+    }
+    guard texts.count == 2 else { return }
+    // An English text may hold a Thai example, such as a word that Pim corrects.
+    if texts[1].matches(of: thai).count > texts[1].matches(of: #/[A-Za-z]/#).count {
+      report(pair, "The second text is the English one. Put the Thai text first.")
+    }
+    if !texts[0].contains(thai), texts[0] != texts[1], texts[0].contains(#/[A-Za-z]{2}/#) {
+      report(pair, "The first text is the Thai one, and this has no Thai in it.")
+    }
+  }
+
+  override func visit(_ text: StringLiteralExprSyntax) -> SyntaxVisitorContinueKind {
+    let value = text.segments.compactMap { $0.as(StringSegmentSyntax.self)?.content.text }.joined()
+    for rule in textOnlyHere
+    where !rule.files.contains(file)
+      && value.range(of: rule.pattern, options: .regularExpression) != nil
+    {
+      report(text, rule.instead)
+    }
+    let call = text.parent?.parent?.parent?.as(FunctionCallExprSyntax.self)
+    if app, !english.contains(file), call?.calledExpression.trimmedDescription != "Localized",
+      value.contains(#/[A-Za-z]{2,} [A-Za-z]+ [A-Za-z]{2,}/#)
+    {
+      report(text, "Show this with Localized(thai, english). Pim speaks both languages.")
+    }
+    if floating.contains(file), value.contains(thai) {
+      report(text, "Write this label in English. Floating surfaces are English only.")
+    }
+    return .visitChildren
+  }
+}
+
+/// Tests run one after another in one process and share its settings with every later test.
+final class SharedSettings: SyntaxVisitor {
+  private static let writers = #/^(?:set[A-Z]|save|select|clear|migrate|remember|useLast)/#
+  private static let restorers: Set = [
+    "preserveDefaults", "prepareRecoveryPreferences", "overrideTutorialVoiceDefaults",
+  ]
+  private let location: SourceLocationConverter
+  private(set) var findings: [String] = []
+
+  init(_ tree: SourceFileSyntax, file: String) {
+    self.location = SourceLocationConverter(fileName: file, tree: tree)
+    super.init(viewMode: .sourceAccurate)
+  }
+
+  override func visit(_ test: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
+    guard
+      test.attributes.contains(where: {
+        $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "Test"
+      }), let body = test.body
+    else { return .visitChildren }
+    let calls = Calls(viewMode: .sourceAccurate)
+    calls.walk(body)
+    guard let write = calls.writes.first, !calls.saved.contains(where: { $0 < write.position })
+    else { return .skipChildren }
+    let start = write.startLocation(converter: location)
+    findings.append(
+      "\(start.file):\(start.line):\(start.column): error: \(test.name.text) changes the settings of "
+        + "every later test. Pass defaults: with a suite of its own, or put this before the change: "
+        + "let restore = preserveDefaults([key]); defer { restore() }"
+    )
+    return .skipChildren
+  }
+
+  private final class Calls: SyntaxVisitor {
+    private(set) var writes: [FunctionCallExprSyntax] = []
+    /// Where a helper saved the settings. In a `defer` it would save what the test has changed.
+    private(set) var saved: [AbsolutePosition] = []
+    /// The names of each SettingsModel, whose setters save. macOS keeps the login item.
+    private var models: Set<String> = []
+
+    override func visit(_ binding: PatternBindingSyntax) -> SyntaxVisitorContinueKind {
+      if let value = binding.initializer?.value, isModel(value) {
+        models.insert(binding.pattern.trimmedDescription)
+      }
+      return .visitChildren
+    }
+
+    private func isModel(_ value: ExprSyntax) -> Bool {
+      value.as(FunctionCallExprSyntax.self)?.calledExpression.trimmedDescription == "SettingsModel"
+        || models.contains(value.trimmedDescription)
+    }
+
+    private func isDeferred(_ node: some SyntaxProtocol) -> Bool {
+      var parent = node.parent
+      while let current = parent, !current.is(DeferStmtSyntax.self) { parent = current.parent }
+      return parent != nil
+    }
+
+    override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+      if let name = call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text {
+        if SharedSettings.restorers.contains(name), !isDeferred(call) {
+          saved.append(call.position)
+        }
+      } else if let member = call.calledExpression.as(MemberAccessExprSyntax.self) {
+        let name = member.declName.baseName.text
+        let base = member.base?.trimmedDescription ?? ""
+        let own = call.arguments.contains {
+          $0.label?.text == "defaults" && !$0.expression.trimmedDescription.hasSuffix(".standard")
+        }
+        if base == "UserDefaults.standard" && ["set", "removeObject"].contains(name)
+          || base == "Preferences" && !own && name.starts(with: SharedSettings.writers)
+          || member.base.map(isModel) == true && name.contains(#/^set[A-Z]/#) && name != "setLogin"
+        {
+          // What a `defer` writes or removes is the repair of an earlier change.
+          if !isDeferred(call) { writes.append(call) }
+        }
+      }
+      return .visitChildren
+    }
+  }
+}
+
 func check(_ source: String, file: String, settings: Bool) -> [String] {
   let tree = Parser.parse(source: source)
   let checker = UIChecks(tree, file: file, settings: settings)
   checker.walk(OperatorTable.standardOperators.foldAll(tree) { _ in })
+  return checker.findings
+}
+
+func boundaries(_ source: String, file: String) -> Boundaries {
+  let tree = Parser.parse(source: source)
+  let checker = Boundaries(tree, file: file)
+  checker.walk(tree)
+  return checker
+}
+
+func sharedSettings(_ source: String, file: String) -> [String] {
+  let tree = Parser.parse(source: source)
+  let checker = SharedSettings(tree, file: file)
+  checker.walk(tree)
   return checker.findings
 }
 
@@ -133,21 +601,123 @@ for example in [
 let allowed =
   #"Text(Localized("แอป \(name)", "App \(name)").s).font(SettingsStyle.label).frame(maxWidth: .infinity)"#
 precondition(check(allowed, file: "accepted", settings: true).isEmpty)
+for example in [
+  "if AXIsProcessTrusted() { }",
+  "AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString)",
+  "AXUIElementCopyAttributeValue(field, kAXValueAttribute as CFString, &value)",
+  "event.postToPid(pid)",
+  "event.post(tap: .cghidEventTap)",
+  "CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)",
+  "let board = NSPasteboard.general",
+  "let (data, _) = try await URLSession.shared.data(from: url)",
+  "let make = Process.self",
+  #"print("typed: \(text)")"#,
+  "try data.write(to: url)",
+  "NSApp.activate(ignoringOtherApps: true)",
+  "Thread.sleep(forTimeInterval: 1)",
+  "final class Shared: @unchecked Sendable { }",
+  "nonisolated(unsafe) var shared = 0",
+  #"ProcessInfo.processInfo.environment["PIM"]"#,
+  #"Text("a").font(.custom("Sarabun", size: 13))"#,
+  #"let page = URL(string: "https://example.com")"#,
+  #"if bundle == "com.apple.Terminal" { }"#,
+  "NSPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)",
+  "let text = FieldText(answer, atPrompt: false)",
+  "guard environment.processTrusted() else { return }",
+  "let title = try await page.lines.first { _ in true }",
+  "for try await line in address.lines { }",
+  "let lines = pageURL.lines",
+  "let page = try Data(contentsOf: address)",
+  "request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition",
+  "NSRunningApplication.current.activate(options: .activateAllWindows)",
+  "NSPanel(contentRect: .zero, styleMask: big ? [.titled, .nonactivatingPanel] : .borderless)",
+  "panel.styleMask.remove(.nonactivatingPanel)",
+  "DispatchQueue.main.sync { ask() }",
+  "let answer = pipe.fileHandleForReading.readDataToEndOfFile()",
+  "label = error.localizedDescription",
+  #"Localized("Ready", "พร้อม")"#,
+  #"item.toolTip = scope(all ? "Applies to every app" : "One app")"#,
+] {
+  precondition(
+    !boundaries(example, file: "Rejected.swift").findings.isEmpty, "Rule missed \(example)")
+}
+for example in [#"Text("แปล")"#, "Text(S.ready.s)", #"Localized("แปล", "Translate").s"#] {
+  precondition(
+    !boundaries(example, file: "QuickInput.swift").findings.isEmpty, "Rule missed \(example)")
+}
+for example in [
+  "// AXIsProcessTrusted() and NSPasteboard are named in this comment",
+  "try await Task.sleep(for: .seconds(1))",
+  "request.requiresOnDeviceRecognition = true",
+  "ForEach(summary.lines) { line in Text(line) }",
+  "let count = summary.lines.count",
+  "NSPanel(contentRect: .zero, styleMask: big ? [.nonactivatingPanel] : [.nonactivatingPanel, .titled])",
+  "NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel], backing: .buffered, defer: false)",
+  #"Localized("เช่น กด ในประโยคไทย", "For example กด in a Thai sentence")"#,
+  #"Localized("Pim", "Pim")"#,
+  #"item.toolTip = Localized("ใช้กับทุกแอป", "Applies to every app").s"#,
+] {
+  let findings = boundaries(example, file: "Accepted.swift").findings
+  precondition(findings.isEmpty, "Wrongly refused \(example): \(findings)")
+}
 
-let root = URL(fileURLWithPath: "Sources/TypingAssistant", isDirectory: true)
+for example in [
+  #"@Test func a() { UserDefaults.standard.set(true, forKey: "a") }"#,
+  "@Test(arguments: [1]) @MainActor func a(b: Int) async { Preferences.setLanguage(.thai) }",
+  "@Test func a() { Preferences.save(key, for: .layout) }",
+  "@Test @MainActor func a() { let model = SettingsModel(); model.setTone(.formal) }",
+  "@Test @MainActor func a() { SettingsModel(models: store).setTone(.formal) }",
+  "@Test func a() { Preferences.setLanguage(.thai, defaults: .standard) }",
+  "@Test func a() { defer { preserveDefaults([key])() }; Preferences.setLanguage(.thai) }",
+  "@Test func a() { Preferences.setLanguage(.thai); let restore = preserveDefaults([key]); defer { restore() } }",
+] {
+  precondition(!sharedSettings(example, file: "rejected").isEmpty, "Rule missed \(example)")
+}
+for example in [
+  "@Test func a() { Preferences.setLanguage(.thai, defaults: own) }",
+  "@Test func a() { let restore = preserveDefaults([key]); defer { restore() }; Preferences.setLanguage(.thai) }",
+  "@Test func a() { #expect(Preferences.aiEnabled()) }",
+  "@Test func a() { defer { UserDefaults.standard.removeObject(forKey: key) }; read(key) }",
+  "@Test @MainActor func a() { let model = SettingsModel(); field.view.setSelectedRange(range); use(model) }",
+  "func helper() { Preferences.setLanguage(.thai) }",
+] {
+  precondition(sharedSettings(example, file: "accepted").isEmpty, "Wrongly refused \(example)")
+}
+
+let root = URL(fileURLWithPath: "Sources", isDirectory: true)
 guard let paths = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else {
   fatalError("Run from the repository root.")
 }
 var errors = [String]()
 var files = 0
+var needed = onlyHere.map { _ in Set<String>() }
 for case let file as URL in paths where file.pathExtension == "swift" {
   let source = try String(contentsOf: file, encoding: .utf8)
-  errors += check(source, file: file.path, settings: file.pathComponents.contains("Settings"))
+  if file.pathComponents.contains("TypingAssistant") {
+    errors += check(source, file: file.path, settings: file.pathComponents.contains("Settings"))
+  }
+  let checker = boundaries(source, file: file.path)
+  errors += checker.findings
+  for index in checker.used { needed[index].insert(file.lastPathComponent) }
   files += 1
 }
 guard files > 0 else { fatalError("No Swift app sources found.") }
+let tests = FileManager.default.enumerator(atPath: "Tests")
+while let file = tests?.nextObject() as? String {
+  guard file.hasSuffix(".swift") else { continue }
+  errors += sharedSettings(
+    try String(contentsOfFile: "Tests/" + file, encoding: .utf8), file: "Tests/" + file)
+  files += 1
+}
+for (rule, needed) in zip(onlyHere, needed) {
+  for file in rule.files.subtracting(needed) {
+    errors.append(
+      "scripts/check-ui.swift: error: \(file) uses none of these any more, so take it out of their "
+        + "list in onlyHere: \(rule.names.sorted().joined(separator: ", "))")
+  }
+}
 if !errors.isEmpty {
   for error in errors.sorted() { print(error) }
   exit(1)
 }
-print("UI rules passed for \(files) Swift files")
+print("Swift rules passed for \(files) files")

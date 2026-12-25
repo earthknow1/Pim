@@ -1087,7 +1087,7 @@ func sessionExplicitCommandPreemptsPreparingAuto(action: ShortcutAction, waiting
   await h.session.handle(.layout, settings: settings).value
   try #require(h.text == "ไทย")
   var gate: CheckedContinuation<Void, Never>?
-  var held = true
+  let held = Changing(true)
   var waiting = false
   var selected = false
   if waitingForModifiers {
@@ -1098,7 +1098,7 @@ func sessionExplicitCommandPreemptsPreparingAuto(action: ShortcutAction, waiting
     h.field.useKeyboardTransport()
     h.field.keyboardModifiers = {
       waiting = true
-      return held ? .maskShift : []
+      return held.value ? .maskShift : []
     }
   } else {
     h.prepareTarget = { await withCheckedContinuation { gate = $0 } }
@@ -1108,7 +1108,7 @@ func sessionExplicitCommandPreemptsPreparingAuto(action: ShortcutAction, waiting
   h.prepareTarget = {}
   h.field.keyboardEvents = nil
   let explicit = h.session.handle(action, settings: settings)
-  held = false
+  held.value = false
   gate?.resume()
   await explicit.value
 
@@ -4846,15 +4846,15 @@ func repeatingTheShortcutTooSoonLeavesTheNewAnswerToBeRead(readOnly: Bool) async
   try await Task.sleep(for: .milliseconds(30))
   #expect(presses == 1 && h.aiResult != nil && h.text == "Send it")
 
-  var held = chord
-  h.field.keyboardModifiers = { held }
+  let held = Changing(chord)
+  h.field.keyboardModifiers = { held.value }
   #expect(try !passes(key(28, chord)))
   try await h.waitUntil { presses == 2 }
   try await Task.sleep(for: .milliseconds(20))
   // Quick Actions is not opening, so Return and Paste must not be held for it.
   #expect(try passes(key(36)) && passes(key(9, .maskCommand)))
   #expect(h.text == "Send it")
-  held = []
+  held.value = []
   try await h.waitUntil { h.aiResult == nil }
   #expect(h.text == "ส่งเลย" && generated == 1 && presses == 2 && h.quickActions == nil)
 }

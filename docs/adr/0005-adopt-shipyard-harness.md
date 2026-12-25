@@ -2,12 +2,10 @@
 status: accepted
 ---
 
-# ใช้ shipyard harness และให้ CLAUDE.md เป็น symlink ไป AGENTS.md
+# ใช้ shipyard harness และเก็บกฎของ agent ไว้ใน AGENTS.md ไฟล์เดียว
 
-วันที่ 2026-12-09 โครงการย้ายข้อบังคับที่ตรวจได้เข้า CI และเลิกโหลด skill ของ repo ตาม [ผลทดลองชุดคำสั่ง](https://github.com/earthknow1/typing-assistant/blob/818c923de888b90358f4e2cad0383fa0646c91ce/docs/evals/context-2026-12/README.md).
-CI ตรวจให้ `CLAUDE.md` ชี้ไป `AGENTS.md` ตามการตัดสินใจเดิม.
+วันที่ 2026-12-09 โครงการย้ายข้อบังคับที่ตรวจได้เข้า CI และเลิกโหลด skill ของ repo ตามผลทดลองชุดคำสั่ง.
+ตอนนั้นให้ `CLAUDE.md` เป็น symlink ไป `AGENTS.md`. รีโปสาธารณะนี้มีเฉพาะ `AGENTS.md` ตั้งแต่นำโค้ดเข้ามาเมื่อ 2026-12-23 จึงไม่มี `CLAUDE.md`.
 
 แก้คำสั่งที่ `AGENTS.md` เพื่อให้ Codex และ Claude Code อ่านกฎชุดเดียวกัน.
-ตรวจด้วย `test -L CLAUDE.md && test "$(readlink CLAUDE.md)" = AGENTS.md`.
-[คำศัพท์](../../GLOSSARY.md) ใช้ร่วมกับ `CONTEXT.md` ผ่าน symlink เช่นกัน.
-ดู [แนวทาง UI](../../design-system/README.md) สำหรับแหล่งที่มาของส่วนประกอบและ tokens.
+[คำศัพท์](../../GLOSSARY.md) ใช้ร่วมกับ `CONTEXT.md` ผ่าน symlink.

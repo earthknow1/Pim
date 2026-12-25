@@ -456,11 +456,11 @@ func voiceUndoRechecksInvalidationAfterWaitingForModifiers(interrupted: Bool) as
   await session.receive(.final("spoken"), for: id)
   field.forDictation = true
   var waiting = false
-  var held = true
+  let held = Changing(true)
   var deletions = 0
   field.keyboardModifiers = {
     waiting = true
-    return held ? .maskCommand : []
+    return held.value ? .maskCommand : []
   }
   field.keyboardEvents = { [unowned field] event in
     if event.type == .keyDown {
@@ -479,7 +479,7 @@ func voiceUndoRechecksInvalidationAfterWaitingForModifiers(interrupted: Bool) as
   } else {
     session.invalidateUndo()
   }
-  held = false
+  held.value = false
   #expect(await first.value)
   #expect(deletions == 1 && field.view.string == "prefix\n")
   #expect(!session.canUndo)

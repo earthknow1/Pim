@@ -13,7 +13,7 @@ jobs:
     if: github.event.deleted != true
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -21,6 +21,12 @@ jobs:
         run: |
           python3 scripts/test-check-model-benchmarks.py
           python3 scripts/check-model-benchmarks.py
+      - name: Check the subject of each new commit
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/check-repo.py --commits "$BASE" "$HEAD_SHA"
       - name: Test diagnostics policy
         run: python3 scripts/test-check-diagnostics.py
       - name: Check each feature commit and the PR title

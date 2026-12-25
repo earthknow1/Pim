@@ -149,7 +149,7 @@ private enum FixtureError: Error {
 }
 
 @Test @MainActor func primaryKeySpanExtendsBackOverMistypedWordSpans() throws {
-  // Evidence table of .scratch/real-use-recovery/spec.md: every row converted one word before.
+  // Every row converted only its last word before.
   for (intended, layout) in [
     ("the build still fails on your machine", KeyboardLayout.thai),
     ("please review my pull request when you have time", .thai),

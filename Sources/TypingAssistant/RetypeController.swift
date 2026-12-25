@@ -7,17 +7,22 @@ import TypingAssistantCore
   private let enabled: @MainActor () -> Bool
   private let hasPendingInput: @MainActor () -> Bool
   private let environment: ReplacementEnvironment
+  private let convert: @MainActor (String, KeyboardLayout) -> String?
   private var run = TypingRun()
   private(set) var runPID: pid_t?
 
   init(
     enabled: @escaping @MainActor () -> Bool,
     hasPendingInput: @escaping @MainActor () -> Bool,
-    environment: ReplacementEnvironment = .init()
+    environment: ReplacementEnvironment = .init(),
+    convert: @escaping @MainActor (String, KeyboardLayout) -> String? = {
+      Keyboard.convert($0, from: $1)
+    }
   ) {
     self.enabled = enabled
     self.hasPendingInput = hasPendingInput
     self.environment = environment
+    self.convert = convert
   }
 
   var hasRun: Bool { !run.text.isEmpty }
@@ -44,7 +49,7 @@ import TypingAssistantCore
     guard command == .layout else { return .noInsertionPoint }
     let source = run.text
     guard let layout = run.layout, !source.isEmpty,
-      let converted = Keyboard.convert(source, from: layout), converted != source
+      let converted = convert(source, layout), converted != source
     else { return .nothingToConvert }
     guard let pid = runPID, pid == environment.frontmostPID(), enabled(),
       !environment.secureInputEnabled()
@@ -53,6 +58,9 @@ import TypingAssistantCore
       return .stale
     }
     guard Self.countable(source) else { return .noInsertionPoint }
+    guard let result = FieldText(converted, atPrompt: environment.isTerminal(pid)) else {
+      return .failed
+    }
     // Shift is the default trigger and our private-state events carry no modifiers.
     let held: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
     let deadline = ContinuousClock.now.advanced(by: .seconds(1))
@@ -69,7 +77,7 @@ import TypingAssistantCore
     for _ in 0..<source.count {
       guard await key(51, pid: pid, source: eventSource) else { return .unverified }
     }
-    for character in converted {
+    for character in result.string {
       guard await key(0, text: String(character), pid: pid, source: eventSource) else {
         return .unverified
       }

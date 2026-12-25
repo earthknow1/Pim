@@ -2,8 +2,9 @@
 """Check that a built Pim carries its licence notices and no path from the Mac that built it.
 
 usage: check-bundle.py [Pim.app]
-Without an app, only check that the notices were reviewed for every pinned version, and that
-the Swift sources use nothing that compiles the build folder into the app.
+Without an app, only check that the notices were reviewed for every pinned version, that every
+licence file they promise is one that this script looks for in the app, and that no source file
+asks for the build folder. This part also runs on Linux and before each package.
 """
 
 import os
@@ -23,10 +24,12 @@ CORE_FILES = (
     "en_words.txt", "layout-english.lm", "layout-thai.lm", "Langslip/langslip.js",
     "DATA-NOTICE.md", "RightType-LICENSE.txt", "Langslip/LICENSE.txt", "Langslip/NOTICE.md",
 )
+# Copied by the build scripts. MLX is only in the build for Apple silicon.
+LICENCES = ("Rust-COPYRIGHT-library.html", "llama.cpp-LICENSE.txt", "llama.cpp-jsonhpp-LICENSE.txt")
+MLX_LICENCE = "MLX-LICENSE.txt"
 PINNED = ("build-langslip.sh", "build-local-model.sh", "build-voice.sh")
 PIN = re.compile(r"^(?:revision|version|sha256|hash)=(\S+)$", re.M)
 CRATE = re.compile(r'^name = "(.+)"\nversion = "(.+)"\nsource = ', re.M)
-# Some SwiftPM versions build the first one with the build folder's path; the second is a path.
 BUILD_PATH = re.compile(r"\bBundle\.module\b|#filePath\b")
 HOME = rb"/(?:Users|home)/[^/\x00-\x1f]+/"
 MLX = Path("Contents/Frameworks/libmlx.dylib")
@@ -54,6 +57,28 @@ def pin_errors(root=ROOT):
             )
 
 
+def promise_errors(root=ROOT):
+    notices = root / "Resources" / NOTICES
+    if not notices.is_file():
+        return
+    table = notices.read_text(encoding="utf-8").partition("\n## Files beside this one\n")[2].partition("\n## ")[0]
+    known = {*COPIES, *CORE_FILES, *LICENCES, MLX_LICENCE, CORE}
+    rows = [line.strip().strip("|").split("|")[0].strip() for line in table.splitlines() if "|" in line]
+    # The first two are the heading and the line under it.
+    for row in rows[2:]:
+        if not re.fullmatch(r"`[^`]+`(?:(?:,| and|, inside) `[^`]+`)*", row):
+            yield (
+                f"Resources/{NOTICES}: cannot read {row!r} in the first column of 'Files beside this one';"
+                " write only `name` or `name` and `name`"
+            )
+            continue
+        for name in re.findall(r"`([^`]+)`", row):
+            if name not in known:
+                yield f"Resources/{NOTICES}: promises {name}, but nothing checks it; add it to scripts/check-bundle.py"
+    if not rows[2:]:
+        yield f"Resources/{NOTICES}: no table under 'Files beside this one'; list the licence files there"
+
+
 def source_errors(root=ROOT):
     for file in sorted((root / "Sources").rglob("*.swift")):
         for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
@@ -74,10 +99,9 @@ def notice_errors(app, root=ROOT):
     resources = app / "Contents/Resources"
     required = {resources / name: source for name, source in COPIES.items()}
     required |= {core_folder(app) / name: f"{CORE_SOURCE}/{name}" for name in CORE_FILES}
-    required |= dict.fromkeys(
-        [resources / "Rust-COPYRIGHT-library.html", resources / "llama.cpp-LICENSE.txt"])
+    required |= {resources / name: None for name in LICENCES}
     if (app / MLX).exists():
-        required[resources / "MLX-LICENSE.txt"] = None
+        required[resources / MLX_LICENCE] = None
     for file, source in required.items():
         name = file.relative_to(app)
         if not file.is_file() or not file.stat().st_size:
@@ -109,7 +133,7 @@ def path_errors(app, root=ROOT):
 def main(arguments):
     if len(arguments) > 1:
         sys.exit(__doc__)
-    errors = [*pin_errors(), *source_errors()]
+    errors = [*pin_errors(), *promise_errors(), *source_errors()]
     if arguments:
         app = Path(arguments[0])
         if not (app / "Contents").is_dir():

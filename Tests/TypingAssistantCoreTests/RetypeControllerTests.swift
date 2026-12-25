@@ -20,9 +20,15 @@ import Testing
   lazy var input = InputMonitor(
     secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil })
 
+  var isTerminal = false
+
   init(line: String = "") { self.line = line }
 
-  func controller() -> RetypeController {
+  func controller(
+    convert: @escaping @MainActor (String, KeyboardLayout) -> String? = {
+      Keyboard.convert($0, from: $1)
+    }
+  ) -> RetypeController {
     RetypeController(
       enabled: { [unowned self] in enabled },
       hasPendingInput: { [unowned self] in input.hasPendingInput },
@@ -32,6 +38,7 @@ import Testing
           onPIDRead()
           return pid
         },
+        isTerminal: { [unowned self] _ in isTerminal },
         selectKeyboard: { [unowned self] in
           keyboard = $0
           return true
@@ -58,7 +65,7 @@ import Testing
           } else {
             line += NSEvent(cgEvent: event)!.characters!
           }
-        }))
+        }), convert: convert)
   }
 
   func type(_ text: String, layout: KeyboardLayout, into controller: RetypeController) {
@@ -84,6 +91,18 @@ import Testing
   harness.events = 0
   #expect(await controller.perform(.layout) == .nothingToConvert)
   #expect(harness.events == 0)
+}
+
+/// Backspace has no way back, so the check comes before the first one.
+@Test @MainActor func retypeDeletesNothingWhenAPromptCannotTakeTheConversion() async {
+  let harness = RetypeHarness(line: "echo ")
+  harness.isTerminal = true
+  let controller = harness.controller { _, _ in "one\ntwo" }
+  harness.type("l;ylfu", layout: .english, into: controller)
+
+  #expect(await controller.perform(.layout) == .failed)
+  #expect(harness.events == 0)
+  #expect(harness.line == "echo l;ylfu")
 }
 
 @Test @MainActor func retypeCanKeepTheKeyboardWhenRequested() async {

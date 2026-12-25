@@ -1,0 +1,21 @@
+# The engine sees everything that is typed. It must not be able to keep it or send it:
+# files, network, other programs and the environment belong to the app.
+disallowed-types = [
+  { path = "std::fs::File", reason = "the engine opens no files; let the app pass the bytes in" },
+  { path = "std::fs::OpenOptions", reason = "the engine opens no files; let the app pass the bytes in" },
+  { path = "std::net::TcpStream", reason = "nothing that is typed may leave this Mac" },
+  { path = "std::net::TcpListener", reason = "nothing that is typed may leave this Mac" },
+  { path = "std::net::UdpSocket", reason = "nothing that is typed may leave this Mac" },
+  { path = "std::os::unix::net::UnixStream", reason = "the engine talks only to its caller" },
+  { path = "std::process::Command", reason = "the engine starts no programs" },
+]
+disallowed-methods = [
+  { path = "std::fs::read", reason = "the engine opens no files; let the app pass the bytes in" },
+  { path = "std::fs::read_to_string", reason = "the engine opens no files; let the app pass the bytes in" },
+  { path = "std::fs::write", reason = "typed text must never reach a file" },
+  { path = "std::fs::copy", reason = "typed text must never reach a file" },
+  { path = "std::io::stdout", reason = "typed text must never reach a log; return the value" },
+  { path = "std::io::stderr", reason = "typed text must never reach a log; return the value" },
+  { path = "std::env::var", reason = "take a parameter; whoever starts Pim must not change what it does" },
+  { path = "std::env::var_os", reason = "take a parameter; whoever starts Pim must not change what it does" },
+]
