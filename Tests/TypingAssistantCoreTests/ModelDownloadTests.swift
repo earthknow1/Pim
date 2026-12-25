@@ -276,7 +276,8 @@ func aWrongPartOfTheModelFileIsNotAppended(range: String) async throws {
 @MainActor
 func aServerThatCannotResumeStartsAgainButNotForEver(etag: String?) async throws {
   try await withServer { index, _ in
-    .init(body: body, etag: etag, ranges: false, cut: index < 5 ? 200_000 : nil)
+    .init(
+      body: body, etag: etag, ranges: false, cut: index < 4 ? 200_000 : index == 4 ? 100_000 : nil)
   } test: { server, root in
     let store = modelStore(root)
     let model = fixture(server.url)
@@ -284,7 +285,8 @@ func aServerThatCannotResumeStartsAgainButNotForEver(etag: String?) async throws
     #expect(store.state(of: model) == .failed)
     #expect(server.requests.count == 5)
     #expect(server.requests.last?.range == (etag == "\"v1\"" ? "bytes=200000-" : nil))
-    #expect(files(root) == ["Partial-fixture.gguf"])
+    // The start that is one too many does not cost what is there.
+    #expect(store.partialBytes(model) == 200_000)
     await store.install(model).value
     #expect(store.state(of: model) == .installed)
   }

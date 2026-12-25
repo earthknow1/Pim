@@ -138,7 +138,8 @@ struct ModelDownload: Sendable {
       // The pause can end late, and so can an answer that asks for a new start.
       if let lastData, lastData.duration(to: clock.now) >= patience.outage { throw last }
       let connection = ModelDownloadConnection(
-        self, file: file, resumes: !changed, progress: progress)
+        self, file: file, resumes: !changed,
+        mayRestart: changed || restarts < patience.restarts, progress: progress)
       do {
         try await connection.run()
         return partial
@@ -268,6 +269,7 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   private let download: ModelDownload
   private let progress: @Sendable (Double) -> Void
   private let etag: String?
+  private let mayRestart: Bool
   private var position: Int64
   private var checked: Int64 = 0
   private let file: FileHandle
@@ -278,11 +280,12 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   private(set) var restarted = false
 
   init(
-    _ download: ModelDownload, file: FileHandle, resumes: Bool,
+    _ download: ModelDownload, file: FileHandle, resumes: Bool, mayRestart: Bool,
     progress: @escaping @Sendable (Double) -> Void
   ) {
     self.download = download
     self.file = file
+    self.mayRestart = mayRestart
     self.progress = progress
     position = ModelFileStamp(file.fileDescriptor)?.bytes ?? 0
     etag = resumes && position > 0 ? ModelDownload.tag(of: file)?.etag : nil
@@ -329,6 +332,7 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
         throw ModelDownload.Failure.refused
       }
       restarted = position > 0
+      guard !restarted || mayRestart else { throw ModelDownload.Failure.refused }
       try download.restart(file, etag: etag)
       position = 0
     case 206 where self.etag != nil:
