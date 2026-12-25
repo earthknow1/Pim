@@ -1614,10 +1614,13 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
     }
   }
 
+  // As in KeyboardFocus, a live temporary selection gets no new system question.
+  private var lastKeyboardAnswer = true
   private func keyboardStays() -> Bool {
     onKeyboardQuestion()
     defer { afterKeyboardQuestion() }
-    return !keyboardIsElsewhere
+    lastKeyboardAnswer = !keyboardIsElsewhere
+    return lastKeyboardAnswer
   }
 
   var context: TextContext? {
@@ -1694,7 +1697,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
         post: {
           self.canDispatch(evidence)
             && KeyboardReplacement.mayPost(
-              $0, evidence: evidence, keyboardStays: !self.keyboardIsElsewhere)
+              $0, evidence: evidence, keyboardStays: self.lastKeyboardAnswer)
             && keyboardEvents($0)
         })
     }
@@ -1715,7 +1718,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
             !snapshot.isAutoCorrection || mayBegin(snapshot.context.selection)
           },
           mayBegin: { mayBegin(snapshot.range) }, checkKeyboard: keyboardStays,
-          keyboardStays: { !self.keyboardIsElsewhere && self.origin == snapshot.context.origin },
+          keyboardStays: { self.lastKeyboardAnswer && self.origin == snapshot.context.origin },
           write: { _ in
             self.replacementStarted = true
             return .attributeUnsupported
@@ -1765,7 +1768,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
             !snapshot.isAutoCorrection || mayBegin(snapshot.context.selection)
           },
           mayBegin: { mayBegin(snapshot.range) }, checkKeyboard: keyboardStays,
-          keyboardStays: { !self.keyboardIsElsewhere && self.origin == snapshot.context.origin },
+          keyboardStays: { self.lastKeyboardAnswer && self.origin == snapshot.context.origin },
           write: { value in
             axWrite(self.view.selectedRange(), value)
             return self.selectedTextStatus

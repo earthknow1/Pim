@@ -6849,3 +6849,19 @@ func retypeWarnsWhenTypingGoesToAPanel(changedBundle: Bool) async throws {
   #expect(h.seenNotices == (changedBundle ? [] : [CommandStatus.unverified.message]))
   #expect(!h.session.showsUndoNotice)
 }
+
+@Test @MainActor func aPanelDuringArrowSelectionUsesTheLastFocusAnswer() async throws {
+  let h = SessionHarness("I said wmp")
+  defer { h.close() }
+  h.use(.arrowKeys)
+  let post = try #require(h.field.keyboardEvents)
+  h.field.keyboardEvents = { [unowned h] event in
+    let result = post(event)
+    if event.type == .keyDown && event.flags.contains(.maskShift) {
+      h.field.keyboardIsElsewhere = true
+    }
+    return result
+  }
+  await h.perform(.layout)
+  #expect(h.field.keyboardIsElsewhere && h.text == "I said ไทย")
+}
