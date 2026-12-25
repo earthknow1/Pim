@@ -8,7 +8,7 @@ Pim is a Mac menu bar app for people who type in both Thai and English and forge
 It also switches the keyboard to the right language, so you can keep typing.
 It can translate, rewrite and take dictation too, though [some of that needs a newer macOS](#what-else-it-does).
 
-- **Pim does not send your text off your Mac.** Everything runs on the machine, and there is no account.
+- **Pim does not send your text or your voice off your Mac.** Fixing, translating, rewriting and dictation all run on this Mac, and there is no account. For the parts that use Apple's systems, see [what Apple says](PRIVACY.en.md#when-the-network-is-used).
 - **Made for macOS 14 or later**, but the automated tests run only on macOS 26 so far. Nobody knows yet how well it works on older versions.
 - **Works with the ABC, U.S. or Canadian keyboard together with Thai (Kedmanee)**, and no others yet.
 - **There is no download yet.** For now you have to [build it from source](#install).

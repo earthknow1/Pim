@@ -20,9 +20,7 @@
 หน้า Releases ยังไม่มีไฟล์ ถ้าสร้างแอปเอง ต้องดึงโค้ดล่าสุดแล้วสร้างใหม่จึงจะได้ตัวที่แก้แล้ว
 เมื่อมีไฟล์ให้ดาวน์โหลด Pim ก็ยังไม่แจ้งรุ่นใหม่ในแอป ให้กด **Watch → Custom → Releases** บน GitHub เพื่อรับแจ้ง
 
-สิ่งที่ควรรู้:
-
-- **App Sandbox** ซึ่งจำกัดว่าแอปแตะไฟล์อะไรได้บ้าง Pim ไม่ได้ใช้ macOS จึงไม่ได้กันให้ Pim แตะได้แค่ไฟล์ของตัวเอง
+สิ่งที่ควรรู้: Pim ไม่ได้ใช้ **App Sandbox** ของ macOS ซึ่งจำกัดว่าแอปแตะไฟล์อะไรได้บ้าง macOS จึงไม่ได้กันให้ Pim แตะได้แค่ไฟล์ของตัวเอง
 
 # Reporting a security problem
 
@@ -44,6 +42,4 @@ Only the latest code on `main` gets fixes at the moment, and there is no promise
 There is nothing in Releases yet. If you built Pim yourself, pull the latest code and build again to get a fix.
 Once there are downloads, Pim will still not tell you about new versions. Choose **Watch → Custom → Releases** on GitHub to hear about them.
 
-Worth knowing:
-
-- **App Sandbox** limits which files an app can touch. Pim does not use it, so macOS does not keep it to its own files.
+Worth knowing: Pim does not use the macOS **App Sandbox**, which limits the files an app can touch, so macOS does not keep it to its own files.
