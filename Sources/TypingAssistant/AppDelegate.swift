@@ -62,6 +62,7 @@ import notify
   private let captureText: CaptureText
   private let messages: MessageLog
   private let spokenResult: SpokenResult
+  private let sounds: DictationSounds
   private lazy var screenshot: ScreenshotCapture = {
     let capture = ScreenshotCapture()
     capture.isPanning = { [weak input] in input?.panningScreenText == true }
@@ -166,7 +167,7 @@ import notify
       voicePanel.update(
         status, sourceWindow: FocusedElement.withInputBudget { field.focusedWindowFrame })
     },
-    failure: { [weak self] error in self?.session.showNotice(error.message.s) })
+    failure: { [weak self] error in self?.session.showNotice(error.message.s) }, sounds: sounds)
   private let compatibility = CompatibilityController()
   private lazy var commands = CommandController(
     field: field,
@@ -241,10 +242,11 @@ import notify
   init(
     input: InputMonitor = InputMonitor(), selectionButton: SelectionButton = SelectionButton(),
     captureText: CaptureText = CaptureText(), messages: MessageLog = MessageLog(),
-    spokenResult: SpokenResult = SpokenResult()
+    spokenResult: SpokenResult = SpokenResult(), sounds: DictationSounds = DictationSounds()
   ) {
     self.messages = messages
     self.spokenResult = spokenResult
+    self.sounds = sounds
     self.input = input
     self.selectionButton = selectionButton
     self.captureText = captureText

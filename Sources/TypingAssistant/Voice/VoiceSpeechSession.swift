@@ -52,6 +52,10 @@ struct VoiceAudioChunk: Sendable {
   private var decoder: (any VoiceDecoder)?
   private(set) var segment = 0
   private var segmentStart: CMTime?
+  /// Tink is audible for 40 ms. The rest is for the way through the speaker and the room.
+  private static let startSoundLength: TimeInterval = 0.1
+  private var startSound: (playing: DictationSounds.Playing, asked: CMTime)?
+  private var ignoredUntil: CMTime?
   private static let restartBufferFrames = 16_000 * 150 / 1_000
   private var freshSamples: [Float] = []
   private var task: Task<Void, Never>?
@@ -124,12 +128,14 @@ struct VoiceAudioChunk: Sendable {
         for try await chunk in recording.stream {
           try Task.checkCancellation()
           if let edit = latestEdit(), edit != segmentStart { restartDecoder(at: edit) }
-          let samples = chunk.samples(since: segmentStart)
-          guard !samples.isEmpty else { continue }
           if !receivedSamples {
+            guard !chunk.samples(since: segmentStart).isEmpty else { continue }
             receivedSamples = true
             onFirstSamples()
           }
+          if hearsStartSound() { continue }
+          let samples = chunk.samples(since: [segmentStart, ignoredUntil].compactMap { $0 }.max())
+          guard !samples.isEmpty else { continue }
           if stopOnSilence && activity.timedOut(after: samples) {
             onEvent(.silence)
             break
@@ -158,6 +164,25 @@ struct VoiceAudioChunk: Sendable {
     guard edit != segmentStart else { return }
     resetDecoder()
     segmentStart = edit
+  }
+
+  /// The microphone hears the sound that marks the start too, and it must not be written down.
+  func leaveOut(_ sound: DictationSounds.Playing) {
+    startSound = (sound, CMClockGetTime(CMClockGetHostTimeClock()))
+  }
+
+  /// True until macOS says that the audible part is over, however late it began.
+  private func hearsStartSound() -> Bool {
+    guard let startSound else { return false }
+    let now = CMClockGetTime(CMClockGetHostTimeClock())
+    if let position = startSound.playing.position(), position < Self.startSoundLength {
+      if (now - startSound.asked).seconds < 1 { return true }
+      // A sound that has not come by now must not come later either.
+      startSound.playing.stop()
+    }
+    self.startSound = nil
+    ignoredUntil = now
+    return false
   }
 
   private func resetDecoder() {
@@ -190,6 +215,8 @@ struct VoiceAudioChunk: Sendable {
     task = nil
     resetDecoder()
     segmentStart = nil
+    startSound = nil
+    ignoredUntil = nil
   }
 
   private func releasePreparation() {
