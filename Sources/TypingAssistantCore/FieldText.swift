@@ -15,12 +15,13 @@ public struct FieldText: Sendable {
 
   /// For a paste into an app whose field cannot be read.
   public init?(_ text: String, atPrompt isTerminal: Bool) {
-    guard
-      !isTerminal
-        || !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
-    else { return nil }
+    guard !isTerminal || !text.unicodeScalars.contains(where: Self.isKey) else { return nil }
     self.init(unchecked: text)
   }
 
   private init(unchecked text: String) { string = text }
+
+  private static func isKey(_ scalar: Unicode.Scalar) -> Bool {
+    [.control, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
+  }
 }
