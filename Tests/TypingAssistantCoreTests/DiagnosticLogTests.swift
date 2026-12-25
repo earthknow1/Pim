@@ -765,3 +765,28 @@ func deletingTheLogRefusesAChangedFolder(link: Bool) async throws {
     #expect(fm.fileExists(atPath: dir.appending(path: name).path))
   }
 }
+
+@Test(arguments: [false, true]) @MainActor
+func aLinkedLogFolderReportsWhyTheFilesStay(parent: Bool) async throws {
+  let fm = FileManager.default
+  let root = try makeTemporaryDirectory()
+  defer { try? fm.removeItem(at: root) }
+  let suite = "Log.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let real = root.appending(path: "archive/Pim")
+  try fm.createDirectory(at: real, withIntermediateDirectories: true)
+  let file = real.appending(path: "events-2026-12-24.jsonl")
+  try Data("keep".utf8).write(to: file)
+  let link = root.appending(path: "linked")
+  try fm.createSymbolicLink(
+    at: link, withDestinationURL: parent ? real.deletingLastPathComponent() : real)
+  let folder = parent ? link.appending(path: "Pim") : link
+  let setting = DiagnosticLogSetting(log: DiagnosticLog(directory: folder), defaults: defaults)
+  await setting.set(false)
+  #expect(!setting.enabled && !setting.offersRemoval && setting.failed)
+  await setting.removeFiles()
+  #expect(try Data(contentsOf: file) == Data("keep".utf8))
+  await setting.set(true)
+  #expect(!setting.failed)
+}

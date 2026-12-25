@@ -1450,13 +1450,21 @@ extension ShortcutAction {
     }
     log.invalidatePendingEvents()
     await log.settle()
-    let folder = await log.removalFolder()
-    guard !Preferences.writesDiagnosticLog(defaults: defaults) else { return }
+    do {
+      let folder = try await log.removalFolder()
+      guard !Preferences.writesDiagnosticLog(defaults: defaults) else { return }
+      offeredFolder = folder
+    } catch {
+      guard !Preferences.writesDiagnosticLog(defaults: defaults) else { return }
+      failed = true
+    }
     enabled = false
-    offeredFolder = folder
   }
 
-  func keepFiles() { offeredFolder = nil }
+  func keepFiles() {
+    offeredFolder = nil
+    failed = false
+  }
 
   func removeFiles() async {
     do {

@@ -362,10 +362,15 @@ actor DiagnosticLog {
 
   func hasFiles() -> Bool { ((try? managedFiles()) ?? []).isEmpty == false }
 
-  func removalFolder() -> ModelFileStamp.DirectoryID? {
-    guard let folder = ModelFileStamp.DirectoryID(directory), hasFiles(),
-      ModelFileStamp.DirectoryID(directory) == folder
-    else { return nil }
+  func removalFolder() throws -> ModelFileStamp.DirectoryID? {
+    guard ModelFileStamp(directory) != nil else { return nil }
+    guard let folder = ModelFileStamp.DirectoryID(directory) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    guard hasFiles() else { return nil }
+    guard ModelFileStamp.DirectoryID(directory) == folder else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
     return folder
   }
 

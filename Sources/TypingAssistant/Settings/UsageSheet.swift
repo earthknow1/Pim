@@ -67,12 +67,21 @@ struct UsageSheet: View {
     return HStack(spacing: SettingsStyle.cardInset) {
       VStack(alignment: .leading, spacing: SettingsStyle.detailGap) {
         Text(title).accessibilityHidden(true)
-        Text(
-          Localized(
-            "ช่วยหาปัญหาเมื่อคำสั่งไม่ทำงาน เก็บบน Mac นี้ไม่เกิน 30 วัน มีเวลา แอปที่ใช้ ภาษา โมเดล และผลของคำสั่ง แต่ไม่มีข้อความหรือรูปภาพ การล้างสถิติไม่ลบบันทึกนี้ ถ้าปิด Pim จะหยุดเขียนทันที",
-            "Helps find out why a command didn’t work. It stays on this Mac for up to 30 days and includes times, apps, languages, models and results, but no text or images. Clearing statistics doesn’t delete it. When this is off, Pim stops writing at once."
-          ).s
-        ).settingsDetail()
+        if log.failed && !log.offersRemoval {
+          Text(
+            Localized(
+              "Pim เก็บไฟล์ใน ~/Library/Logs/Pim ไว้ เพราะเส้นทางมีลิงก์หรือยืนยันโฟลเดอร์ไม่ได้",
+              "Pim kept the files in ~/Library/Logs/Pim because the folder is linked or could not be verified."
+            ).s
+          ).settingsDetail()
+        } else {
+          Text(
+            Localized(
+              "ช่วยหาปัญหาเมื่อคำสั่งไม่ทำงาน เก็บบน Mac นี้ไม่เกิน 30 วัน มีเวลา แอปที่ใช้ ภาษา โมเดล และผลของคำสั่ง แต่ไม่มีข้อความหรือรูปภาพ การล้างสถิติไม่ลบบันทึกนี้ ถ้าปิด Pim จะหยุดเขียนทันที",
+              "Helps find out why a command didn’t work. It stays on this Mac for up to 30 days and includes times, apps, languages, models and results, but no text or images. Clearing statistics doesn’t delete it. When this is off, Pim stops writing at once."
+            ).s
+          ).settingsDetail()
+        }
       }
       Spacer(minLength: 0)
       Toggle(title, isOn: Binding(get: { log.enabled }, set: { setLog($0) }))
