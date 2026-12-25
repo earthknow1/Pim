@@ -409,6 +409,32 @@ func aServerThatHidesAWrongLengthIsStopped(count: Int) async throws {
   }
 }
 
+/// The path can get another file or folder after Settings has shown the unfinished download.
+@Test(arguments: [false, true]) func onlyThePartialFileOfPimGoesToTheTrash(folder: Bool) throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let url = URL(string: "http://127.0.0.1/model.gguf")!
+  let download = ModelDownload(
+    url: url, bytes: Int64(body.count), destination: root.appending(path: "fixture.gguf"))
+  var trashed: [URL] = []
+  if folder {
+    try FileManager.default.createDirectory(
+      at: partialFile(root), withIntermediateDirectories: false)
+  } else {
+    try Data("notes".utf8).write(to: partialFile(root))
+  }
+  #expect(throws: (any Error).self) { try download.remove { trashed.append($0) } }
+  #expect(trashed == [])
+
+  // A second name of the file does not matter here: only this one goes.
+  try FileManager.default.removeItem(at: partialFile(root))
+  try body.write(to: root.appending(path: "copy"))
+  try FileManager.default.linkItem(at: root.appending(path: "copy"), to: partialFile(root))
+  try markAsBegun(partialFile(root), url: url)
+  try download.remove { trashed.append($0) }
+  #expect(trashed == [partialFile(root)])
+}
+
 @Test(arguments: [false, true]) @MainActor
 func aFileWithASecondNameIsNotWrittenThrough(begunByPim: Bool) async throws {
   try await withServer { _, _ in

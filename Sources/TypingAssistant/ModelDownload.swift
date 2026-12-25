@@ -90,10 +90,11 @@ struct ModelDownload: Sendable {
     claim.file = nil
   }
 
-  /// Move what has arrived to the Trash. Fails while another transfer owns it.
+  /// Move what has arrived to the Trash. Fails while another transfer owns it, and when something
+  /// that Pim did not begin stands there by now.
   func remove(_ trash: (URL) throws -> Void) throws {
-    let file = try existing()
-    defer { try? file?.close() }
+    guard let file = try existing() else { throw CocoaError(.fileNoSuchFile) }
+    defer { try? file.close() }
     try trash(partial)
   }
 
@@ -192,7 +193,8 @@ struct ModelDownload: Sendable {
   private func own() throws -> FileHandle {
     if let file = claim.file { return file }
     let before = ModelFileStamp(partial)
-    if let file = try existing() {
+    // Writing to a file with a second name would change that one too.
+    if let file = try existing(), Self.hasOneName(file) {
       claim.file = file
       let size = ModelFileStamp(file.fileDescriptor)?.bytes ?? 0
       if Self.tag(of: file)?.url != url.absoluteString || size > bytes {
@@ -224,11 +226,12 @@ struct ModelDownload: Sendable {
     guard let stamp = ModelFileStamp(partial), stamp.matches(file.fileDescriptor) else {
       throw POSIXError(.EBUSY)
     }
-    // Writing to a file with a second name would change that one too.
+    return Self.tag(of: file) == nil ? nil : file
+  }
+
+  private static func hasOneName(_ file: FileHandle) -> Bool {
     var info = stat()
-    guard fstat(file.fileDescriptor, &info) == 0, info.st_nlink == 1, Self.tag(of: file) != nil
-    else { return nil }
-    return file
+    return fstat(file.fileDescriptor, &info) == 0 && info.st_nlink == 1
   }
 
   /// A helper that starts meanwhile must not inherit the lock.
