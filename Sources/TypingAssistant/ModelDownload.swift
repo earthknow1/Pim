@@ -122,13 +122,17 @@ struct ModelDownload: Sendable {
     var lastData: SuspendingClock.Instant?
     var pause = patience.pause
     var restarts = 0
+    var last: any Error = Failure.refused
     while loaded < bytes {
+      // The pause can end late, and so can an answer that asks for a new start.
+      if let lastData, lastData.duration(to: clock.now) >= patience.outage { throw last }
       let connection = ModelDownloadConnection(self, file: file, progress: progress)
       do {
         try await connection.run()
         return partial
       } catch {
         try Task.checkCancellation()
+        last = error
         let changed = error as? Failure == .changed
         if connection.restarted || changed { restarts += 1 }
         guard restarts <= patience.restarts else { throw error }
@@ -137,12 +141,14 @@ struct ModelDownload: Sendable {
           continue
         }
         guard error is URLError else { throw error }
-        if connection.received > 0 {
-          lastData = clock.now
+        if let arrived = connection.lastData {
+          lastData = arrived
           pause = patience.pause
         }
         // Before any data has come in the user is still looking, so an error ends the try at once.
-        guard let lastData, lastData.duration(to: clock.now) < patience.outage else { throw error }
+        guard let lastData, lastData.duration(to: clock.now) + pause < patience.outage else {
+          throw error
+        }
         try await Task.sleep(for: pause)
         pause = min(pause * 2, .seconds(30))
       }
@@ -255,7 +261,7 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
   private var failure: (any Error)?
   private var done: CheckedContinuation<Void, any Error>?
   private var outcome: Result<Void, any Error>?
-  private(set) var received: Int64 = 0
+  private(set) var lastData: SuspendingClock.Instant?
   private(set) var restarted = false
 
   init(
@@ -341,7 +347,7 @@ private final class ModelDownloadConnection: NSObject, URLSessionDataDelegate, @
     }
     let before = position
     position += Int64(data.count)
-    received += Int64(data.count)
+    lastData = SuspendingClock().now
     if position - checked >= download.patience.spaceCheck {
       try download.checkSpace()
       checked = position

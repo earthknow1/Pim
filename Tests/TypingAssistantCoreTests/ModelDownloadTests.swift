@@ -254,6 +254,27 @@ func aServerThatCannotResumeStartsAgainButNotForEver(etag: String?) async throws
   }
 }
 
+/// The limit counts from the last data, not from the moment the loss was noticed. It also holds
+/// when the server answers late that the file has changed.
+@Test(arguments: ["long pause", "silence", "late answer"])
+func noTryBeginsAfterTheOutageLimit(reason: String) async throws {
+  let server = try await DownloadServer { index, _ in
+    if index > 0 { return .init(body: body, status: 416, delay: .seconds(1)) }
+    return reason == "silence" ? .init(body: body, stall: 200_000) : .init(body: body, cut: 200_000)
+  }
+  defer { server.stop() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  var download = ModelDownload(
+    url: server.url, bytes: Int64(body.count), destination: root.appending(path: "fixture.gguf"))
+  download.patience.silence = reason == "late answer" ? 3 : 1
+  download.patience.pause = reason == "long pause" ? .seconds(2) : .milliseconds(50)
+  download.patience.outage = .milliseconds(900)
+  let started = download
+  await #expect(throws: (any Error).self) { _ = try await started.run { _ in } }
+  #expect(server.requests.count == (reason == "late answer" ? 2 : 1))
+}
+
 @Test @MainActor func aRefusedModelDownloadEndsWithoutRetry() async throws {
   try await withServer { index, _ in
     index == 0 ? .init(body: body, cut: 200_000) : .init(body: body, status: 404)
