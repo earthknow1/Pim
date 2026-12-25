@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 TEST = re.compile(r"@Test\b.*?\bfunc\s+`?(\w+)", re.S)
 COMMAND = re.compile(r"(?:\bswift test\b|\btest\.sh\b|\brun_swift_tests\b).*")
 SELECTION = re.compile(r"--(?:filter|skip)[ =]+(\"[^\"]*\"|'[^']*'|[^\s`|;)]+)")
-USES = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)")
+USES = re.compile(r"^\s*-?\s*uses:\s*[\"']?([^\s#\"']+)")
+SAVED_AS = re.compile(r"(?:\s-[a-zA-Z]*[oO]|\s--output(?:-document)?|\s>)[\s=]*([^\s-]\S*)")
 USES_FILE = re.compile(
     r"(?:^|[;&|(])\s*(?:sudo\s+|xcrun\s+)?"
     r"(?:tar|unzip|ditto|installer|chmod|cmake|make|sh|bash|python3|open)\s"
@@ -99,7 +100,8 @@ def test_names(root, names):
 
 
 def workflow_errors(name, text):
-    if re.search(r"^\s*pull_request_target\b", text, re.M):
+    text = re.sub(r"(?m)(?:^|(?<=[ \t]))#.*", "", text)
+    if re.search(r"\bpull_request_target\b", text):
         yield (
             f"{name}: pull_request_target gives a stranger's code the rights of this repository;"
             " use pull_request"
@@ -108,6 +110,8 @@ def workflow_errors(name, text):
         yield f"{name}: add 'permissions: contents: read' at the top, or the token can write"
     lines = text.splitlines()
     for number, line in enumerate(lines, 1):
+        if re.search(r"\bpermissions:\s*[\"']?write-all\b", line):
+            yield f"{name}:{number}: write-all gives every right; name the one right that a step needs"
         if not (match := USES.match(line)) or match[1].startswith("./"):
             continue
         action, _, version = match[1].partition("@")
@@ -125,7 +129,7 @@ def workflow_errors(name, text):
             if following.strip() and (depth < indent or following.lstrip().startswith("- ")):
                 break
             step.append(following.strip())
-        if "persist-credentials: false" not in step:
+        if not re.search(r"\bpersist-credentials:\s*[\"']?false\b", "\n".join(step)):
             yield (
                 f"{name}:{number}: add 'persist-credentials: false' under 'with:', or every later"
                 " step can read the token"
@@ -133,24 +137,37 @@ def workflow_errors(name, text):
 
 
 def download_errors(name, text):
-    lines = list(logical_lines(text))
-    for index, (number, line) in enumerate(lines):
-        if not re.search(r"\b(?:curl|wget)\b", line) or "command -v" in line:
+    """A download is saved under a name, and that file is checked before anything else touches it."""
+    commands = [
+        (number, part.replace('"', "").replace("'", ""))
+        for number, line in logical_lines(text)
+        for part in re.split(r"&&|\|\||;", line)
+    ]
+    for index, (number, command) in enumerate(commands):
+        if not re.search(r"\b(?:curl|wget)\b", command) or "command -v" in command:
             continue
-        if re.search(r"\|\s*(?:\w+=\S+\s+)*(?:sudo\s+)?(?:ba|z)?sh\b", line):
+        if re.search(r"\|\s*(?:\w+=\S+\s+)*(?:sudo\s+)?(?:ba|z)?sh\b", command):
             yield f"{name}:{number}: never pipe a download into a shell; save it and check its SHA-256"
             continue
-        for _, following in lines[index + 1 :]:
-            if re.search(r"shasum -a 256 -c|sha256sum -c", following):
+        saved = SAVED_AS.search(command)
+        if not saved:
+            yield f"{name}:{number}: save the download with -o and check its SHA-256 with 'shasum -a 256 -c'"
+            continue
+        file = saved[1].rpartition("/")[2]
+        for _, following in commands[index + 1 :]:
+            named = re.search(rf"(?<![\w.$-]){re.escape(file)}(?![\w.-])", following)
+            if named and re.search(r"\b(?:shasum -a 256|sha256sum) -c", following):
                 break
-            if USES_FILE.search(following):
+            if named and (moved := re.fullmatch(r"\s*mv (?:-\w+ )?\S+ (\S+)\s*", following)):
+                file = moved[1].rpartition("/")[2]
+            elif named or USES_FILE.search(following):
                 yield (
-                    f"{name}:{number}: the download is used before its SHA-256 is checked; add"
-                    " 'shasum -a 256 -c' with the pinned hash right after it"
+                    f"{name}:{number}: {file} is used before its SHA-256 is checked; put"
+                    f" printf '%s  %s\\n' \"$hash\" \"{file}\" | shasum -a 256 -c - right after the download"
                 )
                 break
         else:
-            yield f"{name}:{number}: check the download with 'shasum -a 256 -c' and a pinned hash"
+            yield f"{name}:{number}: check the SHA-256 of {file} with 'shasum -a 256 -c' and a pinned hash"
 
 
 def test_command_errors(name, text, tests):
@@ -200,7 +217,9 @@ def link_errors(root, name, text, names):
             target = name
             if path:
                 parts = []
-                for part in (PurePosixPath(name).parent / path).parts:
+                # GitHub reads a link that starts with / from the top of the repository.
+                full = path.lstrip("/") if path.startswith("/") else PurePosixPath(name).parent / path
+                for part in PurePosixPath(full).parts:
                     parts = parts[:-1] if part == ".." else [*parts, part]
                 target = "/".join(parts) or "."
             if target not in names and target not in folders:
@@ -350,7 +369,7 @@ def errors(root=ROOT):
             yield from plan_errors(root, name, known)
         script = name.endswith((".sh", ".command"))
         workflow = name.startswith(".github/workflows/")
-        if not name.endswith((".md", ".py", ".rs", ".sh", ".command", ".swift", ".toml", ".yml")):
+        if not name.endswith((".md", ".py", ".rs", ".sh", ".command", ".swift", ".toml", ".yaml", ".yml")):
             continue
         text = (root / name).read_text(encoding="utf-8")
         # The tests of scripts write files of their own, and Langslip comes with its notice.

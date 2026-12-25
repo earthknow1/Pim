@@ -86,6 +86,8 @@ class RepositoryTests(unittest.TestCase):
         self.assert_refused(".github/workflows/ci.yml", without, "ci.yml:7", "persist-credentials")
         kept = WORKFLOW.replace("persist-credentials: false", "persist-credentials: true")
         self.assert_refused(".github/workflows/ci.yml", kept, "persist-credentials: false")
+        self.write(".github/workflows/ci.yml", WORKFLOW.replace("credentials: false", "credentials: false # no push"))
+        self.assertEqual(list(errors(self.root)), [])
 
     def test_refuses_workflows_with_too_many_rights(self):
         self.assert_refused(
@@ -94,6 +96,19 @@ class RepositoryTests(unittest.TestCase):
         self.assert_refused(
             ".github/workflows/ci.yml", WORKFLOW.replace("permissions:\n  contents: read\n", ""),
             "contents: read")
+        self.write(".github/workflows/ci.yml", "# never pull_request_target\n" + WORKFLOW)
+        self.assertEqual(list(errors(self.root)), [])
+        for trigger in ("on: pull_request_target", "on: [push, pull_request_target]"):
+            with self.subTest(trigger=trigger):
+                self.assert_refused(
+                    ".github/workflows/ci.yml", WORKFLOW.replace("on: pull_request", trigger), "use pull_request")
+        self.assert_refused(
+            ".github/workflows/ci.yml",
+            WORKFLOW.replace("permissions:\n  contents: read\n", "permissions: write-all\n"), "ci.yml:2", "write-all")
+        self.write(".github/workflows/ci.yml", WORKFLOW)
+        self.assert_refused(
+            ".github/workflows/other.yaml", WORKFLOW.replace("on: pull_request", "on: pull_request_target"),
+            "other.yaml", "use pull_request")
 
     def test_refuses_unchecked_downloads(self):
         check = DOWNLOAD.splitlines(keepends=True)[2]
@@ -103,9 +118,17 @@ class RepositoryTests(unittest.TestCase):
             "curl -fsSL https://example.com/install.sh | sh\n",
             "curl -fsSL https://example.com/a \\\n  | sudo bash\n",
             "wget https://example.com/a\n",
+            # The same line already unpacks it, or the check is about another file.
+            DOWNLOAD.replace("-o src.tar.gz\n", "-o src.tar.gz && tar -xzf src.tar.gz\n"),
+            DOWNLOAD.replace('"$hash" src.tar.gz', '"$hash" other.tar.gz'),
+            DOWNLOAD.replace(check, "cp src.tar.gz /opt\n" + check),
         ):
             with self.subTest(content=content):
-                self.assert_refused("scripts/build.sh", content, "scripts/build.sh:", "SHA-256" if "|" in content.split("\n")[0] or "\\\n" in content or "tar" in content else "shasum")
+                self.assert_refused("scripts/build.sh", content, "scripts/build.sh:", "SHA-256")
+        self.write("scripts/build.sh", (
+            'curl "$url" \\\n  -o "$dir/a.part"\nmv "$dir/a.part" "$dir/a"\n'
+            "printf '%s  %s\\n' \"$hash\" \"$dir/a\" | shasum -a 256 -c -\ntar -xzf \"$dir/a\"\n"))
+        self.assertEqual(list(errors(self.root)), [])
 
     def test_refuses_parallel_swift_tests(self):
         for command in ("swift test", "swift test --filter conversionKeepsText", "A=1 swift test \\\n  --skip-build"):
@@ -135,11 +158,12 @@ class RepositoryTests(unittest.TestCase):
     def test_refuses_links_that_lead_nowhere(self):
         self.write("docs/other.md", "# Other\n\n## ตรวจ Voice (Mac)\n")
         self.write("docs/guide.md", (
-            "[a](other.md) [b](other.md#ตรวจ-voice-mac) [c](../scripts/) [d](https://example.com)\n"
+            "[a](other.md) [b](other.md#ตรวจ-voice-mac) [c](../scripts/) [d](https://example.com) [e](/docs/other.md)\n"
             "```\n[e](gone.md)\n```\nRun `scripts/test.sh`.\n"))
         self.assertEqual(list(errors(self.root)), [])
         for link, part in (
             ("gone.md", "not in the repository"), ("../../outside.md", "not in the repository"),
+            ("/guide.md", "not in the repository"),
             ("other.md#gone", "no heading"),
             ("https://github.com/earthknow1/typing-assistant/blob/main/a.md", "nobody else can open"),
         ):
