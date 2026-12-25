@@ -180,8 +180,8 @@ let onlyHere: [OnlyHere] = [
       "URLSession", "URLRequest", "NSURLConnection", "NWConnection", "CFSocketCreate",
       "CFStreamCreatePairWithSocketToHost", "WKWebView", "AsyncImage", "socket(",
     ],
-    files: ["LocalModels.swift", "VoiceAssets.swift"],
-    instead: "Pim only goes online to download a model. Use the download that LocalModels has."),
+    files: ["ModelDownload.swift"],
+    instead: "Pim only goes online to download a model. Use ModelDownload."),
   OnlyHere(
     names: [
       "Data(contentsOf:", "NSData(contentsOf:", "String(contentsOf:", "NSImage(contentsOf:",
@@ -254,10 +254,14 @@ let onlyHere: [OnlyHere] = [
     names: ["DispatchSemaphore"], files: ["CapsLockDelay.swift", "InputMonitor.swift"],
     instead: "Use async code. Only tap teardown, startup and the final Caps Lock restore may wait."),
   OnlyHere(
-    names: ["@unchecked", "nonisolated(unsafe)"],
+    names: ["@unchecked"],
     files: [
-      "InputMonitor.swift", "RecognizedLine.swift", "RustBridge.swift", "VoiceCapture.swift",
+      "InputMonitor.swift", "ModelDownload.swift", "RustBridge.swift", "VoiceCapture.swift",
     ],
+    instead: "Use an actor, @MainActor or a lock that owns the value, so the compiler can check it."
+  ),
+  OnlyHere(
+    names: ["nonisolated(unsafe)"], files: ["RecognizedLine.swift"],
     instead: "Use an actor, @MainActor or a lock that owns the value, so the compiler can check it."
   ),
   OnlyHere(

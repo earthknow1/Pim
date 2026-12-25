@@ -67,6 +67,7 @@ Pim รู้จากป้ายที่โปรแกรมจัดกา�
 | สถิติว่าใช้คำสั่งไหนกี่ครั้ง ในแอปไหน ด้วยวิธีใด และผลเป็นอย่างไร | ที่เดียวกัน | จนกว่าจะกดล้างในการตั้งค่า |
 | บันทึกวินิจฉัย ใช้ไล่หาสาเหตุเมื่อคำสั่งไม่ทำงาน | `~/Library/Logs/Pim/` | 30 วัน วันละไม่เกิน 1 MiB หรือจนกว่าจะปิดแล้วเลือกลบ |
 | โมเดลเสริม ถ้าดาวน์โหลดหรือนำเข้า | `~/Library/Application Support/dev.earthknow.TypingAssistant/Models/` | จนกว่าจะกดย้ายไปถังขยะ |
+| ส่วนของโมเดลที่ดาวน์โหลดมาแล้ว ในไฟล์ที่ชื่อขึ้นต้นด้วย `Partial-` | โฟลเดอร์เดียวกัน | จนกว่าจะดาวน์โหลดครบ กดยกเลิก กดย้ายไปถังขยะในการตั้งค่า หรือ Pim รุ่นใหม่เปลี่ยนไปใช้โมเดลรุ่นอื่น |
 
 บันทึกวินิจฉัยเปิดอยู่ตั้งแต่แรก **ปิดได้**ที่ การตั้งค่า → ทั่วไป → สถิติการใช้งาน → **เก็บบันทึกวินิจฉัย**
 ปิดแล้ว Pim จะหยุดเขียนทันที และถามว่าจะลบไฟล์ที่มีอยู่ด้วยไหม ถ้าเลือกเก็บไว้ ไฟล์จะหมดอายุใน 30 วันเหมือนเดิม
@@ -80,7 +81,7 @@ Pim รู้จากป้ายที่โปรแกรมจัดกา�
 
 ## เมื่อไหร่ที่ใช้อินเทอร์เน็ต
 
-**Pim ต่อเองกรณีเดียว** คือเมื่อคุณกดดาวน์โหลดโมเดลเสริมในการตั้งค่า ทั้ง ChindaMT สำหรับแปลและเรียบเรียง (3.07 GB) และ Lomasub สำหรับถอดเสียง (ประมาณ 337 MB) มาจาก huggingface.co
+**Pim ต่อเองกรณีเดียว** คือเมื่อคุณกดดาวน์โหลดโมเดลเสริมในการตั้งค่า ทั้ง ChindaMT สำหรับแปลและเรียบเรียง (3.07 GB) และ Lomasub สำหรับถอดเสียง (ประมาณ 337 MB) มาจาก huggingface.co ถ้าการเชื่อมต่อหลุด Pim จะลองต่อเองไม่เกิน 30 นาที หลังจากนั้นหรือเมื่อคุณปิด Pim จะรอให้คุณกดเองอีกครั้ง
 ก่อนใช้ Pim จะเช็กว่าไฟล์ที่โหลดมาเป็นตัวจริงและไม่ถูกแก้ โดยเทียบขนาดและค่า SHA-256 กับที่เขียนไว้ในโค้ด โมเดลที่นำเข้าเองก็เช็กแบบเดียวกัน
 เว็บนั้นจะเห็นที่อยู่ IP ของคุณเหมือนการดาวน์โหลดไฟล์ทั่วไป
 
@@ -121,6 +122,6 @@ Pim รู้จากป้ายที่โปรแกรมจัดกา�
 | จับภาพเฉพาะในกรอบ | [ScreenshotCapture.swift](Sources/TypingAssistant/ScreenshotCapture.swift) |
 | บันทึกวินิจฉัยและสถิติ | [Diagnostics.swift](Sources/TypingAssistant/Diagnostics.swift), [UsageCount.swift](Sources/TypingAssistant/UsageCount.swift) |
 | ถอดเสียงและเรียกโมเดลของ Apple | [AppleVoice.swift](Sources/TypingAssistant/Voice/AppleVoice.swift), [AppleFoundationAI.swift](Sources/TypingAssistant/AppleFoundationAI.swift) |
-| ดาวน์โหลดโมเดลและตรวจไฟล์ | [LocalModels.swift](Sources/TypingAssistant/LocalModels.swift), [VoiceAssets.swift](Sources/TypingAssistant/Voice/VoiceAssets.swift) |
+| ดาวน์โหลดโมเดลและตรวจไฟล์ | [ModelDownload.swift](Sources/TypingAssistant/ModelDownload.swift), [LocalModels.swift](Sources/TypingAssistant/LocalModels.swift), [VoiceAssets.swift](Sources/TypingAssistant/Voice/VoiceAssets.swift) |
 
 ถ้าเจอตรงไหนที่โค้ดไม่ตรงกับหน้านี้ ถือเป็นบั๊ก แจ้งได้ตาม [SECURITY.md](SECURITY.md)

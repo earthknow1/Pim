@@ -67,6 +67,7 @@ When you press Copy in a result window, or copy text from the screen, that text 
 | Counts of which command was used, in which app, by which method and with what outcome | The same place | Until you clear them in Settings |
 | Diagnostic log, used to find out why a command failed | `~/Library/Logs/Pim/` | 30 days, at most 1 MiB a day, or until you turn it off and choose to delete it |
 | Optional models, if you download or import any | `~/Library/Application Support/dev.earthknow.TypingAssistant/Models/` | Until you move them to the Trash in Settings |
+| The part of a model that has arrived so far, in a file whose name starts with `Partial-` | The same folder | Until the download finishes, you cancel it or you move it to the Trash in Settings, or until a new version of Pim offers another version of the model |
 
 The diagnostic log is on from the start. **You can turn it off** in Settings → General → Usage statistics → **Keep a diagnostic log**.
 Pim then stops writing at once and asks whether to delete the files it already has. If you keep them, they still expire after 30 days.
@@ -80,7 +81,7 @@ Pim also writes its status, such as the version and permission state, to the mac
 
 ## When the network is used
 
-**Pim itself connects in one case only:** when you click to download an optional model in Settings, either ChindaMT for translating and rewriting (3.07 GB) or Lomasub for dictation (about 337 MB). Both come from huggingface.co.
+**Pim itself connects in one case only:** when you click to download an optional model in Settings, either ChindaMT for translating and rewriting (3.07 GB) or Lomasub for dictation (about 337 MB). Both come from huggingface.co. If the connection breaks, Pim tries again by itself for up to 30 minutes. After that, or after you quit Pim, it waits for your next click.
 Before using a file, Pim checks its size and SHA-256 against values written in the code. Models you import are checked the same way.
 That site sees your IP address, as with any download.
 
@@ -134,6 +135,6 @@ hidutil property --set '{"CapsLockDelayOverride":-1}'
 | Capturing only the frame | [ScreenshotCapture.swift](Sources/TypingAssistant/ScreenshotCapture.swift) |
 | Diagnostic log and counts | [Diagnostics.swift](Sources/TypingAssistant/Diagnostics.swift), [UsageCount.swift](Sources/TypingAssistant/UsageCount.swift) |
 | Transcribing, and calling Apple's model | [AppleVoice.swift](Sources/TypingAssistant/Voice/AppleVoice.swift), [AppleFoundationAI.swift](Sources/TypingAssistant/AppleFoundationAI.swift) |
-| Downloading models and checking the files | [LocalModels.swift](Sources/TypingAssistant/LocalModels.swift), [VoiceAssets.swift](Sources/TypingAssistant/Voice/VoiceAssets.swift) |
+| Downloading models and checking the files | [ModelDownload.swift](Sources/TypingAssistant/ModelDownload.swift), [LocalModels.swift](Sources/TypingAssistant/LocalModels.swift), [VoiceAssets.swift](Sources/TypingAssistant/Voice/VoiceAssets.swift) |
 
 If the code does not match this page, that is a bug. Report it as described in [SECURITY.md](SECURITY.md).

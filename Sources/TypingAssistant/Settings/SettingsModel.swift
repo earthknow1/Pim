@@ -1193,7 +1193,8 @@ struct SettingsItem: Identifiable {
     let detail = Localized("ถอดเสียงภาษาไทย · \(size)", "Thai dictation · \(size)").s
     let selection = voice.engine == .lomasub ? Localized("เลือกไว้ใช้งาน", "Selected").s : nil
     let partial =
-      assets.hasStoredFiles && assets.status != .ready
+      (assets.hasStoredFiles || assets.partialBytes > 0)
+        && ![.ready, .downloading].contains(assets.status)
       ? Localized("มีไฟล์บางส่วนขนาด \(onDisk)", "\(onDisk) of assets on disk").s : nil
     let error =
       voiceRemovalFailed
@@ -1210,8 +1211,10 @@ struct SettingsItem: Identifiable {
   var storage: String {
     let installed = installedModels
     let size = ByteCountFormatter.string(
-      fromByteCount: installed.reduce(voiceAssets.installedBytes + models.retainedStageBytes) {
-        $0 + models.installedBytes($1)
+      fromByteCount: LocalModel.allModels.reduce(
+        voiceAssets.installedBytes + models.retainedStageBytes
+      ) {
+        $0 + models.installedBytes($1) + models.partialBytes($1)
       }, countStyle: .file)
     let pending = installed.filter { models.pendingCleanup($0) }
     if !pending.isEmpty {
@@ -1229,17 +1232,30 @@ struct SettingsItem: Identifiable {
     if models.isBusy(entry) && models.installedURL(for: entry) != nil {
       return Localized("กำลังใช้งานหรือตรวจสอบ", "In use or verifying").s
     }
+    let partial = models.partialBytes(entry)
+    var unfinished: String?
+    if partial > 0 && !models.isBusy(entry) {
+      let part = ByteCountFormatter.string(fromByteCount: partial, countStyle: .file)
+      let size = ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file)
+      unfinished =
+        Localized(
+          "ดาวน์โหลดแล้ว \(part) จาก \(size) ไฟล์นี้อยู่ในเครื่องจนกว่าจะดาวน์โหลดต่อหรือย้ายไปถังขยะ",
+          "\(part) of \(size) downloaded. It stays on this Mac until you continue or move it to the Trash."
+        ).s
+    }
     if models.hasStoredEntry(entry)
       && (models.state(of: entry) == .failed || models.state(of: entry) == .spaceNeeded
         || models.installedBytes(entry) != entry.bytes)
     {
       let size = ByteCountFormatter.string(
         fromByteCount: models.installedBytes(entry), countStyle: .file)
-      return Localized(
+      let unverified = Localized(
         "ไฟล์ไม่ครบหรือยังไม่ผ่านการตรวจสอบ · \(size)",
         "Incomplete or unverified · \(size)"
       ).s
+      return [unverified, unfinished].compactMap { $0 }.joined(separator: " · ")
     }
+    if let unfinished { return unfinished }
     if models.pendingCleanup(entry) {
       return Localized(
         "รอตรวจและย้ายไปถังขยะเมื่อปิดการตั้งค่า",

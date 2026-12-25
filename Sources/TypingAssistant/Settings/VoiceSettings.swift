@@ -230,6 +230,8 @@ extension VoiceAssetStatus {
         "ดาวน์โหลดหรือตรวจไฟล์ไม่สำเร็จ ลองอีกครั้ง",
         "Couldn’t download or verify the model. Try again."
       ).s
+    case .spaceNeeded:
+      Localized("พื้นที่ไม่พอ เพิ่มพื้นที่ว่างแล้วลองอีกครั้ง", "Free up space on this Mac and try again.").s
     }
   }
 }
