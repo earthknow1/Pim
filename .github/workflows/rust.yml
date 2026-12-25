@@ -74,6 +74,12 @@ jobs:
       - name: Rust-only incremental build regression
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: python3 scripts/test-rust-build.py
+      - name: Cache bundled local model build
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build/local-model
+          key: ${{ runner.os }}-${{ runner.arch }}-local-model-${{ hashFiles('native/local-model/**', 'scripts/build-local-model.sh') }}
       - name: Release app link and packaging
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         env:
