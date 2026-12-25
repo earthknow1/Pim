@@ -1850,6 +1850,22 @@ func retypeStopsForInputQueuedDuringFinalTargetRead(typing: Bool) async throws {
   #expect(check.isRunning)
 }
 
+@Test @MainActor func aRepeatingCheckEndsItsTimerWhenItsOwnerIsGone() async throws {
+  weak var timer: Timer?
+  var checks = 0
+  do {
+    let check = RepeatingCheck(every: 0.01, while: { true }, check: { checks += 1 })
+    check.update()
+    timer = check.timer
+    #expect(timer?.isValid == true)
+  }
+  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+  while timer?.isValid == true, ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(timer?.isValid != true && checks == 0)
+}
+
 @Test @MainActor func sessionPollsOnlyForVisibleUndoOrActiveTyping() async {
   let h = SessionHarness("ก่อน wmp")
   defer { h.close() }

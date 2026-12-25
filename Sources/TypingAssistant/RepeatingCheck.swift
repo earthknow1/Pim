@@ -6,7 +6,7 @@ import Foundation
   private let interval: TimeInterval
   private let isNeeded: () -> Bool
   private let check: () -> Void
-  private var timer: Timer?
+  private(set) var timer: Timer?
   var isRunning: Bool { timer != nil }
 
   init(
@@ -24,10 +24,15 @@ import Foundation
       return
     }
     guard timer == nil else { return }
-    timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+    timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] timer in
+      // The run loop keeps a timer whose owner is gone.
+      guard let self else {
+        timer.invalidate()
+        return
+      }
       MainActor.assumeIsolated {
-        self?.check()
-        self?.update()
+        self.check()
+        self.update()
       }
     }
   }
