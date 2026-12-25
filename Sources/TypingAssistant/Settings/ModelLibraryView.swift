@@ -58,12 +58,13 @@ extension SettingsView {
         ).s : nil
     return trashConfirmation(
       title: Localized("ย้าย \(entry.title) ไปถังขยะหรือไม่", "Move \(entry.title) to the Trash?").s,
-      bytes: model.models.installedBytes(entry), impact: impact
+      bytes: model.models.installedBytes(entry) + model.models.partialBytes(entry), impact: impact
     ) { [model] in Task { await model.remove(entry) } }
   }
 
   private func modelDownloadMessage(_ entry: LocalModel) -> String {
-    let size = ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file)
+    let size = ByteCountFormatter.string(
+      fromByteCount: entry.bytes - model.models.partialBytes(entry), countStyle: .file)
     if model.models.cleanupCandidate(entry) {
       return Localized(
         "ใช้พื้นที่ \(size) เลือกโมเดลนี้ในโหมดกำหนดเองก่อนปิดการตั้งค่า หากไม่มีงานเลือกไว้ Pim จะย้ายไฟล์ที่ตรวจแล้วไปถังขยะ",
@@ -159,10 +160,9 @@ extension SettingsView {
       Button(Localized("ยกเลิก", "Cancel").s) { assets.cancel() }
         .accessibilityIdentifier("voice.assets.cancel")
     } else {
-      if assets.status == .notInstalled || assets.status == .failed {
-        let action =
-          assets.status == .failed
-          ? Localized("ลองอีกครั้ง", "Retry").s : Localized("ดาวน์โหลด", "Download").s
+      if [.notInstalled, .failed, .spaceNeeded].contains(assets.status) {
+        let action = downloadAction(
+          retry: assets.status != .notInstalled, resume: assets.partialBytes > 0)
         Button(assets.hasStoredFiles ? "\(action)…" : action) {
           if assets.hasStoredFiles {
             pendingConfirmation = Confirmation(
@@ -184,6 +184,12 @@ extension SettingsView {
         .disabled(assets.isBusy)
       }
     }
+  }
+
+  func downloadAction(retry: Bool, resume: Bool) -> String {
+    if retry { return Localized("ลองอีกครั้ง", "Retry").s }
+    return resume
+      ? Localized("ดาวน์โหลดต่อ", "Resume").s : Localized("ดาวน์โหลด", "Download").s
   }
 
   private func inventoryRows(_ title: String, items: [SettingsItem]) -> some View {

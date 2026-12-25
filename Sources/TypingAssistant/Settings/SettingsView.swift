@@ -571,16 +571,16 @@ struct SettingsView: View {
         Button(Localized("ยกเลิก", "Cancel").s) { model.models.cancel(entry) }
           .accessibilityIdentifier("models.cancel.\(id)")
       case .available, .failed, .spaceNeeded:
-        if model.models.installedURL(for: entry) != nil {
+        let partial = model.models.partialBytes(entry)
+        if model.models.installedURL(for: entry) != nil || (partial > 0 && !compact) {
           removeModelButton(entry)
         }
         if entry.isPack {
           importModelButton(entry)
         } else {
-          let action =
-            state == .available
-            ? Localized("ดาวน์โหลด", "Download").s : Localized("ลองอีกครั้ง", "Retry").s
-          let size = ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file)
+          let action = downloadAction(retry: state != .available, resume: partial > 0)
+          let size = ByteCountFormatter.string(
+            fromByteCount: entry.bytes - partial, countStyle: .file)
           Button(compact ? "\(action) · \(size)…" : "\(action)…") {
             if compact { model.revealRow(.model(entry.id)) }
             pendingConfirmation = downloadConfirmation(for: entry)

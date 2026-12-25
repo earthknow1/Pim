@@ -438,6 +438,34 @@ func aServerThatHidesAWrongLengthIsStopped(count: Int) async throws {
     }, trash: trash, availableCapacity: { _ in free })
 }
 
+@Test @MainActor func settingsShowWhatAnUnfinishedDownloadKeeps() throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let file = root.appending(path: "Partial-ChindaMT-4B.gguf")
+  try body.write(to: file)
+  let settings = SettingsModel(
+    models: LocalModelStore(directory: root),
+    voiceAssets: VoiceAssets(directory: root.appending(path: "voice")))
+  let kept = ByteCountFormatter.string(fromByteCount: Int64(body.count), countStyle: .file)
+  #expect(settings.modelLibraryStatus(.chinda4) == nil && !settings.storage.contains(kept))
+
+  // The mark of an earlier run of Pim, without which the file could be anything.
+  let tag = Data(#"{"url":"\#(LocalModel.chinda4.url.absoluteString)"}"#.utf8)
+  let result = tag.withUnsafeBytes {
+    setxattr(file.path, "dev.earthknow.TypingAssistant.download", $0.baseAddress, $0.count, 0, 0)
+  }
+  try #require(result == 0)
+  #expect(settings.modelLibraryStatus(.chinda4)?.contains(kept) == true)
+  #expect(settings.storage.contains(kept))
+
+  // A damaged model does not hide the unfinished one that was to replace it.
+  try Data("GGUF".utf8).write(to: root.appending(path: "ChindaMT-4B.gguf"))
+  settings.models.refreshInventory()
+  #expect(settings.modelLibraryStatus(.chinda4)?.contains(kept) == true)
+  let damaged = ByteCountFormatter.string(fromByteCount: 4, countStyle: .file)
+  #expect(settings.modelLibraryStatus(.chinda4)?.contains(damaged) == true)
+}
+
 #if arch(arm64)
   @Test @MainActor func voiceDownloadStopsAtItsSize() async throws {
     try await withServer { _, _ in
@@ -495,8 +523,14 @@ func aServerThatHidesAWrongLengthIsStopped(count: Int) async throws {
       let resumed = again.prepare()
       try await waitForQuickInput { again.partialBytes > 200_000 }
       #expect(server.requests.last?.range == "bytes=200000-")
+      // The size on disk is only true while nothing is added to it.
+      let settings = SettingsModel(
+        models: LocalModelStore(directory: root.appending(path: "text")), voiceAssets: again)
+      let onDisk = Localized("มีไฟล์บางส่วน", "of assets on disk").s
+      #expect(settings.lomasubItem.detail?.contains(onDisk) == false)
       again.cancel()
       await resumed.value
+      #expect(settings.lomasubItem.detail?.contains(onDisk) == true)
       #expect(again.partialBytes == 0 && again.installedBytes == 50_000)
 
       await again.prepare().value
