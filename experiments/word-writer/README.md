@@ -86,7 +86,7 @@ These values were fixed too:
 
 - The first key of a person comes 1 ms before to 60 ms after the start of the command, and the next ones 5 to 60 ms later.
 - The letter of T3 is sent 0 to 1.5 ms after the last check.
-  In every second group of six tries the letter goes first and the call is held for 0 to 20 ms, because otherwise the letter nearly always comes second.
+  In two of three groups of six tries the letter goes first and the call is held for 0 to 30 ms, because otherwise the letter always comes second.
 
 The gap cannot be seen from outside.
 What is measured is a little longer: from the start of the last look to the end of the call.
@@ -106,7 +106,10 @@ A reader who did not build the writer checked the measurement and found the faul
   Before, the writer's own question decided it, so a wrong answer would have removed exactly the try that shows the fault.
 - **T3, another broken writer.**
   The old one did not go through the same moment as the real one, so it could not show that the test sees a letter lost there.
-  The call is held for up to 20 ms instead of 10, so that enough letters come first.
+- **T3, held calls.**
+  In two of three groups instead of one of two, and for up to 30 ms instead of 10.
+  The first rehearsal of the new broken writer showed that a letter does harm only when it really comes first, and that this happened too seldom.
+  The mark stayed, and the test became harder for every writer.
 - **T2a and T2c** count only tries in which the change really came in time.
 - **Undo** is now part of T1, T2a and T2c.
 - **New marks:** no wrong words, no second call, enough keys in the gap, both orders in T3, enough harmed texts in T2a, ⌘Z after one more letter.
@@ -116,6 +119,7 @@ A reader who did not build the writer checked the measurement and found the faul
   Text that stood there before the write must never stay lost.
 - **Autocorrect** corrects words only. Capitals, quotes and dashes by themselves are off, because they changed sentences before the writer did anything.
 - **The setup** ends TextEdit when a document does not open, writes a line for every number, and does not sleep in the last 20 ms before a key.
+  The reason for the closed documents was found: while macOS shows its small bubble with a correction, TextEdit opens no other document, and after Escape it goes on.
 
 ### What this run cannot show
 

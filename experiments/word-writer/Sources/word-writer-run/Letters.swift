@@ -146,7 +146,7 @@ extension Trials {
     }!
     let typist = typist
     let delay = Double.random(in: Self.letterInGap, using: &numbers)
-    let hold = number / 6 % 2 == 1
+    let hold = number / 6 % 3 != 2
     let wait = hold ? Double.random(in: Self.heldCall, using: &numbers) : 0
     field.beforeCall = {
       let start = Machine.tick
@@ -167,7 +167,7 @@ extension Trials {
     let time = sent.first?.time ?? 0
     let landed = field.calls > 0 && time > field.lookEnd && time < field.callEnd
     var line: [String: Any] = [
-      "number": number, "where": name, "broken": who == .broken, "without a letter": silent,
+      "number": number, "where": name, "broken": who != .real, "without a letter": silent,
       "undo": undoes, "place": setting.name, "letter": String(Character(letter)),
       "before": before.text, "wanted": right.text, "if refused": refused.text, "after": last.text,
       "caret": last.caret, "caret wanted": right.caret + 1, "caret if refused": refused.caret + 1,

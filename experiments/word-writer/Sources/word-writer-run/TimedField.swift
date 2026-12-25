@@ -23,6 +23,7 @@ import WordWriter
   /// To be called before each command.
   func begin() {
     calls = 0
+    (lookStart, lookEnd) = (0, 0)
     isLastCheck = true
     lateAnswer = nil
   }
@@ -60,6 +61,8 @@ import WordWriter
     return inner.replace(range, with: text)
   }
 
+  /// False for a writer that calls without a look. Then there is no gap to measure.
+  var hasLooked: Bool { lookEnd > 0 }
   /// The app answered the look after `lookStart` and ran the call before `callEnd`.
   var gapAtMost: Double { callEnd - lookStart }
   var gapAtLeast: Double { callStart - lookEnd }

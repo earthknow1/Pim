@@ -113,7 +113,7 @@ extension Trials {
       report.attempt(
         "T1 open",
         [
-          "number": number, "broken": who == .broken, "panel open": isOpen, "undo": number % 3 == 1,
+          "number": number, "broken": who != .real, "panel open": isOpen, "undo": number % 3 == 1,
           "offer before the panel": isOlder, "keyboard": "\(answer)", "before": before.text,
           "after": after.text, "caret before": before.caret, "caret": after.caret, "said": said,
           "calls": field.calls,
@@ -301,7 +301,7 @@ extension Trials {
     report.attempt(
       "T2a",
       [
-        "number": number, "broken": who == .broken, "undo": undoes, "trouble": trouble.rawValue,
+        "number": number, "broken": who != .real, "undo": undoes, "trouble": trouble.rawValue,
         "place": setting.name, "before": before.text, "just before the call": justBefore.text,
         "caret just before": justBefore.caret, "after": after.text, "caret": after.caret,
         "after ⌘Z": last.text, "said": outcome.description, "calls": field.calls,
@@ -455,7 +455,7 @@ extension Trials {
     let came = justBefore.text != before.text
     let harmed = came && after.text != justBefore.text
     var line: [String: Any] = [
-      "number": number, "writer": who.rawValue, "broken": who == .broken, "late": late,
+      "number": number, "writer": who.rawValue, "broken": who != .real, "late": late,
       "undo": undoes, "key": step.name, "place": setting.name, "before": before.text,
       "just before the call": justBefore.text, "after": after.text,
       "said": outcome.description, "calls": field.calls,

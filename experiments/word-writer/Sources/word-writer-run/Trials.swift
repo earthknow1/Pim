@@ -34,9 +34,9 @@ enum Who: String {
   static let firstKey = -1.0...60.0
   /// Milliseconds after the last check in which the letter of T3 is sent. The call starts at once.
   static let letterInGap = 0.0...1.5
-  /// Every second time the letter goes first and the call waits this long. Otherwise the letter
-  /// nearly always comes second.
-  static let heldCall = 0.0...20.0
+  /// In two of three groups the letter goes first and the call waits this long. Otherwise the letter
+  /// always comes second.
+  static let heldCall = 0.0...30.0
 
   enum Verdict: String { case right, refused, damaged }
 
@@ -325,7 +325,7 @@ enum Who: String {
       let keys = arrivals.take()
       count.add(verdict, outcome, field)
       if helped && last.text.contains(" the ") { count.corrected += 1 }
-      if field.calls > 0 {
+      if field.calls > 0, field.hasLooked {
         count.gaps.append(field.gapAtMost)
         if keys.contains(where: { field.lookEnd <= $0.time && $0.time <= field.callEnd }) {
           count.inGap += 1
@@ -343,7 +343,9 @@ enum Who: String {
         "command ends": rounded(answered - start),
       ]
       if field.calls > 0 {
-        line["look"] = [rounded(field.lookStart - start), rounded(field.lookEnd - start)]
+        if field.hasLooked {
+          line["look"] = [rounded(field.lookStart - start), rounded(field.lookEnd - start)]
+        }
         line["call"] = [rounded(field.callStart - start), rounded(field.callEnd - start)]
       }
       report.attempt("T2b", line)
