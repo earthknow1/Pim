@@ -1271,6 +1271,40 @@ func sessionUndoCancelsAIImmediately(action: ShortcutAction) async throws {
   #expect(h.statuses.last == CommandStatus.noUndo.message)
 }
 
+/// Copy and Paste would replace the same text, and join the same lines.
+@Test(arguments: [false, true], [false, true]) @MainActor
+func aRefusalToJoinLinesIsFinal(isSelected: Bool, canRead: Bool) async {
+  let h = SessionHarness("first l;ylfu")
+  defer { h.close() }
+  h.field.hidesLineEnds = true
+  h.field.canReadRange = canRead
+  h.allowsClipboardFallback = true
+  h.clipboard.fallbackSelection = "l;ylfu"
+  if isSelected { h.field.selectText("l;ylfu") }
+  if !canRead { h.blocked = .unavailable }
+  await h.perform(.layout)
+  #expect(h.text == "first l;ylfu")
+  #expect(h.notice == CommandStatus.singleLineOnly.message)
+  #expect(h.clipboard.copies == 0 && h.clipboard.pastedText.isEmpty)
+  #expect(h.clipboard.fallbackSelection == "l;ylfu")
+  await h.perform(.undo)
+  #expect(h.text == "first l;ylfu" && h.statuses.last == CommandStatus.noUndo.message)
+}
+
+@Test @MainActor func aRewriteThatCouldJoinLinesIsOfferedAsACopy() async throws {
+  let h = SessionHarness("first we need it") { _, _, _ in "We need it." }
+  defer { h.close() }
+  h.field.selectText("we need it")
+  h.field.hidesLineEnds = true
+  await h.perform(.rewrite)
+  #expect(h.text == "first we need it")
+  #expect(h.notice == CommandStatus.singleLineOnly.message)
+  let result = try #require(h.aiResult)
+  #expect(result.text == "We need it." && !result.canReplace)
+  h.session.copyAIResult()
+  #expect(h.copiedResult == "We need it.")
+}
+
 @Test @MainActor func unifiedCascadeFallsBackToSelectionClipboardAndTerminalRetype() async {
   // 1. Field hides insertion point, but user selected text -> Tier 3 Selection Clipboard Fallback.
   let h = SessionHarness("ignored")
@@ -2244,6 +2278,7 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
     .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
     .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified, .clipboardProtected,
+    .singleLineOnly,
   ]
   for language in [AppLanguage.thai, .english] {
     Preferences.setLanguage(language)

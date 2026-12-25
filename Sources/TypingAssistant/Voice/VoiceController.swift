@@ -70,6 +70,7 @@ struct VoiceStatus: Equatable, Sendable {
       let id = session.begin(engine: preferences.engine)
     else {
       report(nil)
+      if preferences.enabled, let error = session.failure { failure(error) }
       return
     }
     request = (id, preferences.engine)
@@ -174,6 +175,7 @@ extension VoiceSpeechError {
       )
     case .recognitionFailed:
       Localized("ถอดเสียงไม่สำเร็จ ลองอีกครั้ง", "Couldn’t transcribe the audio. Try again.")
+    case .singleLineOnly: S.singleLineOnly
     }
   }
 }

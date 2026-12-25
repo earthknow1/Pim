@@ -84,6 +84,8 @@ public enum CommandStatus: String, Error, Sendable {
   case keyboardElsewhere
   /// A terminal does not remove a Thai letter with marks the way Pim counts it.
   case terminalMarks
+  /// A web editor hides where the lines around the text end, so a write could join two of them.
+  case singleLineOnly
   /// The write was sent but the field never showed the result within the readback deadline.
   case unverified
   case noSmartFix
@@ -285,6 +287,8 @@ public enum WriteResult {
   case notStarted
   /// No text went out, but contradictory source evidence rules out any fallback.
   case sourceChanged
+  /// Nothing was sent, because a write here could join two lines. No other method may try.
+  case refused
 
   init(readback: TextSnapshot?) { self = readback.map(Self.written) ?? .unverified }
 }
@@ -312,6 +316,10 @@ public struct TextReadObserver {
   /// Let an active write validate the context already queried by the adapter.
   func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String?
   func holds(_ snapshot: TextSnapshot) -> Bool
+  /// Whether any write can keep the lines around this text apart. Reads no text.
+  func mayReplace(_ snapshot: TextSnapshot) -> Bool
+  /// The same for a Paste over what is selected now.
+  func mayPaste(over context: TextContext) -> Bool
   func matches(_ snapshot: TextSnapshot) -> Bool
   func characterCount(in origin: UUID) -> Int?
   func characterCount(ifMatching expected: TextContext) -> Int?
@@ -489,6 +497,8 @@ enum ReplacementReadback {
 
 extension TextAccess {
   public var keyboardIsElsewhere: Bool { false }
+  public func mayReplace(_ snapshot: TextSnapshot) -> Bool { true }
+  public func mayPaste(over context: TextContext) -> Bool { true }
 
   public func replace(
     _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
@@ -1359,6 +1369,8 @@ extension TextAccess {
     }
     func unavailable() -> CommandStatus {
       guard current() else { return .stale }
+      // Copy and Paste would meet the same lines.
+      guard field.mayPaste(over: context) else { return .singleLineOnly }
       onRefusal { _ in check(self.field.context) }
       return .unavailable
     }
@@ -1656,11 +1668,12 @@ extension TextAccess {
       return .stale
     }
     switch restored {
-    case .notStarted, .sourceChanged:
+    case .notStarted, .sourceChanged, .refused:
       if lifetime == undoLifetime {
         self.undo?.restoring = false
         if action == .redo && self.undo?.repeatAction == nil { self.undo = nil }
       }
+      if case .refused = restored, isCurrent(token) { return .singleLineOnly }
       return isCurrent(token) && !evidence.isHeldBack ? .failed : .stale
     case .written, .unverified: break
     }
@@ -1740,6 +1753,7 @@ extension TextAccess {
       mayBegin: authorized)
     let current = isCurrent(token)
     if case .sourceChanged = replacement { return .stale }
+    if case .refused = replacement { return current ? .singleLineOnly : .stale }
     if case .notStarted = replacement {
       func stillCurrent(_ copied: String?) -> Bool {
         if let copied, snapshot.context.selection.length > 0,
@@ -1758,6 +1772,7 @@ extension TextAccess {
       guard authorized(snapshot.context.selection), stillCurrent(nil),
         recheck(snapshot, token: token, revision: revision)
       else { return .stale }
+      guard field.mayPaste(over: snapshot.context) else { return .singleLineOnly }
       onRefusal(stillCurrent)
       return .failed
     }

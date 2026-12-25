@@ -129,6 +129,7 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 - It has been tried in real use on one Mac only, the developer's. The automated tests run only on macOS 26. Nobody knows yet how well it works on macOS 14, macOS 15 or Intel Macs.
 - Recorded test results cover only a few apps, such as TextEdit. There are none for LINE, Slack, Google Docs or Excel. To see whether the field you are in works, look at the dot beside the P in the menu bar: green means Pim can edit it. Grey means it is not supported, so do not press ⇧⌫ on text you care about.
 - Where Pim cannot find the insertion point, as in some terminal apps, a fix may delete the wrong characters and cannot be undone.
+- In text with several paragraphs in Chrome, Obsidian and similar apps, Pim does not fix a word at the end of a line that has another line below it. It changes nothing and says so.
 - The British and Thai Pattachote keyboards do not work yet.
 - Auto-fix can guess short words wrong, such as `ทำ` and `me`.
 - Settings and menus follow your Mac's language, Thai or English, and you can switch in Settings. The floating windows are in English only. The detailed [user guide](docs/guide.md) and most design notes are in Thai only.

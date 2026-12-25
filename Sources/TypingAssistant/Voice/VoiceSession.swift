@@ -18,6 +18,8 @@ enum VoiceSpeechEvent: Sendable, Equatable {
 enum VoiceSpeechError: String, Error, Sendable {
   case microphonePermission, speechPermission, microphoneUnavailable, languageUnavailable
   case modelUnavailable, recognitionFailed
+  /// See `CommandStatus.singleLineOnly`.
+  case singleLineOnly
 }
 
 @MainActor final class VoiceSession {
@@ -123,6 +125,12 @@ enum VoiceSpeechError: String, Error, Sendable {
       trace.end(.blocked)
       return nil
     }
+    // A preview is replaced many times. Say no before the first word, not after it.
+    guard field.mayReplace(insertion) else {
+      failure = .singleLineOnly
+      trace.finish(.singleLineOnly)
+      return nil
+    }
     self.trace = trace
     deliveredEdit = latestEdit()
     recordedPreview = false
@@ -211,6 +219,11 @@ enum VoiceSpeechError: String, Error, Sendable {
           return
         }
         guard following == nil else { return }
+        if case .refused = write {
+          failure = .singleLineOnly
+          interrupt(.singleLineOnly)
+          return
+        }
         guard case .written(let result) = write else {
           if editPending {
             if queued == nil { queued = event }
@@ -286,7 +299,12 @@ enum VoiceSpeechError: String, Error, Sendable {
       owned, with: .empty, caret: .endOfResult,
       mayBegin: { self.undoDeadline == deadline && ContinuousClock.now < deadline })
     if undoDeadline == deadline {
-      if case .notStarted = result, ContinuousClock.now < deadline, field.matches(owned) {
+      let nothingSent =
+        switch result {
+        case .notStarted, .refused: true
+        case .written, .unverified, .sourceChanged: false
+        }
+      if nothingSent, ContinuousClock.now < deadline, field.matches(owned) {
         self.owned = owned
       } else {
         invalidateUndo()
