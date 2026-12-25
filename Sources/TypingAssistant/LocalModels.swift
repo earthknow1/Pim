@@ -649,7 +649,7 @@ struct LocalModel: Equatable, Sendable {
         if !model.isPack { rejectedDownloads[model.id] = stamp }
         states[model.id] = .failed
       }
-      throw error
+      throw error is ModelFileStamp.WrongContent ? CommandStatus.modelUnavailable : error
     }
     try trash(url)
     forget(model)
@@ -667,7 +667,7 @@ struct LocalModel: Equatable, Sendable {
   private nonisolated static func verify(
     _ url: URL, stamp: ModelFileStamp, fingerprint: (bytes: Int64, sha256: String)
   ) async throws {
-    guard stamp.bytes == fingerprint.bytes else { throw CommandStatus.modelUnavailable }
+    guard stamp.bytes == fingerprint.bytes else { throw ModelFileStamp.WrongContent() }
     try await stamp.verify(
       url, sha256: fingerprint.sha256, header: Data("GGUF".utf8),
       failure: CommandStatus.modelUnavailable)

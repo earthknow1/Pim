@@ -4,6 +4,9 @@ import Foundation
 
 /// A fresh filesystem identity. The change time also detects edits that preserve mtime.
 struct ModelFileStamp: Equatable, Sendable {
+  /// The file was read and is not the pinned one. Every other error leaves that open.
+  struct WrongContent: Error {}
+
   let device: dev_t
   let inode: ino_t
   let mode: mode_t
@@ -66,7 +69,8 @@ struct ModelFileStamp: Equatable, Sendable {
 
   /// Verify the download where it lies, so quitting during the check loses nothing. Then stage it
   /// beside the destination, so a verified replacement can be swapped atomically. Only the file
-  /// that the transfer owns is installed or removed, never one that took its place.
+  /// that the transfer owns is installed or removed, never one that took its place. A file that
+  /// could not be read stays, so the next try only checks it again.
   @MainActor static func installDownload(
     _ download: URL, owned: Self? = nil, to destination: URL, preserving existing: Self?,
     verify: (URL, Self) async throws -> Void
@@ -81,7 +85,7 @@ struct ModelFileStamp: Equatable, Sendable {
     }
     do {
       try await verify(download, stamp)
-    } catch {
+    } catch let error as WrongContent {
       if !Task.isCancelled, Self(download) == stamp { unlink(download.path) }
       throw error
     }
@@ -117,6 +121,7 @@ struct ModelFileStamp: Equatable, Sendable {
     }
   }
 
+  /// Throws `WrongContent` or, when the file could not be checked, `failure` or the read error.
   func verify(
     _ url: URL, sha256: String, header: Data? = nil, failure: any Error & Sendable
   ) async throws {
@@ -128,7 +133,7 @@ struct ModelFileStamp: Equatable, Sendable {
       defer { try? file.close() }
       guard matches(descriptor) else { throw failure }
       if let header {
-        guard try file.read(upToCount: header.count) == header else { throw failure }
+        guard try file.read(upToCount: header.count) == header else { throw WrongContent() }
         try file.seek(toOffset: 0)
       }
       var hash = SHA256()
@@ -137,9 +142,8 @@ struct ModelFileStamp: Equatable, Sendable {
         hash.update(data: data)
       }
       let actual = hash.finalize().map { String(format: "%02x", $0) }.joined()
-      guard actual == sha256, matches(descriptor) else {
-        throw failure
-      }
+      guard matches(descriptor) else { throw failure }
+      guard actual == sha256 else { throw WrongContent() }
     }
     try await withTaskCancellationHandler {
       try await work.value

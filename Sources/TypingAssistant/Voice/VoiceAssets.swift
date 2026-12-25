@@ -7,9 +7,8 @@ struct VoiceAsset: Sendable {
   let sha256: String
 
   @discardableResult func verify(_ file: URL) async throws -> ModelFileStamp {
-    guard let stamp = ModelFileStamp(file), stamp.bytes == bytes else {
-      throw VoiceSpeechError.modelUnavailable
-    }
+    guard let stamp = ModelFileStamp(file) else { throw VoiceSpeechError.modelUnavailable }
+    guard stamp.bytes == bytes else { throw ModelFileStamp.WrongContent() }
     try await stamp.verify(file, sha256: sha256, failure: VoiceSpeechError.modelUnavailable)
     try Task.checkCancellation()
     guard ModelFileStamp(file) == stamp else { throw VoiceSpeechError.modelUnavailable }
@@ -243,7 +242,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
       else { throw VoiceSpeechError.modelUnavailable }
     } catch {
       if !Task.isCancelled { status = .failed }
-      throw error
+      throw error is ModelFileStamp.WrongContent ? VoiceSpeechError.modelUnavailable : error
     }
     let manager = FileManager.default
     // Trash one folder as a unit while preserving every file outside the pinned manifest.

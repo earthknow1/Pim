@@ -137,6 +137,46 @@ private func installed(_ root: URL) -> Data? {
   #expect(files(root) == ["Partial-fixture.gguf"])
 }
 
+/// Only content that was read and is wrong makes a finished download worthless.
+@Test @MainActor func onlyWrongContentRemovesAFinishedDownload() async throws {
+  struct Unknown: Error {}
+  let failures: [(any Error, kept: Bool)] = [
+    (POSIXError(.EIO), true), (Unknown(), true), (ModelFileStamp.WrongContent(), false),
+  ]
+  for (failure, kept) in failures {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try body.write(to: partialFile(root))
+    await #expect(throws: (any Error).self) {
+      try await ModelFileStamp.installDownload(
+        partialFile(root), to: root.appending(path: "fixture.gguf"), preserving: nil
+      ) { _, _ in throw failure }
+    }
+    #expect(files(root) == (kept ? ["Partial-fixture.gguf"] : []), "\(failure)")
+  }
+}
+
+@Test @MainActor func aModelThatCannotBeReadIsCheckedAgainWithoutADownload() async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    let store = LocalModelStore(directory: root) { download, progress in
+      let file = try await download.run(progress: progress)
+      try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+      return file
+    }
+    let model = fixture(server.url)
+    await store.install(model).value
+    #expect(store.state(of: model) == .failed && files(root) == ["Partial-fixture.gguf"])
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o600], ofItemAtPath: partialFile(root).path)
+    let again = modelStore(root)
+    await again.install(model).value
+    #expect(again.state(of: model) == .installed && installed(root) == body)
+    #expect(server.requests.count == 1)
+  }
+}
+
 @Test @MainActor func aModelThatChangesAfterItsCheckIsNotInstalled() async throws {
   let root = try makeTemporaryDirectory()
   defer { try? FileManager.default.removeItem(at: root) }
@@ -312,9 +352,11 @@ func aServerThatHidesAWrongLengthIsStopped(count: Int) async throws {
   }
 }
 
-@Test @MainActor func aModelWithTheWrongContentLeavesNothingBehind() async throws {
+/// Either the bytes after the header are wrong, or the header itself.
+@Test(arguments: [syntheticModel(400_000, seed: 9), Data(body.reversed())]) @MainActor
+func aModelWithTheWrongContentLeavesNothingBehind(wrong: Data) async throws {
   try await withServer { index, _ in
-    .init(body: index == 0 ? syntheticModel(400_000, seed: 9) : body)
+    .init(body: index == 0 ? wrong : body)
   } test: { server, root in
     let store = modelStore(root)
     let model = fixture(server.url)
@@ -697,6 +739,24 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
       #expect(assets.status == .failed && server.requests.count == 1)
       #expect(server.bytesSent < 400_000 && files(root) == [])
     }
+  }
+
+  @Test(arguments: ["xyz", "ab", nil]) @MainActor
+  func onlyAVoiceFileWithTheWrongContentIsRemoved(content: String?) async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let asset = VoiceAsset(name: "tokenizer.json", bytes: 3, sha256: hexDigest(Data("abc".utf8)))
+    let assets = VoiceAssets(directory: root, files: [asset]) { download in
+      try Data((content ?? "abc").utf8).write(to: download.partial)
+      if content == nil {
+        try FileManager.default.setAttributes(
+          [.posixPermissions: 0], ofItemAtPath: download.partial.path)
+      }
+      return download.partial
+    }
+    await assets.prepare().value
+    #expect(assets.status == .failed)
+    #expect(files(root) == (content == nil ? ["Partial-tokenizer.json"] : []))
   }
 
   @Test @MainActor func oneClickRemovesFinishedAndUnfinishedVoiceFiles() async throws {
