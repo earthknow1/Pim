@@ -80,17 +80,16 @@ import Testing
   let draft = makeTestPanel()
   let quick = QuickActionsWindow(
     model: QuickInputModel { _, _, _ in .failure(.unavailable) }, panel: draft)
-  let other = NSWindow(
-    contentRect: NSRect(x: 100, y: 100, width: 200, height: 100), styleMask: [.titled],
-    backing: .buffered, defer: false)
-  other.isReleasedWhenClosed = false
+  // Only a floating panel can take the keyboard here, because the test app is not in front.
+  let other = makeTestPanel()
+  other.setFrame(NSRect(x: 100, y: 100, width: 200, height: 100), display: false)
   defer {
     window.hide()
     quick.hide()
-    other.close()
+    other.hideImmediately()
   }
   func moveElsewhere() async throws {
-    other.makeKeyAndOrderFront(nil)
+    other.takeKeyboard()
     try await waitForQuickInput { other.isKeyWindow }
     try await Task.sleep(for: .milliseconds(100))
   }
