@@ -198,6 +198,7 @@ import Testing
     blocked = .noInsertionPoint
     allowsClipboardFallback = true
     retypes = true
+    clipboard.isTerminal = true
     clipboard.focusAvailable = false
   }
 
@@ -1334,16 +1335,21 @@ func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async
 
 /// Typing ends a Selection, so a copy now can only be the line of the cursor. CodeMirror copies it
 /// without a line break or any other mark.
-@Test @MainActor func typingWithoutAReadableCursorNeverPastesTheLine() async {
+/// A text area without a cursor also allows Backspace, although it is no terminal.
+@Test(arguments: [false, true]) @MainActor
+func typingWithoutAReadableCursorNeverPastesTheLine(allowsRetype: Bool) async {
   let h = SessionHarness("")
   defer { h.close() }
   h.useClipboardWithoutFocus("I said l;ylfu")
+  h.retypes = allowsRetype
+  h.terminal.line = "I said l;ylfu"
   h.blocked = .noInsertionPoint
   h.session.typed("l;ylfu", layout: .english, mode: "Manual")
   // Pressing again must not get further than the first press.
   for _ in 0..<2 {
     await h.perform(.layout)
-    #expect(h.clipboard.copies == 0 && h.clipboard.pastedText.isEmpty)
+    #expect(allowsRetype || h.clipboard.copies == 0)
+    #expect(h.clipboard.pastedText.isEmpty && h.terminal.line == "I said l;ylfu")
     #expect(h.notice == CommandStatus.noInsertionPoint.message)
   }
   // A click or a key such as Shift-Left can select text again.

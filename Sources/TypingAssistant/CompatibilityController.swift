@@ -179,7 +179,7 @@ extension NSPasteboard: CompatibilityPasteboard {
   /// restores the pasteboard afterwards. The general pasteboard has no verified Copy sender, so
   /// AI gets its Selection directly from the source via Accessibility.
   func performSelectionFallback(
-    _ command: Command, settings: Settings,
+    _ command: Command, settings: Settings, afterTyping: Bool = false,
     validateSource: @MainActor (String?) -> Bool = { _ in true },
     onCommitted: @MainActor () -> Void = {}
   ) async -> CommandStatus {
@@ -231,6 +231,8 @@ extension NSPasteboard: CompatibilityPasteboard {
     guard let source, !source.isEmpty else { return .unavailable }
     // A Selection that the field reports needs no guess.
     if (range?.length ?? 0) == 0 {
+      // Typing ended any other Selection. Only a terminal keeps its highlighted output.
+      if afterTyping, !environment.isTerminal(pid) { return .noInsertionPoint }
       if marksWholeLine() { return .noSelection }
       // One line with its break is what editors copy without a Selection. Several lines are not.
       if source.last?.isNewline == true, !source.dropLast().contains(where: \.isNewline) {
