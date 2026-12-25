@@ -4,6 +4,7 @@ struct UsageSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var totals = UsageCount.summary()
   @State private var confirming = false
+  @State private var log = DiagnosticLogSetting()
 
   @State private var exporting = false
   @State private var exportError: String?
@@ -59,6 +60,30 @@ struct UsageSheet: View {
     if id == Preferences.ownBundle { return ShortcutAction.quickActions.title }
     if id == "unknown" { return Localized("ไม่ระบุแอป", "Unknown app").s }
     return SettingsModel.displayName(id)
+  }
+
+  private var logRow: some View {
+    let title = Localized("เก็บบันทึกวินิจฉัย", "Keep a diagnostic log").s
+    return HStack(spacing: SettingsStyle.cardInset) {
+      VStack(alignment: .leading, spacing: SettingsStyle.detailGap) {
+        Text(title).accessibilityHidden(true)
+        Text(
+          Localized(
+            "ช่วยหาปัญหาเมื่อคำสั่งไม่ทำงาน เก็บบน Mac นี้ไม่เกิน 30 วัน มีเวลา แอปที่ใช้ ภาษา โมเดล และผลของคำสั่ง แต่ไม่มีข้อความหรือรูปภาพ การล้างสถิติไม่ลบบันทึกนี้ ถ้าปิด Pim จะหยุดเขียนทันที",
+            "Helps find out why a command didn’t work. It stays on this Mac for up to 30 days and includes times, apps, languages, models and results, but no text or images. Clearing statistics doesn’t delete it. When this is off, Pim stops writing at once."
+          ).s
+        ).settingsDetail()
+      }
+      Spacer(minLength: 0)
+      Toggle(title, isOn: Binding(get: { log.enabled }, set: { setLog($0) }))
+        .toggleStyle(.switch).tint(SettingsStyle.tint).labelsHidden()
+        .accessibilityIdentifier("usage.log")
+    }
+  }
+
+  private func setLog(_ enabled: Bool) {
+    confirming = false
+    log.set(enabled)
   }
 
   var body: some View {
@@ -122,14 +147,27 @@ struct UsageSheet: View {
         .background(
           .background.secondary, in: RoundedRectangle(cornerRadius: SettingsStyle.Sheet.radius))
       }
-      Text(
-        Localized(
-          "บันทึกวินิจฉัยไว้ช่วยหาปัญหา เก็บบน Mac นี้ไม่เกิน 30 วัน มีเวลา แอปที่ใช้ ภาษา โมเดล และผลของคำสั่ง แต่ไม่มีข้อความหรือรูปภาพ การล้างสถิติไม่ลบบันทึกนี้",
-          "Diagnostic logs help track down problems. They stay on this Mac for up to 30 days and include times, apps, languages, models and results, but no text or images. Clearing statistics doesn’t delete them."
-        ).s
-      ).settingsDetail()
+      logRow
       HStack {
-        if confirming {
+        if log.offersRemoval {
+          Text(
+            (log.failed
+              ? Localized("ลบบันทึกไม่ได้ ลองอีกครั้ง", "Couldn’t delete the log. Try again.")
+              : Localized(
+                "ปิดบันทึกแล้ว ลบบันทึกที่เก็บไว้ก่อนหน้านี้ด้วยไหม? ลบแล้วกู้คืนไม่ได้",
+                "The log is off. Delete what it already holds? This can’t be undone."
+              )).s
+          )
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("usage.logWarning")
+          Spacer()
+          Button(Localized("เก็บไว้", "Keep").s) { log.keepFiles() }
+            .keyboardShortcut(.cancelAction).fixedSize()
+            .accessibilityIdentifier("usage.keepLog")
+          Button(Localized("ลบบันทึก", "Delete log").s, role: .destructive) {
+            Task { await log.removeFiles() }
+          }.fixedSize().accessibilityIdentifier("usage.deleteLog")
+        } else if confirming {
           Text(
             Localized(
               "ล้างสถิติบน Mac นี้ทั้งหมดหรือไม่? เมื่อล้างแล้วจะกู้คืนไม่ได้",
@@ -170,6 +208,14 @@ struct UsageSheet: View {
     } message: {
       Text(exportError ?? "")
     }
-    .onExitCommand { if confirming { confirming = false } else { dismiss() } }
+    .onExitCommand {
+      if log.offersRemoval {
+        log.keepFiles()
+      } else if confirming {
+        confirming = false
+      } else {
+        dismiss()
+      }
+    }
   }
 }

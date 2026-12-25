@@ -542,6 +542,15 @@ enum AppKeyboard: CaseIterable {
     defaults.set(enabled, forKey: "capsNoDelay")
   }
 
+  nonisolated static func writesDiagnosticLog(defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: "diagnosticLog") as? Bool ?? true
+  }
+  nonisolated static func setWritesDiagnosticLog(
+    _ enabled: Bool, defaults: UserDefaults = .standard
+  ) {
+    defaults.set(enabled, forKey: "diagnosticLog")
+  }
+
   /// Legacy Suggest resolves to Manual now that modes are simplified to Manual and Auto.
   static var mode: String { mode(defaults: .standard) }
   static func mode(defaults: UserDefaults) -> String {

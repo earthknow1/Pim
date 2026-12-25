@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Observation
 import ScreenCaptureKit
 import TypingAssistantCore
 import Vision
@@ -332,9 +333,11 @@ struct DiagnosticEvent: Codable, Sendable {
 actor DiagnosticLog {
   static let shared = DiagnosticLog(
     directory: URL.libraryDirectory
-      .appending(path: "Logs/Pim", directoryHint: .isDirectory))
+      .appending(path: "Logs/Pim", directoryHint: .isDirectory),
+    enabled: { Preferences.writesDiagnosticLog() })
   private let directory: URL
   private let dailyLimit: UInt64
+  private nonisolated let enabled: @Sendable () -> Bool
   private nonisolated let pending = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private var cleanedDay: String?
   private let logger = Logger(subsystem: "dev.earthknow.TypingAssistant", category: "diagnostics")
@@ -345,9 +348,24 @@ actor DiagnosticLog {
     return encoder
   }()
 
-  init(directory: URL, dailyLimit: UInt64 = 1_048_576) {
+  init(
+    directory: URL, dailyLimit: UInt64 = 1_048_576,
+    enabled: @escaping @Sendable () -> Bool = { true }
+  ) {
     self.directory = directory
     self.dailyLimit = dailyLimit
+    self.enabled = enabled
+  }
+
+  /// Everything handed over so far has been written or dropped.
+  func settle() async { await pending.withLock { $0 }?.value }
+
+  func hasFiles() -> Bool { ((try? managedFiles()) ?? []).isEmpty == false }
+
+  /// Deletes every daily file of Pim, and nothing else that is in the folder.
+  func removeAll() async throws {
+    await settle()
+    for (file, _) in try managedFiles() { try FileManager.default.removeItem(at: file) }
   }
 
   private func day(_ date: Date) -> String { String(date.ISO8601Format().prefix(10)) }
@@ -365,6 +383,17 @@ actor DiagnosticLog {
   }
 
   // Only manage our own daily files. Never follow links or include arbitrary files in exports.
+  private func managedFiles() throws -> [(file: URL, day: String)] {
+    try FileManager.default.contentsOfDirectory(
+      at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+    ).compactMap { file in
+      guard let day = managedDay(file.lastPathComponent) else { return nil }
+      let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+      guard values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+      return (file, day)
+    }
+  }
+
   private func retained(_ now: Date) throws -> [URL] {
     let fm = FileManager.default
     try fm.createDirectory(
@@ -372,12 +401,7 @@ actor DiagnosticLog {
       attributes: [.posixPermissions: 0o700])
     let days = retainedDays(now)
     var files: [URL] = []
-    for file in try fm.contentsOfDirectory(
-      at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-    {
-      guard let date = managedDay(file.lastPathComponent) else { continue }
-      let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-      guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+    for (file, date) in try managedFiles() {
       if date < days.lowerBound {
         try fm.removeItem(at: file)
       } else if days.contains(date) {
@@ -388,12 +412,15 @@ actor DiagnosticLog {
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
 
+  /// Old files still go after 30 days when the log is off, but the folder does not come back.
   func maintain() {
+    guard enabled() || FileManager.default.fileExists(atPath: directory.path) else { return }
     do { _ = try retained(Date()) } catch { logger.error("Diagnostic cleanup failed") }
   }
 
   // Separate unstructured tasks can reach the actor out of order, even for one trace.
   nonisolated func enqueue(_ event: DiagnosticEvent) {
+    guard enabled() else { return }
     pending.withLock { previous in
       previous = Task(priority: .utility) { [previous] in
         await previous?.value
@@ -403,6 +430,8 @@ actor DiagnosticLog {
   }
 
   private func record(_ event: DiagnosticEvent) {
+    // It can have waited here since before the switch.
+    guard enabled() else { return }
     do { try append(event, now: Date()) } catch { logger.error("Diagnostic append failed") }
   }
 
@@ -442,7 +471,9 @@ actor DiagnosticLog {
   }
 
   func export(to destination: URL, now: Date = Date()) async throws {
-    await pending.withLock { $0 }?.value
+    await settle()
+    // When the log is off, looking for files must not create the folder again.
+    guard enabled() || hasFiles() else { throw ExportError.empty }
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     let days = retainedDays(now)
@@ -478,4 +509,44 @@ actor DiagnosticLog {
   }
 
   enum ExportError: Error { case empty }
+}
+
+/// The switch in Settings. Files from before stay until the person decides about them.
+@MainActor @Observable final class DiagnosticLogSetting {
+  private(set) var enabled: Bool
+  private(set) var offersRemoval = false
+  private(set) var failed = false
+  @ObservationIgnored private let log: DiagnosticLog
+  @ObservationIgnored private let defaults: UserDefaults
+
+  init(log: DiagnosticLog = .shared, defaults: UserDefaults = .standard) {
+    self.log = log
+    self.defaults = defaults
+    enabled = Preferences.writesDiagnosticLog(defaults: defaults)
+  }
+
+  /// The returned task looks for files that the person can delete.
+  @discardableResult func set(_ value: Bool) -> Task<Void, Never>? {
+    enabled = value
+    offersRemoval = false
+    failed = false
+    // The log reads this before every line, so nothing more is written from here on.
+    Preferences.setWritesDiagnosticLog(value, defaults: defaults)
+    guard !value else { return nil }
+    return Task {
+      let hasFiles = await log.hasFiles()
+      offersRemoval = !enabled && hasFiles
+    }
+  }
+
+  func keepFiles() { offersRemoval = false }
+
+  func removeFiles() async {
+    do {
+      try await log.removeAll()
+      offersRemoval = false
+    } catch {
+      failed = true
+    }
+  }
 }

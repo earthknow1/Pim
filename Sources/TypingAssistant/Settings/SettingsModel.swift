@@ -925,7 +925,7 @@ struct SettingsItem: Identifiable {
           id: .usage, title: S.statistics.s,
           keywords: [
             S.statistics.en, S.statistics.th, "usage", "statistics", "reset", "export",
-            "diagnostics", "log", "ส่งออก", "วินิจฉัย",
+            "diagnostics", "log", "ส่งออก", "วินิจฉัย", "บันทึก", "privacy", "ความเป็นส่วนตัว",
           ]),
         .init(
           id: .login, title: S.loginItem.s,
