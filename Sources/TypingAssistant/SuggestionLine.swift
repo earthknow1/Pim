@@ -22,6 +22,7 @@ struct SuggestionLineContent: Equatable {
   static let question = Self(
     note: "Keep the words of wrong suggestions in a file on this Mac?",
     buttons: ["Keep", "Don’t keep"])
+  static let noted = Self(note: "Noted", buttons: [])
 }
 
 /// What draws the suggestion. Tests put something else in its place, so that they open no window.
@@ -187,6 +188,8 @@ final class SuggestionLineView: NSView {
     frame.insetBy(dx: Self.margin, dy: Self.margin).contains(point) ? self : nil
   }
   override func mouseDown(with event: NSEvent) {
+    // The second click of a double click would answer the question that the first one brought.
+    guard event.clickCount <= 1 else { return }
     press(at: convert(event.locationInWindow, from: nil))
   }
 

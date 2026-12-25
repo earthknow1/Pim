@@ -275,6 +275,8 @@ private func layouts(_ question: LayoutQuestion?) -> String {
 }
 
 @Test func keyHistoryForgetsAfterAMinute() {
+  // The privacy page names this number.
+  #expect(KeyHistory.lifetime == .seconds(60))
   var typist = Typist()
   typist.type("ab")
   _ = typist.rest("ab")
@@ -544,8 +546,8 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
   // Another program posted it unless its sender is 0, as for a real key.
   func press(
     _ key: CGKeyCode, _ flags: CGEventFlags = [], mark: Int64 = 0, sender: Int64 = 0
-  ) throws {
-    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true))
+  ) {
+    let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true)!
     event.flags = flags
     event.setIntegerValueField(.eventSourceUserData, value: mark)
     event.setIntegerValueField(.eventSourceUnixProcessID, value: sender)
@@ -553,17 +555,17 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
     _ = off.handle(.keyDown, event)
   }
   func count() -> Int? { monitor.keyHistory.withLock { $0?.count } }
-  func typeThree() throws { for key in [4, 14, 37] as [CGKeyCode] { try press(key) } }
+  func typeThree() { for key in [4, 14, 37] as [CGKeyCode] { press(key) } }
   func open() { monitor.keyHistory.withLock { $0?.open() } }
 
-  try typeThree()
+  typeThree()
   #expect(count() == 0, "nobody has opened a field yet")
   open()
-  try typeThree()
+  typeThree()
   #expect(count() == 3)
-  try press(51)
+  press(51)
   #expect(count() == 2)
-  try press(4, .maskShift)
+  press(4, .maskShift)
   #expect(count() == 3)
   let letter = monitor.keyHistory.withLock { history -> String? in
     let batch = history?.batch(at: .now + .seconds(1))
@@ -587,10 +589,10 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
       mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero,
       mouseButton: .left))
   let ends: [() throws -> Void] = [
-    { try press(9, .maskCommand) }, { try press(36) }, { try press(48) }, { try press(123) },
-    { try press(53) }, { try press(51, .maskAlternate) }, { try press(51, .maskShift) },
-    { try press(4, .maskSecondaryFn) }, { _ = monitor.handle(.keyDown, word) },
-    { try press(4, sender: 4242) }, { try press(51, mark: KeyboardReplacement.eventMarker) },
+    { press(9, .maskCommand) }, { press(36) }, { press(48) }, { press(123) },
+    { press(53) }, { press(51, .maskAlternate) }, { press(51, .maskShift) },
+    { press(4, .maskSecondaryFn) }, { _ = monitor.handle(.keyDown, word) },
+    { press(4, sender: 4242) }, { press(51, mark: KeyboardReplacement.eventMarker) },
     { _ = monitor.handle(.leftMouseDown, click) },
     {
       monitor.paused = true
@@ -599,25 +601,26 @@ func keyHistoryAnswersLikeLiveWatching(restAfter keys: Int, isNewsLate: Bool) as
     { _ = monitor.handle(.tapDisabledByTimeout, click) },
     { monitor.activateApp(enabled: true, bundle: "another.app") },
   ]
+  monitor.note(.interruption)
   for (index, end) in ends.enumerated() {
     open()
-    try typeThree()
+    typeThree()
     #expect(count() == 3, "before \(index)")
     try end()
     #expect(count() == 0, "after \(index)")
     // The field is closed until somebody has looked at it.
-    try typeThree()
+    typeThree()
     #expect(count() == 0, "closed after \(index)")
   }
 
   open()
-  try typeThree()
+  typeThree()
   #expect(count() == 3)
   secure.isOn = true
-  try press(4)
+  press(4)
   #expect(count() == 0)
-  try typeThree()
-  try press(51)
+  typeThree()
+  press(51)
   #expect(count() == 0)
   #expect(off.keyHistory.withLock { $0 == nil })
 }

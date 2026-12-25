@@ -164,15 +164,67 @@ import os
     // Only the two words, and nothing else of the sentence.
     #expect(!text.contains("พรุ่งนี้"))
     // What is in the defaults are numbers.
+    let all = "\(desk.defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("labs") })"
+    #expect(all.contains(LabsRecord.keepsWordsKey))
+    #expect(["meeting", "ทำำ", "\\u0e17", "พรุ่ง"].allSatisfy { !all.contains($0) })
     let saved = try #require(desk.defaults.dictionary(forKey: LabsRecord.countsKey))
     #expect(saved as? [String: [Int]] == ["Notepad": [2, 0, 2]])
   }
 
+  /// The second click of a double click must not land in the text behind the line, and it must not
+  /// answer the question that the first one brought.
+  @Test func theLineStaysForASecondClick() async throws {
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    desk.doubleClick.withLock { $0 = .milliseconds(300) }
+    await desk.turnOn()
+    await desk.typeWrongWord()
+    let spot = desk.display.spot
+    desk.display.onPress(0)
+    #expect(desk.display.content == .noted && desk.display.spot == spot)
+    #expect(desk.monitor.suggestionBox == spot?.box)
+    desk.display.onPress(0)
+    desk.display.onPress(1)
+    #expect(desk.record.counts == ["Notepad": .init(shown: 1, right: 1)])
+    desk.rest()
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(desk.display.content == .noted)
+    #expect(await desk.wait { desk.display.content == nil && desk.monitor.suggestionBox == nil })
+  }
+
   // MARK: What ends everything
 
+  private static let screenIsLocked = Notification.Name("com.apple.screenIsLocked")
+  private static let screenIsUnlocked = Notification.Name("com.apple.screenIsUnlocked")
+
+  private static func happen(_ reason: String, at desk: PretendDesk) {
+    switch reason {
+    case "click": desk.mouse(.leftMouseDown, at: CGPoint(x: 600, y: 600))
+    case "return": desk.press(36)
+    case "shortcut": desk.press(8, .maskCommand)
+    case "app": desk.monitor.activateApp(enabled: true, bundle: "another.app")
+    case "app without Pim": desk.monitor.activateApp(enabled: false, bundle: "another.app")
+    case "own app": desk.monitor.refreshState()
+    case "launcher": desk.front = nil
+    case "secure input": desk.secure.withLock { $0 = true }
+    case "lock": desk.system.post(name: screenIsLocked, object: nil)
+    case "sleep": desk.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+    case "user":
+      desk.workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+    case "space":
+      desk.workspace.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    case "pause": desk.monitor.paused = true
+    case "focus": desk.focusMoved.withLock { $0 }?()
+    case "minute": desk.now += .seconds(61)
+    default:
+      desk.record.setOn(false)
+      desk.labs.update()
+    }
+  }
+
   @Test(arguments: [
-    "click", "return", "shortcut", "app", "own app", "secure input", "lock", "sleep", "user",
-    "pause", "focus", "off",
+    "click", "return", "shortcut", "app", "app without Pim", "own app", "launcher", "secure input",
+    "lock", "sleep", "user", "space", "pause", "focus", "minute", "off",
   ])
   func forgetsEverythingAt(_ reason: String) async throws {
     let desk = PretendDesk()
@@ -181,41 +233,38 @@ import os
     await desk.typeWrongWord()
     let session = try #require(desk.labs.session)
     #expect(session.holdsText && desk.letters == 19)
-    // Whatever comes now, the next field is one that nobody may read.
-    desk.field.edit {
-      $0.subrole = "AXSecureTextField"
-      $0.identity += 1
-      $0.texts = []
-    }
-    switch reason {
-    case "click": desk.mouse(.leftMouseDown, at: CGPoint(x: 600, y: 600))
-    case "return": desk.press(36)
-    case "shortcut": desk.press(8, .maskCommand)
-    case "app": desk.monitor.activateApp(enabled: true, bundle: "another.app")
-    case "own app":
-      desk.front = nil
-      desk.monitor.refreshState()
-    case "secure input": desk.secure.withLock { $0 = true }
-    case "lock": session.setAway("lock", true)
-    case "sleep": session.setAway("sleep", true)
-    case "user": session.setAway("session", true)
-    case "pause": desk.monitor.paused = true
-    case "focus": desk.monitor.note(.interruption)
-    default:
-      desk.record.setOn(false)
-      desk.labs.update()
-    }
+    // The field stays as it is, so that only the reason can explain what goes.
+    Self.happen(reason, at: desk)
     #expect(
       await desk.wait {
         !session.holdsText && desk.display.content == nil && desk.letters <= 0
           && desk.monitor.suggestionBox == nil
       })
-    // And nothing comes back while that lasts.
+    let engine = try #require(desk.engine)
+    for _ in 0..<100 where await engine.knowsText { try? await Task.sleep(for: .milliseconds(5)) }
+    #expect(await !engine.knowsText)
+    guard reason != "minute" else { return }
+    // Now the same leads to a field that nobody may read.
+    desk.field.edit {
+      $0.subrole = "AXSecureTextField"
+      $0.identity += 1
+      $0.texts = []
+    }
+    Self.happen(reason, at: desk)
+    await desk.settle()
+    desk.field.edit { $0.asked = [] }
     desk.type("ทำำะรืเ ")
+    #expect(desk.letters <= 0)
     desk.rest()
     await desk.settle()
     #expect(desk.letters <= 0 && desk.display.content == nil && !session.holdsText)
     #expect(desk.field.state.withLock { $0.texts.isEmpty }, "nobody read the new field")
+    // As long as one of these lasts, nobody asks the app for anything at all.
+    if ["app without Pim", "launcher", "secure input", "lock", "sleep", "user", "pause", "off"]
+      .contains(reason)
+    {
+      #expect(desk.field.state.withLock { $0.asked.isEmpty })
+    }
     #expect(!FileManager.default.fileExists(atPath: desk.folder.path))
   }
 
@@ -223,24 +272,38 @@ import os
     let desk = PretendDesk()
     defer { desk.clear() }
     await desk.turnOn()
-    let session = try #require(desk.labs.session)
-    session.setAway("sleep", true)
-    session.setAway("lock", true)
-    session.setAway("sleep", false)
+    desk.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+    desk.system.post(name: Self.screenIsLocked, object: nil)
+    desk.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
     await desk.settle()
     desk.type("ก", .thai)
     #expect(desk.letters == 0 && desk.record.status == .waiting, "still locked")
-    session.setAway("lock", false)
+    desk.system.post(name: Self.screenIsUnlocked, object: nil)
     #expect(await desk.wait { desk.record.status == .listening })
     desk.type("ก")
     #expect(desk.letters == 1)
   }
 
+  @Test func theLineGoesWhenItsFieldTurnsSecret() async {
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    await desk.turnOn()
+    await desk.typeWrongWord()
+    // Nobody types, so only the look at the line can find out.
+    desk.field.edit {
+      $0.subrole = "AXSecureTextField"
+      $0.texts = []
+    }
+    #expect(await desk.wait { desk.display.content == nil && desk.letters == 0 })
+    #expect(desk.field.state.withLock { $0.texts.isEmpty })
+  }
+
   // MARK: Fields that Labs never reads
 
   @Test(arguments: [
-    "secure", "unclear", "protected", "web", "button", "label", "hint", "thai label", "silent",
-    "terminal",
+    "secure", "unclear", "protected", "web", "web without a name", "button", "label", "hint",
+    "thai label", "silent",
+    "left out", "without news of the focus",
   ])
   func neverNotesAKeyIn(_ kind: String) async {
     let desk = PretendDesk()
@@ -251,6 +314,7 @@ import os
       case "unclear": state.hidesSubrole = true
       case "protected": state.isProtected = true
       case "web": state.isWeb = true
+      case "web without a name": state.webNameIsMissing = true
       case "button": state.role = "AXButton"
       case "label": state.names[.label] = "Current Password"
       case "hint": state.names[.hint] = "6-digit PIN"
@@ -259,7 +323,8 @@ import os
       default: break
       }
     }
-    if kind == "terminal" { desk.front = nil }
+    desk.isLeftOut = kind == "left out"
+    desk.tellsFocus.withLock { $0 = kind != "without news of the focus" }
     desk.record.setOn(true)
     desk.labs.update()
     await desk.wait { desk.labs.session != nil }
@@ -290,11 +355,36 @@ import os
   @Test func aLateAnswerAboutAFieldOpensNothing() async {
     let desk = PretendDesk()
     defer { desk.clear() }
-    await desk.turnOn()
-    // The look and the next click cross.
+    // Somebody goes on to a password field while the first one is still being looked at.
+    let (monitor, field) = (desk.monitor, desk.field)
+    field.edit {
+      $0.beforeLastName = {
+        monitor.note(.interruption)
+        field.edit { $0.subrole = "AXSecureTextField" }
+      }
+    }
+    desk.record.setOn(true)
+    desk.labs.update()
+    #expect(await desk.wait { desk.record.status == .closedField })
+    await desk.settle()
+    desk.type("ทำำะรืเ ", .thai)
+    #expect(desk.letters == 0 && desk.record.status == .closedField)
     let generation = desk.monitor.keyHistory.withLock { $0?.generation } ?? 0
     desk.monitor.note(.interruption)
     #expect(desk.monitor.keyHistory.withLock { $0?.open(since: generation) } == false)
+  }
+
+  /// The address bar of a browser looks like any field of a Mac app.
+  @Test func browsersAndTerminalsAreLeftOut() throws {
+    func isLeftOut(_ path: String) throws -> Bool {
+      let app = try #require(Bundle(path: path), "\(path)")
+      return SuggestionSession.Parts.isLeftOut(app)
+    }
+    #expect(try isLeftOut("/Applications/Safari.app"))
+    #expect(try isLeftOut("/System/Applications/Utilities/Terminal.app"))
+    for app in ["TextEdit", "Notes", "Mail", "Reminders"] {
+      #expect(try !isLeftOut("/System/Applications/\(app).app"), "\(app)")
+    }
   }
 
   // MARK: The switch is off
@@ -440,7 +530,15 @@ import os
     _ = cost()
     let on = cost()
     print("TIMING one key in the tap, off \(off), on \(on) microseconds")
-    #expect(on.median < 1000)
+    // All that is left in the tap while the switch is off: is there a history?
+    let other = PretendDesk()
+    defer { other.clear() }
+    let checks = 20_000
+    let left = ContinuousClock().measure {
+      for _ in 0..<checks { _ = other.monitor.keyHistory.withLock { $0 != nil } }
+    }
+    print("TIMING the check while off, \(left / .nanoseconds(1) / Double(checks)) nanoseconds")
+    #expect(on.median < off.median + 200)
     await desk.settle()
     let engine = LayoutEngine.shipped()
     var times: [Double] = []

@@ -46,7 +46,7 @@ extension SettingsModel {
   var labsGroups: [Group] {
     [
       (
-        Localized("ทดลอง", "Experiment").s,
+        Localized("แสดงคำข้างประโยค", "Words beside the sentence").s,
         [
           .init(
             id: .labsSuggestions,

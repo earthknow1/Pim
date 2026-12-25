@@ -18,7 +18,7 @@ This page matches version 0.29.1, was checked against the code, and names the ex
 | What | When | How long it is kept |
 | --- | --- | --- |
 | Keys you press | All the time Pim is running, in every app where you have not turned it off. For what happens while it is off or paused, see [below](#turning-it-off-and-removing-it) | Only what you typed since the last space, which in Thai can be a whole sentence. Dropped when you start a new word, click, press an arrow key or Delete, switch app, or type nothing for 60 seconds. [Labs](#labs) remembers more |
-| Text in the field you are typing in | When you press a shortcut. Only the current line before the insertion point, up to 512 characters, or only what you selected. With **Auto-fix wrong keyboard layout** on, Pim reads each time you pause for a fraction of a second, but corrects only after a space | While the command runs. The text from before a fix is kept for undo, for at most 60 seconds |
+| Text in the field you are typing in | When you press a shortcut. Only the current line before the insertion point, up to 512 characters, or only what you selected. With **Auto-fix wrong keyboard layout** on, Pim reads each time you pause for a fraction of a second, but corrects only after a space | While the command runs. The text from before a fix is kept for undo, for at most 60 seconds. [Labs](#labs) reads more often |
 | Text you ask to translate or rewrite | Only when you ask. If you just select text, Pim looks at where it is, to place the floating button, and does not read it | Until you close the result window or Quick Actions. With an optional model, the helper program that runs it quits after 5 idle minutes, and may hold the latest text in its memory until then |
 | The screen | After you release the mouse from dragging a frame with ⌃⌥⌘7 or ⌃⌥⌘5, and only inside that frame | While it is read and shown. Never saved as a file |
 | Microphone audio | While you are dictating. This feature is off until you turn it on | While it is transcribed. Never saved as a file |
@@ -66,10 +66,10 @@ That text stays on this Mac and is not shared with your other devices. Clipboard
 **Show words typed in the wrong layout** in Settings → Labs is an experiment. It is off until you turn it on, and while it is off none of this happens.
 It only shows a word beside your sentence. It never changes your text, presses a key or uses the clipboard.
 
-- Pim remembers up to 512 keys that you typed in the current field, also across spaces, instead of only the latest stretch. It forgets them when you click, press Return or a shortcut, or switch to another app or field, when a password field turns on Secure Input, when the Mac locks or sleeps, when you pause Pim, or when you type nothing for 60 seconds.
+- Pim remembers up to 1,024 keys that you typed in the current field, also across spaces, instead of only the latest stretch. It forgets them when you click, press Return or a shortcut, or switch to another app or field, when a password field turns on Secure Input, when the Mac locks or sleeps, when you pause Pim, or when you type nothing for 60 seconds. The line goes at the same moments.
 - About 0.8 seconds after you stop typing, Pim reads up to 1,000 characters before the insertion point and 200 after it. It keeps only what belongs to that paragraph.
-- While the line is on screen, Pim checks the word and its place ten times a second.
-- Labs reads only ordinary text fields of Mac apps. It leaves out browsers, Terminal, protected fields and fields whose name speaks of a password, PIN or code. The [limits described under Password fields](#password-fields) still apply to a field that says nothing.
+- While the line is on screen, Pim checks the word and its place ten times a second. After each key it reads the sentence and up to 200 characters after it again, so that the line never covers your text.
+- Labs reads only ordinary text fields of Mac apps. It leaves out browsers and other apps that open web links, terminals, protected fields and fields whose name speaks of a password, PIN or code. The [limits described under Password fields](#password-fields) still apply to a field that says nothing.
 
 All this stays in the memory of the app.
 On disk Pim keeps only how often it showed a word and how often you answered Right or Wrong, by the name of the app.

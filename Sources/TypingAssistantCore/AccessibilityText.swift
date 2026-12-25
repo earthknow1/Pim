@@ -401,7 +401,7 @@ struct TextReplacement {
     isTerminal(bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
   }
 
-  static func isTerminal(bundle: String?) -> Bool {
+  package static func isTerminal(bundle: String?) -> Bool {
     guard let bundle else { return false }
     return retypeTerminals.contains(bundle)
       || ["net.kovidgoyal.kitty", "org.alacritty", "dev.warp.Warp-Stable"].contains(bundle)

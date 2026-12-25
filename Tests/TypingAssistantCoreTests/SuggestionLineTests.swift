@@ -50,6 +50,25 @@ import Testing
     }
   }
 
+  @Test func onlyTheFirstClickPresses() throws {
+    let view = view(Self.meeting)
+    var pressed = 0
+    view.onPress = { _ in pressed += 1 }
+    let target = try #require(view.targets.last)
+    for (count, wanted) in [(1, 1), (2, 1), (3, 1)] {
+      let event = try #require(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown,
+          location: view.convert(CGPoint(x: target.midX, y: target.midY), to: nil),
+          modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+          clickCount: count, pressure: 1))
+      view.mouseDown(with: event)
+      #expect(pressed == wanted)
+    }
+    // Nothing to press while the line says thanks.
+    #expect(self.view(.noted).targets.isEmpty)
+  }
+
   @Test func voiceOverHearsTheWordsAndPressesTheButtons() throws {
     let view = view(Self.meeting)
     var pressed: [Int] = []
@@ -124,14 +143,14 @@ import Testing
   func drawsTheLine(_ name: NSAppearance.Name) throws {
     let appearance = try #require(NSAppearance(named: name))
     let isDark = name == .darkAqua
-    let page = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 260))
+    let page = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 300))
     page.appearance = appearance
     let paper = Paper(frame: page.bounds)
     paper.isDark = isDark
     page.addSubview(paper)
     for (index, (_, content)) in Self.contents.enumerated() {
       let view = view(content)
-      let y = CGFloat(180 - index * 80) - view.frame.height
+      let y = CGFloat(220 - index * 80) - view.frame.height
       view.setFrameOrigin(NSPoint(x: 40 - SuggestionLineView.margin, y: y + 8))
       page.addSubview(view)
       let mark = SuggestionMarkView(
@@ -145,7 +164,7 @@ import Testing
     // Every line has drawn something other than paper.
     for index in 0..<3 {
       let scale = CGFloat(image.pixelsWide) / page.bounds.width
-      let y = Int((CGFloat(260 - (180 - index * 80)) + 13) * scale)
+      let y = Int((CGFloat(300 - (220 - index * 80)) + 13) * scale)
       let colors = Set(
         stride(from: Int(50 * scale), to: Int(300 * scale), by: 1).compactMap {
           image.colorAt(x: $0, y: y)?.brightnessComponent
@@ -155,6 +174,13 @@ import Testing
     guard let directory = renderDirectory else { return }
     try image.representation(using: .png, properties: [:])?.write(
       to: directory.appendingPathComponent("line-\(isDark ? "dark" : "light").png"))
+  }
+
+  private final class Back: NSView {
+    override func draw(_ dirty: NSRect) {
+      NSColor.windowBackgroundColor.setFill()
+      bounds.fill()
+    }
   }
 
   private final class Paper: NSView {
@@ -172,7 +198,7 @@ import Testing
         NSAttributedString(
           string: "พรุ่งนี้มี ทำำะรืเ",
           attributes: [.font: font, .foregroundColor: isDark ? NSColor.white : .black]
-        ).draw(at: NSPoint(x: 40, y: CGFloat(190 - index * 80)))
+        ).draw(at: NSPoint(x: 40, y: CGFloat(230 - index * 80)))
       }
     }
   }
@@ -201,8 +227,12 @@ import Testing
     host.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
     host.layoutSubtreeIfNeeded()
-    let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-    host.cacheDisplay(in: host.bounds, to: image)
+    // A window would draw what is behind the page.
+    let back = Back(frame: host.bounds)
+    back.appearance = host.appearance
+    back.addSubview(host)
+    let image = try #require(back.bitmapImageRepForCachingDisplay(in: back.bounds))
+    back.cacheDisplay(in: back.bounds, to: image)
     guard let directory = renderDirectory else { return }
     try image.representation(using: .png, properties: [:])?.write(
       to: directory.appendingPathComponent("labs-\(language)-\(scheme).png"))

@@ -87,14 +87,21 @@ public actor LayoutEngine {
     return LayoutEngine(data: data)
   }
 
+  /// Something of the last questions is still in its memory.
+  public private(set) var knowsText = false
+
   /// Starts a new session.
-  public func reset() { ta_layout_engine_reset(handle.pointer) }
+  public func reset() {
+    ta_layout_engine_reset(handle.pointer)
+    knowsText = false
+  }
 
   /// Nil when the question contradicts itself, for example with `layouts` of another length, when
   /// the text is over 4 MiB, or when the engine failed. The next question works again.
   public func analyze(_ question: LayoutQuestion) -> LayoutAnswer? {
     let layouts = question.layouts?.map { UInt8($0?.rustID ?? 0) }
     guard question.caret ?? 0 >= 0 else { return nil }
+    knowsText = true
     let answer = RustText.withView(question.text) { text in
       RustText.withView(question.app) { app in
         RustText.withView(question.field) { field in

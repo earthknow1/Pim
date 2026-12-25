@@ -38,10 +38,13 @@ final class PretendField: ReadOnlyElement, Sendable {
     var hidesSubrole = false
     var isProtected = false
     var isWeb = false
+    var webNameIsMissing = false
     var names: [ReadOnlyAttribute: String] = [:]
     var scrolled: CGFloat = 0
     var asked: [String] = []
     var texts: [String] = []
+    /// Called once, when the reader asks for the last name of the field.
+    var beforeLastName: (@Sendable () -> Void)?
   }
   let state: OSAllocatedUnfairLock<State>
   private let identity: Int?
@@ -79,10 +82,13 @@ final class PretendField: ReadOnlyElement, Sendable {
   }
 
   func ask(_ attribute: ReadOnlyAttribute) -> (status: AXError, value: CFTypeRef?) {
-    let state = state.withLock { state in
+    let (state, job) = state.withLock { state in
       state.asked.append(attribute.rawValue)
-      return state
+      let job = attribute == .hint ? state.beforeLastName : nil
+      if job != nil { state.beforeLastName = nil }
+      return (state, job)
     }
+    job?()
     if state.isSilent { return (.cannotComplete, nil) }
     func answer(_ value: CFTypeRef?) -> (AXError, CFTypeRef?) {
       (value == nil ? .attributeUnsupported : .success, value)
@@ -104,7 +110,8 @@ final class PretendField: ReadOnlyElement, Sendable {
     case .subrole:
       return state.hidesSubrole ? (.cannotComplete, nil) : answer(state.subrole as CFTypeRef?)
     case .protected: return answer(state.isProtected as CFBoolean)
-    case .webName: return answer(state.isWeb ? "" as CFString : nil)
+    case .webName:
+      return state.webNameIsMissing ? (.noValue, nil) : answer(state.isWeb ? "" as CFString : nil)
     case .selection:
       var range = CFRange(location: state.caret, length: state.selected)
       return answer(AXValueCreate(.cfRange, &range))
@@ -187,6 +194,14 @@ final class PretendField: ReadOnlyElement, Sendable {
   let defaults: UserDefaults
   let monitor: InputMonitor
   let secure = OSAllocatedUnfairLock(initialState: false)
+  /// How long a double click takes, and what the app tells when its focus moves.
+  let doubleClick = OSAllocatedUnfairLock(initialState: Duration.zero)
+  let focusMoved = OSAllocatedUnfairLock<SuggestionReader.Changed?>(initialState: nil)
+  let tellsFocus = OSAllocatedUnfairLock(initialState: true)
+  let engine: LayoutEngine?
+  /// Stand in for the centers of macOS, where every app would hear of a lock.
+  let (system, workspace) = (NotificationCenter(), NotificationCenter())
+  var isLeftOut = false
   private(set) var labs: LabsSuggestions!
   private(set) var made: [String] = []
   private(set) var layout = KeyboardLayout.english
@@ -200,14 +215,23 @@ final class PretendField: ReadOnlyElement, Sendable {
     folder = FileManager.default.temporaryDirectory.appending(
       path: "PretendDesk-\(UUID())", directoryHint: .isDirectory)
     record = LabsRecord(defaults: defaults, folder: folder)
-    let (secure, field) = (secure, field)
+    let engine = loads ? LayoutEngine.shipped() : nil
+    self.engine = engine
+    let (secure, field, doubleClick) = (secure, field, doubleClick)
+    let (focusMoved, tellsFocus) = (focusMoved, tellsFocus)
     monitor = InputMonitor(
       secureInputEnabled: { secure.withLock { $0 } }, isOwnAppFrontmost: { false })
     var parts = SuggestionSession.Parts()
-    parts.loadEngine = { loads ? LayoutEngine.shipped() : nil }
+    parts.loadEngine = { engine }
     parts.makeReader = { [weak self] in
       self?.made.append("reader")
-      return SuggestionReader { _ in field }
+      return SuggestionReader(
+        app: { _ in field },
+        watch: { _, changed in
+          guard tellsFocus.withLock({ $0 }) else { return nil }
+          focusMoved.withLock { $0 = changed }
+          return field
+        })
     }
     parts.makeDisplay = { [weak self] in
       self?.made.append("display")
@@ -220,6 +244,8 @@ final class PretendField: ReadOnlyElement, Sendable {
     parts.layout = { [weak self] in self?.layout }
     parts.secureInput = { secure.withLock { $0 } }
     parts.front = { [weak self] in self?.front }
+    parts.isLeftOut = { [weak self] _ in self?.isLeftOut ?? true }
+    (parts.system, parts.workspace) = (system, workspace)
     parts.screens = {
       [
         .init(
@@ -228,7 +254,12 @@ final class PretendField: ReadOnlyElement, Sendable {
       ]
     }
     parts.now = { [weak self] in self?.now ?? .now }
-    parts.pause = { _ in await Task.yield() }
+    let interval = Duration.seconds(NSEvent.doubleClickInterval)
+    parts.pause = { time in
+      let double = doubleClick.withLock { $0 }
+      guard time == interval, double > .zero else { return await Task.yield() }
+      try? await Task.sleep(for: double)
+    }
     labs = LabsSuggestions(input: monitor, record: record, parts: parts)
   }
 

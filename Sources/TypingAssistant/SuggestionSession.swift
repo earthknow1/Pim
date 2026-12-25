@@ -73,13 +73,17 @@ import TypingAssistantCore
       Keyboard.currentID.flatMap(KeyboardLayout.init(sourceID:))
     }
     var secureInput: @MainActor () -> Bool = { IsSecureEventInputEnabled() }
-    /// Nil for Pim itself, for a terminal, and while a panel such as Spotlight has the keyboard.
+    /// Nil for Pim itself, and while a panel such as Spotlight has the keyboard. A silent
+    /// macOS costs this question its own pause, never the commands and the typing.
     var front: @MainActor () -> (pid: pid_t, name: String)? = {
-      guard let app = FocusedElement.withInputBudget({ KeyboardFocus.app }),
-        app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-        !AccessibilityText.isTerminal(pid: app.processIdentifier)
+      guard let app = FocusedElement.withIndicatorBudget({ KeyboardFocus.app }),
+        app.processIdentifier != ProcessInfo.processInfo.processIdentifier
       else { return nil }
       return (app.processIdentifier, app.localizedName ?? app.bundleIdentifier ?? "?")
+    }
+    var isLeftOut: @MainActor (pid_t) -> Bool = { pid in
+      let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL
+      return isLeftOut(bundle.flatMap(Bundle.init(url:)))
     }
     var screens: @MainActor () -> [Screen] = {
       let screens = NSScreen.screens
@@ -91,6 +95,18 @@ import TypingAssistantCore
     }
     var now: @MainActor () -> ContinuousClock.Instant = { .now }
     var pause: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// Tells about input sources and the lock.
+    var system: NotificationCenter = DistributedNotificationCenter.default()
+    var workspace = NSWorkspace.shared.notificationCenter
+
+    /// Terminals, and every app that opens web links. The address bar of a browser is an ordinary
+    /// field of a Mac app, and what somebody types there is nobody's business.
+    @MainActor static func isLeftOut(_ app: Bundle?) -> Bool {
+      let types = app?.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]] ?? []
+      let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+      return schemes.contains { ["http", "https"].contains($0.lowercased()) }
+        || AccessibilityText.isTerminal(bundle: app?.bundleIdentifier)
+    }
   }
 
   /// The last answer of the engine, and the text it is about.
@@ -113,6 +129,7 @@ import TypingAssistantCore
     var place: SuggestionReader.Place
     /// How many keys the place knows about.
     var keys: Int
+    var isAnswered = false
   }
 
   private let engine: LayoutEngine
@@ -142,7 +159,7 @@ import TypingAssistantCore
   private var epoch = 0
   private var keys = 0
   private var letters = 0
-  private var app = ""
+  private var app: (pid: pid_t, name: String) = (0, "")
   private var latest: Latest?
   private var shown: Shown?
   private var placement = SuggestionPlacement()
@@ -179,7 +196,7 @@ import TypingAssistantCore
     observers = [
       NotificationObservers(
         [changed, enabled, "com.apple.screenIsLocked", "com.apple.screenIsUnlocked"]
-          .map { Notification.Name($0) }, in: DistributedNotificationCenter.default()
+          .map { Notification.Name($0) }, in: parts.system
       ) { [weak self] note in
         let name = note.name.rawValue
         MainActor.assumeIsolated {
@@ -195,7 +212,8 @@ import TypingAssistantCore
           NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
           NSWorkspace.sessionDidResignActiveNotification,
           NSWorkspace.sessionDidBecomeActiveNotification,
-        ], in: NSWorkspace.shared.notificationCenter
+          NSWorkspace.activeSpaceDidChangeNotification,
+        ], in: parts.workspace
       ) { [weak self] note in
         let name = note.name
         MainActor.assumeIsolated {
@@ -203,7 +221,9 @@ import TypingAssistantCore
           case NSWorkspace.willSleepNotification: self?.setAway("sleep", true)
           case NSWorkspace.didWakeNotification: self?.setAway("sleep", false)
           case NSWorkspace.sessionDidResignActiveNotification: self?.setAway("session", true)
-          default: self?.setAway("session", false)
+          case NSWorkspace.sessionDidBecomeActiveNotification: self?.setAway("session", false)
+          // The line would stand over the windows of the other Space.
+          default: self?.input.note(.interruption)
           }
         }
       },
@@ -212,6 +232,7 @@ import TypingAssistantCore
   }
 
   func stop() {
+    epoch += 1
     observers = []
     look?.cancel()
     input.keyHistory.withLock { history in
@@ -221,12 +242,12 @@ import TypingAssistantCore
     input.onKeyNews = { _ in }
     forgetText()
     check.stop()
-    // The engine itself goes with the session. Its memory of the text goes now.
-    let (engine, reader, work) = (engine, reader, work)
+    // The session stays until the engine has forgotten the text, and then both go.
     Task {
       await work?.value
       await engine.reset()
       await reader.forget()
+      engineKnowsText = false
     }
   }
 
@@ -275,8 +296,10 @@ import TypingAssistantCore
     epoch += 1
     forgetText()
     if engineKnowsText {
-      engineKnowsText = false
-      enqueue { await $0.engine.reset() }
+      enqueue { session in
+        await session.engine.reset()
+        session.engineKnowsText = false
+      }
     }
     lookSoon()
   }
@@ -313,18 +336,27 @@ import TypingAssistantCore
   }
 
   private func openField() async -> SuggestionReader.Look {
-    guard away.isEmpty, !input.suspended, !parts.secureInput(), let front = parts.front(),
+    guard away.isEmpty, !input.suspended,
       let generation = input.keyHistory.withLock({ $0?.generation })
     else { return .closed }
+    // Spotlight and password fields need a moment to go, so this asks again.
+    guard !parts.secureInput(), let front = parts.front() else { return .silent }
+    guard !parts.isLeftOut(front.pid) else {
+      record.status = .closedField
+      return .closed
+    }
     let epoch = epoch
-    await reader.watchFocus(of: front.pid) { [weak self] in self?.input.note(.interruption) }
-    let look = await reader.look(at: front.pid)
+    // Without news of the focus, keys for the next field could still be noted for this one.
+    let isWatched = await reader.watchFocus(of: front.pid) { [weak self] in
+      self?.input.note(.interruption)
+    }
+    let look = isWatched ? await reader.look(at: front.pid) : .silent
     guard epoch == self.epoch, !Task.isCancelled else { return .closed }
     record.status = look == .silent ? .silentField : .closedField
     guard look == .open, !parts.secureInput(),
       input.keyHistory.withLock({ $0?.open(since: generation) }) == true
     else { return look }
-    app = front.name
+    app = front
     record.status = .listening
     return .open
   }
@@ -332,16 +364,18 @@ import TypingAssistantCore
   // MARK: The rest
 
   private var historyIsEmpty: Bool { input.keyHistory.withLock { $0?.isEmpty ?? true } }
-  private var needsCheck: Bool { shown != nil || returnsAt != nil || !historyIsEmpty }
+  private var needsCheck: Bool { holdsText || returnsAt != nil || !historyIsEmpty }
 
   /// Ten times a second, but only while there are letters to keep or a line to look after.
   func tick() {
-    // No event tells that another app turned Secure Input on.
-    guard !parts.secureInput() else { return input.note(.interruption) }
+    // No event tells that another app turned Secure Input on, or that a launcher took the keyboard.
+    guard !parts.secureInput(), parts.front()?.pid == app.pid
+    else { return input.note(.interruption) }
     guard !isBusy else { return }
     let now = parts.now()
     if let batch = input.keyHistory.withLock({ $0?.batch(at: now) }) { return ask(batch) }
-    if historyIsEmpty, shown == nil { latest = nil }
+    // The keys were too old, or one came that nobody can follow. All that was known goes with them.
+    guard !historyIsEmpty else { return input.note(.interruption) }
     if let time = returnsAt {
       guard now >= time else { return }
       returnsAt = nil
@@ -398,7 +432,7 @@ import TypingAssistantCore
 
   /// Shows the nearest word without an answer, or takes the line away.
   private func showNext() async {
-    guard asksToKeep == nil else { return }
+    guard asksToKeep == nil, shown?.isAnswered != true else { return }
     guard let latest,
       let next = Suggestion(latest.question, latest.answer, except: answered)
     else {
@@ -414,7 +448,8 @@ import TypingAssistantCore
       typed: next.word.typed, sentence: latest.start + next.sentence, caret: latest.start + caret)
     let epoch = epoch
     let place = await reader.place(target, screens: screens)
-    guard epoch == self.epoch, keys == latest.keys, asksToKeep == nil else { return }
+    guard epoch == self.epoch, keys == latest.keys, asksToKeep == nil, shown?.isAnswered != true
+    else { return }
     guard let place else { return stepAside() }
     let content = SuggestionLineContent.suggestion(
       next, room: SuggestionPlacement.room(in: place.scene))
@@ -424,7 +459,7 @@ import TypingAssistantCore
       target: target, letters: latest.letters, place: place, keys: keys)
     guard draw(isResting: true) else { return }
     record.status = .shown
-    if counted.insert(next.word).inserted { record.count(.shown, in: app) }
+    if counted.insert(next.word).inserted { record.count(.shown, in: app.name) }
   }
 
   private var screens: [(whole: CGRect, usable: CGRect)] {
@@ -504,20 +539,36 @@ import TypingAssistantCore
   // MARK: The answers
 
   private func pressed(_ button: Int) {
-    guard let shown else { return }
+    guard let shown, !shown.isAnswered else { return }
     if let word = asksToKeep {
       record.setKeepsWords(button == 0)
-      record.keep(word, in: app)
+      record.keep(word, in: app.name)
     } else {
-      record.count(button == 0 ? .right : .wrong, in: app)
+      record.count(button == 0 ? .right : .wrong, in: app.name)
       answered.insert(shown.word)
       if button != 0 {
         guard record.keepsWords != nil else { return askToKeep(shown) }
-        record.keep(shown.word, in: app)
+        record.keep(shown.word, in: app.name)
       }
     }
-    hide()
-    busy { await $0.showNext() }
+    thank(shown)
+  }
+
+  /// The line stays where it is for as long as a second click can take. That click would otherwise
+  /// land in the text behind it.
+  private func thank(_ shown: Shown) {
+    asksToKeep = nil
+    self.shown = Shown(
+      word: shown.word, content: .noted, width: shown.width, target: shown.target,
+      letters: shown.letters, place: shown.place, keys: shown.keys, isAnswered: true)
+    draw(isResting: false)
+    let epoch = epoch
+    Task { [weak self, parts] in
+      await parts.pause(.seconds(NSEvent.doubleClickInterval))
+      guard let self, epoch == self.epoch, self.shown?.isAnswered == true else { return }
+      hide()
+      busy { await $0.showNext() }
+    }
   }
 
   /// Asked once. Without an answer nothing is kept, and the next wrong suggestion asks again.

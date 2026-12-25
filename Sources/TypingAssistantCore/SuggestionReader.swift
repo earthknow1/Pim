@@ -134,14 +134,26 @@ public actor SuggestionReader {
     queue.asUnownedSerialExecutor()
   }
 
+  public typealias Changed = @MainActor @Sendable () -> Void
   private let app: @Sendable (pid_t) -> any ReadOnlyElement
+  private let watch: @Sendable (pid_t, @escaping Changed) -> AnyObject?
   private var pid: pid_t = 0
   private var field: (any ReadOnlyElement)?
-  private var observer: FocusObserver?
+  private var observer: (pid: pid_t, observer: AnyObject)?
 
-  init(app: @escaping @Sendable (pid_t) -> any ReadOnlyElement) { self.app = app }
+  init(
+    app: @escaping @Sendable (pid_t) -> any ReadOnlyElement,
+    watch: @escaping @Sendable (pid_t, @escaping Changed) -> AnyObject?
+  ) {
+    self.app = app
+    self.watch = watch
+  }
 
-  public init() { app = { AppElement(AXUIElementCreateApplication($0)) } }
+  public init() {
+    self.init(
+      app: { AppElement(AXUIElementCreateApplication($0)) },
+      watch: { FocusObserver(pid: $0, changed: $1) })
+  }
 
   // MARK: The field
 
@@ -168,31 +180,42 @@ public actor SuggestionReader {
     func isAnswered(_ status: AXError) -> Bool {
       [.success, .noValue, .attributeUnsupported].contains(status)
     }
-    let (subrole, isProtected, web) = (
-      field.ask(.subrole), field.ask(.protected), field.ask(.webName)
-    )
-    if subrole.value as? String == kAXSecureTextFieldSubrole || isProtected.value as? Bool == true {
-      return .closed
-    }
+    let (secrets, web) = (secrets(of: field), field.ask(.webName))
+    if secrets.found { return .closed }
     // A page can show a password as plain text, and nobody has measured the line in a browser.
-    if web.status == .success { return .closed }
+    if web.status == .success || web.status == .noValue { return .closed }
     var names = [ReadOnlyAttribute.name, .title, .label, .hint].map { field.ask($0) }
     if let title = field.element(.titleElement) { names += [title.ask(.value), title.ask(.title)] }
-    guard ([subrole, isProtected, web] + names).allSatisfy({ isAnswered($0.status) })
+    guard (secrets.statuses + [web.status] + names.map(\.status)).allSatisfy(isAnswered)
     else { return .silent }
     return names.contains { ($0.value as? String).map(isSecretName) ?? false } ? .closed : .open
   }
 
+  private static func secrets(of field: any ReadOnlyElement) -> (found: Bool, statuses: [AXError]) {
+    let (subrole, isProtected) = (field.ask(.subrole), field.ask(.protected))
+    return (
+      subrole.value as? String == kAXSecureTextFieldSubrole || isProtected.value as? Bool == true,
+      [subrole.status, isProtected.status]
+    )
+  }
+
   /// An app can show a password as plain text and give the field an ordinary role. Its name is the
-  /// only hint then.
+  /// only hint then. A programmer's name such as "pinField" has two words.
   static func isSecretName(_ name: String) -> Bool {
-    let name = name.lowercased()
+    var spaced = ""
+    for letter in name {
+      if letter.isUppercase, spaced.last?.isLowercase == true { spaced.append(" ") }
+      spaced.append(letter)
+    }
+    let name = spaced.lowercased()
     let parts = [
       "password", "passcode", "passwd", "passphrase", "secret", "credential", "รหัส", "พาสเวิร์ด",
     ]
     if parts.contains(where: name.contains) { return true }
     let words = name.split { !$0.isLetter && !$0.isNumber }
-    return words.contains { ["pwd", "pin", "otp", "cvv", "cvc", "2fa"].contains($0) }
+    return words.contains {
+      ["pwd", "pin", "otp", "cvv", "cvc", "2fa"].contains($0) || $0.hasSuffix("code")
+    }
   }
 
   public func forget() {
@@ -210,10 +233,11 @@ public actor SuggestionReader {
   }
 
   /// `changed` is called on the main thread whenever the app in front moves its focus, also when no
-  /// key or click did it.
-  public func watchFocus(of pid: pid_t, changed: @escaping @MainActor @Sendable () -> Void) {
-    guard observer?.pid != pid else { return }
-    observer = FocusObserver(pid: pid, changed: changed)
+  /// key or click did it. False when the app does not tell.
+  public func watchFocus(of pid: pid_t, changed: @escaping Changed) -> Bool {
+    if observer?.pid == pid { return true }
+    observer = watch(pid, changed).map { (pid, $0) }
+    return observer != nil
   }
 
   // MARK: Reading
@@ -272,7 +296,9 @@ public actor SuggestionReader {
 
   /// Is the text still the one that the line speaks about, and still at the same place?
   public func change(of target: Target, mark: CGRect) -> Change {
-    guard let field, isIn(field, target) else { return .other }
+    guard let field, let now = app(pid).element(.focused), now.isSame(as: field),
+      !Self.secrets(of: now).found, isIn(field, target)
+    else { return .other }
     guard let now = field.rows(target.range).first else { return .moved }
     let isSame = abs(now.minX - mark.minX) <= 0.6 && abs(now.minY - mark.minY) <= 0.6
     return isSame ? .none : .moved

@@ -11,7 +11,7 @@ import Testing
       $0.text = text
       $0.caret = caret ?? text.utf16.count
     }
-    return (field, SuggestionReader { _ in field })
+    return (field, SuggestionReader(app: { _ in field }, watch: { _, _ in field }))
   }
 
   @Test func readerKeepsOnlyTheParagraphAtTheCaret() async throws {
@@ -67,8 +67,9 @@ import Testing
       "Password", "รหัสผ่าน", "New passcode", "Your PIN", "OTP", "Client secret",
       "Enter the 2FA code",
       "ใส่รหัส OTP", "CVV",
+      "Verification code", "pinField", "smsCode", "Zugangscode",
     ] { #expect(SuggestionReader.isSecretName(name), "\(name)") }
-    for name in ["Name", "Spinner", "Pinned notes", "ชื่อเรื่อง", "Optical", ""] {
+    for name in ["Name", "Codec", "codeword", "Spinner", "Pinned notes", "ชื่อเรื่อง", "Optical", ""] {
       #expect(!SuggestionReader.isSecretName(name), "\(name)")
     }
   }
