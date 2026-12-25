@@ -390,18 +390,55 @@ func aServerThatHidesAWrongLengthIsStopped(count: Int) async throws {
   }
 }
 
+/// Hugging Face sends every request on to another host, with a link that expires and a tag of its own.
 @Test @MainActor func aRedirectKeepsThePlaceInTheModelFile() async throws {
-  try await withServer { index, request in
-    request.path == "/model.gguf"
-      ? .init(body: body, redirect: "/file") : .init(body: body, cut: index == 1 ? 200_000 : nil)
+  let storage = try await DownloadServer { index, request in
+    guard request.path == "/file?link=\(index)" else { return .init(body: Data(), status: 403) }
+    return .init(body: body, etag: "\"storage\"", cut: index == 0 ? 200_000 : nil)
+  }
+  defer { storage.stop() }
+  let port = try #require(storage.url.port)
+  try await withServer { index, _ in
+    .init(
+      body: Data(), etag: "\"front\"", redirect: "http://localhost:\(port)/file?link=\(index)")
   } test: { server, root in
     let store = modelStore(root)
     await store.install(fixture(server.url)).value
     #expect(store.state(of: fixture(server.url)) == .installed)
-    let loads = server.requests.filter { $0.path == "/file" }
-    #expect(loads.map(\.range) == [nil, "bytes=200000-"])
-    #expect(loads.map { $0.headers["if-range"] } == [nil, "\"v1\""])
-    #expect(server.bytesSent == body.count)
+    #expect(server.requests.map(\.path) == ["/model.gguf", "/model.gguf"])
+    #expect(storage.requests.map(\.range) == [nil, "bytes=200000-"])
+    #expect(storage.requests.map { $0.headers["if-range"] } == [nil, "\"storage\""])
+    #expect(storage.bytesSent == body.count)
+  }
+}
+
+/// The storage behind Hugging Face ignores If-Range, so only Pim can notice another tag.
+@Test(arguments: [1, 3, 4]) @MainActor
+func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) async throws {
+  try await withServer { index, request in
+    // Two requests for each change: the start of the file, then the refused rest.
+    var reply = DownloadServer.Reply(
+      body: body, etag: "\"\(index)\"", cut: index < changes * 2 ? 200_000 : nil)
+    if request.range != nil {
+      reply.status = 206
+      reply.body = body.suffix(from: 200_000)
+      reply.headers["Content-Range"] = "bytes 200000-399999/400000"
+    }
+    return reply
+  } test: { server, root in
+    let store = modelStore(root)
+    let model = fixture(server.url)
+    await store.install(model).value
+    let rounds = (0..<changes).flatMap { _ in [nil, "bytes=200000-"] }
+    if changes <= 3 {
+      #expect(store.state(of: model) == .installed)
+      #expect(installed(root) == body)
+      #expect(server.requests.map(\.range) == rounds + [nil])
+    } else {
+      #expect(store.state(of: model) == .failed)
+      #expect(store.partialBytes(model) == 200_000)
+      #expect(server.requests.map(\.range) == rounds)
+    }
   }
 }
 
