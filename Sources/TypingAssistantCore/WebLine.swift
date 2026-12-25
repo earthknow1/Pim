@@ -9,16 +9,20 @@ import Foundation
   var selectedMarkers: (start: Marker, end: Marker)? { get }
   /// Whether the field shows the elements inside it. A plain text box has none to show.
   var hasElements: Bool? { get }
-  /// The position inside the text of one element, which starts again at 0 in the next element.
-  func index(of marker: Marker) -> Int?
   func paragraphStart(at marker: Marker) -> Marker?
   func previousParagraphStart(before marker: Marker) -> Marker?
   func marker(before marker: Marker) -> Marker?
   func marker(after marker: Marker) -> Marker?
   /// Counts the text that the field shows, so a hidden break has no length.
   func length(from start: Marker, to end: Marker) -> Int?
-  /// The elements around the marker in this field, the inner one first. Nil outside the field.
-  func elements(around marker: Marker) -> [Element]?
+  /// The field itself.
+  var ownElement: Element { get }
+  /// What the marker is set in: a piece of text, a line around it, or the field itself.
+  func element(at marker: Marker) -> Element?
+  func parent(of element: Element) -> Element?
+  /// The elements shown in this one. A piece of text has none.
+  func children(of element: Element) -> (count: Int, last: Element?)?
+  func bounds(of element: Element) -> (start: Marker, end: Marker)?
 }
 
 /// Where Pim may write in a web field of Chromium.
@@ -89,10 +93,8 @@ import Foundation
     let isFirst = ownLength == caret
     let breaksLine = text.contains(where: \.isNewline)
 
-    // Text that goes on in one element shows its breaks as characters too.
-    if isText(before: end, at: caret, in: field),
-      isAtEnd ? !hasMore(behind: end, in: field) : isText(after: end, at: caret, in: field)
-    {
+    // One piece of text that begins with the field shows its breaks as characters too.
+    if let text = textAround(end, in: field), text.before == caret, isAtEnd || text.after > 0 {
       // A new line in the only paragraph of a rich editor has a hidden break.
       return breaksLine && isFirst ? .rangeOnly : .any
     }
@@ -109,8 +111,7 @@ import Foundation
       // add a hidden one above it. The whole walk has to work now, because it follows every word.
       let rest = count - caret - 1
       guard target.length == 0, selection.length == 0,
-        let below = field.marker(after: end), !hasMore(behind: below, in: field),
-        rest < longestWalk,
+        rest < longestWalk, hasElementBelow(end, in: field) != true,
         let hidden = hiddenBreaks(above: end, hasText: false, position: caret, in: field),
         hidden.lowerBound == rest
       else { return .refused(.lineBelow) }
@@ -154,7 +155,6 @@ import Foundation
 
     var selectedMarkers: (start: Marker, end: Marker)? { ask { $0.selectedMarkers } }
     var hasElements: Bool? { ask { $0.hasElements } }
-    func index(of marker: Marker) -> Int? { ask { $0.index(of: marker) } }
     func paragraphStart(at marker: Marker) -> Marker? { ask { $0.paragraphStart(at: marker) } }
     func previousParagraphStart(before marker: Marker) -> Marker? {
       ask { $0.previousParagraphStart(before: marker) }
@@ -164,24 +164,27 @@ import Foundation
     func length(from start: Marker, to end: Marker) -> Int? {
       ask { $0.length(from: start, to: end) }
     }
-    func elements(around marker: Marker) -> [Element]? { ask { $0.elements(around: marker) } }
+    var ownElement: Element { field.ownElement }
+    func element(at marker: Marker) -> Element? { ask { $0.element(at: marker) } }
+    func parent(of element: Element) -> Element? { ask { $0.parent(of: element) } }
+    func children(of element: Element) -> (count: Int, last: Element?)? {
+      ask { $0.children(of: element) }
+    }
+    func bounds(of element: Element) -> (start: Marker, end: Marker)? {
+      ask { $0.bounds(of: element) }
+    }
   }
 
   /// Whether text may go in at the very start of the field.
   private static func isFree<Field: TextMarkers>(
     _ start: Field.Marker, count: Int, in field: Field
   ) -> Bool {
-    let next = field.marker(after: start)
-    let first = next.flatMap { field.length(from: start, to: $0) } ?? 0
-    // An empty rich editor can show one break.
-    guard count > max(1, first) else {
-      return !hasMore(behind: start, in: field)
-        && next.map { !hasMore(behind: $0, in: field) } != false
-    }
-    // An empty first line shows one break too, and text typed there would end at the index of the
-    // next line. So the text has to go on for two steps.
-    guard let next else { return false }
-    return isText(after: start, at: 0, in: field) && isText(after: next, at: first, in: field)
+    let first = field.marker(after: start).flatMap { field.length(from: start, to: $0) } ?? 0
+    // An empty rich editor can show one break. An empty first line shows one too, and text typed
+    // there would end at the index of the next line, so the text has to go on for two steps.
+    return count > max(1, first)
+      ? textAround(start, in: field).map { $0.after > max(1, first) } == true
+      : isAlone(start, in: field) != false
   }
 
   /// The last paragraph has nothing below it to join: the rest of the count are the hidden breaks
@@ -193,25 +196,49 @@ import Foundation
       guard rest <= longestWalk,
         let hidden = hiddenBreaks(above: start, hasText: true, position: position, in: field),
         hidden.contains(rest),
-        // One line of one letter above can leave one break in doubt. Below, only an empty line adds
-        // no more than that, and it is one step away.
+        // One line of one letter above can leave one break in doubt. Below, an empty line adds no
+        // more than that, and it is one step away. A picture adds no more either.
         rest == hidden.lowerBound
-          || (rest == hidden.lowerBound + 1 && step(after: end, in: field) == 0)
+          || (rest == hidden.lowerBound + 1 && step(after: end, in: field) == 0
+            && hasElementBelow(end, in: field) == false)
       else { return false }
     }
-    return !hasMore(behind: end, in: field)
+    return true
   }
 
-  /// Whether the next marker is in another element of the field. A line that holds only a picture
-  /// adds nothing to the count. Chromium has not been asked about one yet, so no answer says no.
-  private static func hasMore<Field: TextMarkers>(
-    behind end: Field.Marker, in field: Field
-  ) -> Bool {
-    guard let next = field.marker(after: end),
-      let element = field.elements(around: next)?.first
-    else { return false }
-    return field.elements(around: end)?.contains(element) != true
+  /// Whether an element follows the line of the marker. A picture or a rule has no text, so no
+  /// marker stops there, and its break counts only while the line above has text. A line below with
+  /// text always counts. Nil where the field does not answer.
+  private static func hasElementBelow<Field: TextMarkers>(
+    _ marker: Field.Marker, in field: Field
+  ) -> Bool? {
+    guard var element = field.element(at: marker), element != field.ownElement else { return nil }
+    for _ in 0..<deepestElement {
+      guard let parent = field.parent(of: element), let children = field.children(of: parent)
+      else { return nil }
+      if let last = children.last, last != element { return true }
+      guard parent != field.ownElement else { return false }
+      element = parent
+    }
+    return nil
   }
+
+  /// Whether the field shows nothing but the line of the marker. Nil where it does not answer.
+  private static func isAlone<Field: TextMarkers>(
+    _ marker: Field.Marker, in field: Field
+  ) -> Bool? {
+    guard var element = field.element(at: marker) else { return nil }
+    for _ in 0..<deepestElement {
+      guard let children = field.children(of: element) else { return nil }
+      guard children.count <= 1 else { return false }
+      guard element != field.ownElement else { return true }
+      guard let parent = field.parent(of: element) else { return nil }
+      element = parent
+    }
+    return nil
+  }
+
+  private static let deepestElement = 64
 
   private static func startsParagraph<Field: TextMarkers>(
     _ marker: Field.Marker, in field: Field
@@ -268,24 +295,17 @@ import Foundation
     return position == 0 ? least...most : nil
   }
 
-  /// Whether the element of `marker` holds all the text before it: its own index is then the index
-  /// in the field, and the character before is in the same text.
-  private static func isText<Field: TextMarkers>(
-    before marker: Field.Marker, at index: Int, in field: Field
-  ) -> Bool {
-    guard field.index(of: marker) == index, let before = field.marker(before: marker),
-      let length = field.length(from: before, to: marker), length > 0
-    else { return false }
-    return field.index(of: before) == index - length
-  }
-
-  private static func isText<Field: TextMarkers>(
-    after marker: Field.Marker, at index: Int, in field: Field
-  ) -> Bool {
-    guard field.index(of: marker) == index, let after = field.marker(after: marker),
-      let length = field.length(from: marker, to: after), length > 0
-    else { return false }
-    return field.index(of: after) == index + length
+  /// The text in front of the marker and behind it in the same piece of text. Nil where the marker is
+  /// set in a line or in the field, which can hold several lines.
+  private static func textAround<Field: TextMarkers>(
+    _ marker: Field.Marker, in field: Field
+  ) -> (before: Int, after: Int)? {
+    guard let element = field.element(at: marker), field.children(of: element)?.count == 0,
+      let bounds = field.bounds(of: element),
+      let before = field.length(from: bounds.start, to: marker),
+      let after = field.length(from: marker, to: bounds.end)
+    else { return nil }
+    return (before, after)
   }
 
   /// Whether the field is one of Chromium. Every Chromium since 2018 names its own node number.
@@ -307,20 +327,18 @@ import Foundation
     return Self.markers(of: range(from: selected.start, to: selected.end))
   }
 
-  var hasElements: Bool? {
+  var hasElements: Bool? { childCount.map { $0 > 0 } }
+
+  private var childCount: Int? {
     var count: CFIndex = 0
     let status = FocusedElement.query(self) {
       AXUIElementGetAttributeValueCount(self, kAXChildrenAttribute as CFString, &count)
     }
     return switch status {
-    case .success: count > 0
-    case .noValue: false
+    case .success: count
+    case .noValue: 0
     default: nil
     }
-  }
-
-  func index(of marker: AXTextMarker) -> Int? {
-    (parameterizedAttribute("AXIndexForTextMarker", marker).value as? NSNumber)?.intValue
   }
 
   func paragraphStart(at marker: AXTextMarker) -> AXTextMarker? {
@@ -346,19 +364,35 @@ import Foundation
       .intValue
   }
 
-  func elements(around marker: AXTextMarker) -> [AXUIElement]? {
-    func element(_ value: CFTypeRef?) -> AXUIElement? {
-      guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-      return unsafeDowncast(value, to: AXUIElement.self)
+  var ownElement: AXUIElement { self }
+
+  func element(at marker: AXTextMarker) -> AXUIElement? {
+    Self.element(parameterizedAttribute("AXUIElementForTextMarker", marker).value)
+  }
+
+  func parent(of element: AXUIElement) -> AXUIElement? {
+    Self.element(element.attribute(kAXParentAttribute).value)
+  }
+
+  func children(of element: AXUIElement) -> (count: Int, last: AXUIElement?)? {
+    guard let count = element.childCount else { return nil }
+    guard count > 0 else { return (0, nil) }
+    var found: CFArray?
+    let status = FocusedElement.query(element) {
+      AXUIElementCopyAttributeValues(
+        element, kAXChildrenAttribute as CFString, count - 1, 1, &found)
     }
-    var found: [AXUIElement] = []
-    var next = element(parameterizedAttribute("AXUIElementForTextMarker", marker).value)
-    while let inner = next, found.count < 64 {
-      if CFEqual(inner, self) { return found }
-      found.append(inner)
-      next = element(inner.attribute(kAXParentAttribute).value)
-    }
-    return nil
+    guard status == .success, let last = (found as? [AXUIElement])?.last else { return nil }
+    return (count, last)
+  }
+
+  func bounds(of element: AXUIElement) -> (start: AXTextMarker, end: AXTextMarker)? {
+    Self.markers(of: parameterizedAttribute("AXTextMarkerRangeForUIElement", element).value)
+  }
+
+  private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+    guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+    return unsafeDowncast(value, to: AXUIElement.self)
   }
 
   private static func markers(of value: CFTypeRef?) -> (start: AXTextMarker, end: AXTextMarker)? {

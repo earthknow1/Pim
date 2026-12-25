@@ -12,7 +12,11 @@ import Testing
   /// holds nothing else, a line with only a picture has no text, and a text box is one paragraph with
   /// its breaks as characters.
   typealias Paragraph = [String]
-  struct Spot: Equatable { var paragraph = 0, element = 0, offset = 0 }
+  struct Spot: Equatable {
+    var paragraph = 0, element = 0, offset = 0
+    /// The page set the caret between two lines of the field, not in a text.
+    var isBetweenLines = false
+  }
 
   private(set) var paragraphs: [Paragraph]
   private let isTextBox: Bool
@@ -27,7 +31,7 @@ import Testing
   /// Whether Pim may trust the markers. Off, the page behaves like the version before this check.
   var checksLines = true
   var hidesMarkers = false
-  var knowsIndex = true
+  var knowsElements = true
   var usesKeyboardEvents = false
   var isForDictation = false
   var hidesText = false
@@ -73,7 +77,6 @@ import Testing
   // MARK: The page
 
   private func isEmpty(_ paragraph: Int) -> Bool { paragraphs[paragraph] == ["\n"] }
-  private func hasText(_ paragraph: Int) -> Bool { !isEmpty(paragraph) && length(paragraph) > 0 }
   private func length(_ paragraph: Int) -> Int { paragraphs[paragraph].joined().utf16.count }
 
   private var starts: [Int] {
@@ -86,7 +89,7 @@ import Testing
   private var text: String { paragraphs.joined().joined() }
   private var count: Int {
     text.utf16.count
-      + paragraphs.indices.dropFirst().filter { hasText($0) && hasText($0 - 1) }.count
+      + paragraphs.indices.dropFirst().filter { !isEmpty($0) && !isEmpty($0 - 1) }.count
   }
 
   private func index(_ spot: Spot) -> Int {
@@ -125,6 +128,11 @@ import Testing
     end = start
   }
 
+  func placeCaretBetweenLines(before paragraph: Int) {
+    start = Spot(paragraph: paragraph, isBetweenLines: true)
+    end = start
+  }
+
   func select(_ paragraph: Int, _ from: Int = 0, to last: Int? = nil, _ offset: Int? = nil) {
     start = spot(paragraph, from, upstream: false)
     end = spot(last ?? paragraph, offset ?? length(last ?? paragraph))
@@ -153,14 +161,19 @@ import Testing
     end = start
   }
 
+  var mayWriteOverSelection: Bool {
+    guard let context, context.selection.length > 0 else { return false }
+    let source = (text as NSString).substring(with: context.selection)
+    let snapshot = TextSnapshot(context: context, range: context.selection, text: source)
+    return writer(for: snapshot, with: "x").refusal == nil
+  }
+
   /// Whether an index that is set brings the caret back to where it stands.
   var indexIsItsOwn: Bool { spot(at: index(end)).paragraph == end.paragraph }
 
   // MARK: Text markers, as measured
 
   var selectedMarkers: (start: Spot, end: Spot)? { hidesMarkers ? nil : (start, end) }
-
-  func index(of marker: Spot) -> Int? { knowsIndex ? marker.offset : nil }
 
   /// The start of each paragraph inside one paragraph of the page: a break is one of its own.
   private func breaks(in paragraph: Int) -> [Int] {
@@ -178,7 +191,9 @@ import Testing
   }
 
   func previousParagraphStart(before marker: Spot) -> Spot? {
-    guard marker.paragraph < paragraphs.count else { return Spot(paragraph: paragraphs.count) }
+    guard marker.paragraph < paragraphs.count else {
+      return textBehind > 0 ? Spot(paragraph: paragraphs.count) : nil
+    }
     let offset = index(marker) - starts[marker.paragraph]
     if let start = breaks(in: marker.paragraph).last(where: { $0 < offset }) {
       if marker.paragraph + start == 0, textInFront > 0 { return Spot(paragraph: -1) }
@@ -192,23 +207,51 @@ import Testing
   func marker(before marker: Spot) -> Spot? {
     let offset = index(marker) - starts[marker.paragraph]
     if offset > 0 { return spot(marker.paragraph, offset - 1, upstream: false) }
-    guard marker.paragraph > 0 else { return nil }
-    let above = marker.paragraph - 1
-    return spot(above, length(above) - (isEmpty(marker.paragraph) ? 1 : 0))
+    // No marker stops at a picture.
+    guard let above = paragraphs.indices.last(where: { $0 < marker.paragraph && length($0) > 0 })
+    else { return nil }
+    var found = spot(above, length(above) - (isEmpty(marker.paragraph) ? 1 : 0))
+    found.isBetweenLines = marker.isBetweenLines
+    return found
   }
 
   func marker(after marker: Spot) -> Spot? {
     let offset = index(marker) - starts[marker.paragraph]
-    if offset < length(marker.paragraph) { return spot(marker.paragraph, offset + 1) }
-    guard marker.paragraph + 1 < paragraphs.count else {
-      return textBehind > 0 ? Spot(paragraph: paragraphs.count) : marker
+    if offset < length(marker.paragraph) {
+      var found = spot(marker.paragraph, offset + 1)
+      found.isBetweenLines = marker.isBetweenLines
+      return found
     }
-    return spot(marker.paragraph + 1, isEmpty(marker.paragraph + 1) ? 1 : 0)
+    guard let below = paragraphs.indices.first(where: { $0 > marker.paragraph && length($0) > 0 })
+    else { return Spot(paragraph: paragraphs.count) }
+    return spot(below, isEmpty(below) ? 1 : 0)
   }
 
-  func elements(around marker: Spot) -> [[Int]]? {
-    guard paragraphs.indices.contains(marker.paragraph) else { return nil }
-    return [[marker.paragraph, marker.element], [marker.paragraph]]
+  /// The field, a line in it, and a piece of text or a picture in that line. A plain text box shows
+  /// none of these.
+  typealias Element = [Int]
+
+  var ownElement: Element { [] }
+
+  func element(at marker: Spot) -> Element? {
+    guard knowsElements, paragraphs.indices.contains(marker.paragraph) else { return nil }
+    return marker.isBetweenLines ? ownElement : [marker.paragraph, marker.element]
+  }
+
+  func parent(of element: Element) -> Element? { element.isEmpty ? nil : element.dropLast() }
+
+  func children(of element: Element) -> (count: Int, last: Element?)? {
+    guard hasElements != false, element.count < 2 else { return (0, nil) }
+    let count = element.first.map { paragraphs[$0].count } ?? paragraphs.count
+    return (count, element + [count - 1])
+  }
+
+  func bounds(of element: Element) -> (start: Spot, end: Spot)? {
+    guard element.count == 2 else { return nil }
+    let start = Spot(paragraph: element[0], element: element[1])
+    var end = start
+    end.offset = paragraphs[start.paragraph][start.element].utf16.count
+    return (start, end)
   }
 
   func length(from start: Spot, to end: Spot) -> Int? {
@@ -457,6 +500,7 @@ struct LineCase: CustomTestStringConvertible, Sendable {
     LineCase("middle line, page goes on", [["first"], [raw], ["last"]], .caret(1), textBehind: 9),
     LineCase("last line of text above a picture", [["first"], [raw], [""]], .caret(1)),
     LineCase("only line of text above a picture", [[raw], [""]], .caret(0)),
+    LineCase("an empty line above, a picture below", [["\n"], [raw], [""]], .caret(1)),
     LineCase("middle line above one letter", [["first"], [raw], ["Q"]], .caret(1)),
     LineCase(
       "one letter below, empty and short lines above",
@@ -607,7 +651,7 @@ func theLastLineOfALongTextIsFixed(linesAbove: Int, isFixed: Bool) async {
   }
   // Two answers tell a plain text box. Without both, its breaks could be hidden ones.
   let box = LineCase.written.first { $0.name == "text box, middle" }!.open()
-  (box.hasElements, box.knowsIndex) = (nil, false)
+  (box.hasElements, box.knowsElements) = (nil, false)
   let before = box.lines
   #expect(await fix(box).status != .replaced)
   #expect(box.lines == before)
@@ -755,6 +799,11 @@ func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
         page.placeCaret(line, offset)
         let place = "\(text), line \(line), \(offset)"
         if offset > 0, page.mayWrite(over: 1) { #expect(page.indexIsItsOwn, "\(place)") }
+        if offset == 0, line > 0 {
+          page.placeCaretBetweenLines(before: line)
+          if page.mayWrite(over: 1) { #expect(page.indexIsItsOwn, "between lines, \(place)") }
+          page.placeCaret(line, offset)
+        }
         // Dictation that starts can replace its first word, whatever its length.
         guard page.mayWrite(over: 0) else { continue }
         for word in ["l", "word"] {
@@ -861,4 +910,26 @@ func aDictationThatHasToStopKeepsItsUndo(isSlow: Bool) async throws {
   // A field that does not answer can be one of Chromium.
   #expect(WebLine.isChromium(attributes: nil, parameterized: web))
   #expect(WebLine.isChromium(attributes: chrome, parameterized: nil))
+}
+
+/// Every selection in every text of two or three of these lines. Typing over one that reaches into
+/// another line joins the two. A picture inside the selection is a part of it.
+@Test @MainActor func noSelectionOfTwoLinesIsTypedOver() {
+  let kinds: [ChromePage.Paragraph] = [["\n"], ["a"], ["ab", "cd"], [""]]
+  let pairs = kinds.flatMap { a in kinds.map { [a, $0] } }
+  for text in pairs + pairs.flatMap({ pair in kinds.map { pair + [$0] } }) {
+    func offsets(_ line: Int) -> ClosedRange<Int> {
+      0...(text[line] == ["\n"] ? 0 : text[line].joined().utf16.count)
+    }
+    for first in text.indices {
+      for last in first..<text.count where !text[first...last].contains([""]) {
+        for (from, to) in offsets(first).flatMap({ from in offsets(last).map { (from, $0) } }) {
+          let page = ChromePage(text)
+          page.select(first, from, to: last, to)
+          guard page.mayWriteOverSelection else { continue }
+          #expect(first == last && page.indexIsItsOwn, "\(text), \(first):\(from) to \(last):\(to)")
+        }
+      }
+    }
+  }
 }
