@@ -81,7 +81,14 @@ If restoring the delay takes longer than two seconds at quit, Pim tries again th
 If you do not want that, turn off **Reduce Caps Lock delay** in Settings → General.
 
 1. Open the DMG in `dist/` and drag Pim to Applications.
-2. Open Pim, click **Allow** in the window that appears, and turn on Pim in the macOS Accessibility list.
+2. Open Pim and click **Allow**.
+   Before macOS 27.3, turn on Pim in the Accessibility list.
+   On macOS 27.3 or later, open Privacy & Security → **System & App Protection Override** and click **+**.
+   Select Pim under **Recently Requested**, or click **Choose App…** and select Pim in Applications.
+   Click **Override System Protections**, read each warning and click **OK**, then click **Allow System & App Protection Override** and enter your Mac password.
+   If you chose **Choose Apps**, select Pim and click **−** before adding it again.
+   Pim needs access to all apps for its shortcuts.
+   These steps have yet to be tested with Pim on macOS 27.3.
 3. A practice window opens by itself. Type `l;ylfu` there and press ⇧⌫.
 
 `ALLOW_ADHOC_SIGNING=1` builds without an Apple certificate, so macOS asks for the Accessibility permission again after every build.
@@ -91,11 +98,13 @@ If you do not want that, turn off **Reduce Caps Lock delay** in Settings → Gen
 
 | macOS permission | When Pim asks | What it is for |
 | --- | --- | --- |
-| Accessibility | First launch. Required | Receive the shortcuts, read the text field you are typing in, and put the corrected text back |
+| Accessibility<br>System & App Protection Override on macOS 27.3 and later | First launch. Required | Receive the shortcuts, read the text field you are typing in, and put the corrected text back |
 | Screen Recording | When you want ⌃⌥⌘7 or ⌃⌥⌘5 | Read the text inside the frame you drag, and nothing outside it |
 | Microphone | The first time you dictate | Listen while you are dictating |
 | Speech Recognition | Dictation on macOS before 26 | Transcribe with Apple's on-device recogniser |
 
+The first permission lets Pim control the whole Mac, see every keystroke and access data in every app.
+Pim needs it to detect shortcuts and correct text where you type.
 If you only want to fix keyboard mistakes, the first one is enough.
 If macOS also asks for Input Monitoring, allow it: Pim needs it to receive key presses.
 
