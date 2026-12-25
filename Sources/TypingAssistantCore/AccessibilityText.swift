@@ -1475,7 +1475,7 @@ struct TextReplacement {
   }
 
   /// Which writers keep the lines of a web field apart. Other fields have no hidden breaks.
-  private func writer(
+  func writer(
     for snapshot: TextSnapshot, with text: String, in element: AXUIElement
   ) -> WebLine.Writer {
     guard fieldCapabilities(element).isChromium else { return .any }

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Testing
 
 @testable import TypingAssistant
@@ -532,6 +533,40 @@ func theLastLineOfALongTextIsFixed(linesAbove: Int, isFixed: Bool) async {
   let editor = LineCase.refused.first { $0.name == "middle line" }!.open()
   editor.hasElements = false
   #expect(await fix(editor).status == .singleLineOnly)
+}
+
+/// The stand-in has its own copy of the calls. These two ask the app itself, about a process that is
+/// not there: it could be a page of Chromium that does not answer.
+@Test @MainActor func theAppAsksBeforeItWrites() {
+  let (snapshot, element) = silentField(in: .init())
+  #expect(AccessibilityText().writer(for: snapshot, with: fixed, in: element) == .none)
+  #expect(
+    AccessibilityText(forDictation: true).writer(for: snapshot, with: fixed, in: element) == .none)
+}
+
+/// Pim asks only about the app in front, so this one needs an app there and no password field.
+@Test(
+  .enabled(if: NSWorkspace.shared.frontmostApplication != nil && !IsSecureEventInputEnabled()))
+@MainActor func theAppAsksBeforeDictationAndPaste() throws {
+  let field = AccessibilityText()
+  let target = AccessibilityText.Field(
+    element: silentField(in: .init()).element,
+    app: try #require(NSWorkspace.shared.frontmostApplication), role: kAXTextAreaRole,
+    secure: false, enabled: true, selection: silentSelection)
+  let context = try #require(
+    FocusedElement.withInputBudget { field.context(after: .editable(target, silentSelection)) })
+  #expect(!field.mayReplace(silentField(in: context.origin).snapshot))
+  #expect(!field.mayPaste(over: context))
+}
+
+private let silentSelection = NSRange(location: 6, length: 0)
+
+private func silentField(in origin: UUID) -> (snapshot: TextSnapshot, element: AXUIElement) {
+  (
+    TextSnapshot(
+      context: TextContext(origin: origin, selection: silentSelection),
+      range: NSRange(location: 0, length: 6), text: raw), AXUIElementCreateApplication(999_979)
+  )
 }
 
 /// Pim offers Copy and Paste where it cannot read, and a Paste types over the selection too.
