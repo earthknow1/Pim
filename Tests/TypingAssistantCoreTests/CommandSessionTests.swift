@@ -1311,6 +1311,33 @@ func aRefusalToJoinLinesIsFinal(isSelected: Bool, canRead: Bool) async {
   #expect(h.seenNotices.count == 4)
 }
 
+/// The one notice has its two seconds, also when the next word comes at once.
+@Test @MainActor func autoLeavesANoticeWhereItHasNothingNewToSay() async throws {
+  let h = SessionHarness("")
+  defer { h.close() }
+  h.field.hidesLineEnds = true
+  for _ in 1...2 { await (try h.startAuto("wmp ")).value }
+  #expect(h.notice == CommandStatus.lineBelow.message)
+  // The answer to a shortcut stays too.
+  h.session.showNotice("newer")
+  await (try h.startAuto("wmp ")).value
+  #expect(h.notice == "newer")
+  // Each reason is given once: a slow answer does not use up the notice about the line.
+  h.field.origin = UUID()
+  for reason in [CommandStatus.noFieldAnswer, .lineBelow, .noFieldAnswer] {
+    h.field.lineRefusal = reason
+    await (try h.startAuto("wmp ")).value
+  }
+  #expect(
+    h.seenNotices.suffix(2) == [
+      CommandStatus.noFieldAnswer.message, CommandStatus.lineBelow.message,
+    ])
+  // A word that Auto fixes has its own notice.
+  h.field.hidesLineEnds = false
+  await (try h.startAuto("wmp ")).value
+  #expect(h.notice?.contains(CommandStatus.replaced.message) == true)
+}
+
 @Test @MainActor func aRewriteThatCouldJoinLinesIsOfferedAsACopy() async throws {
   let h = SessionHarness("first we need it") { _, _, _ in "We need it." }
   defer { h.close() }
