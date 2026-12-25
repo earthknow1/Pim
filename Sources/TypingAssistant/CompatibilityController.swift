@@ -4,9 +4,14 @@ import Carbon
 import TypingAssistantCore
 
 @MainActor struct ReplacementEnvironment {
-  var processTrusted: () -> Bool = { AXIsProcessTrusted() }
+  var processTrusted: () -> Bool = { ControlAccess.isFull }
   var secureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
-  var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+  /// Nil while a panel of another app has the keyboard, although macOS still names a front app.
+  var frontmostPID: () -> pid_t? = { KeyboardFocus.pid }
+  /// The app that macOS calls frontmost, also behind such a panel.
+  var frontAppPID: () -> pid_t? = {
+    NSWorkspace.shared.frontmostApplication?.processIdentifier
+  }
   var focusedElement: (pid_t) -> AXUIElement? = { FocusedElement.of(pid: $0) }
   var focusedWindow: (pid_t) -> AXUIElement? = { pid in
     let app = AXUIElementCreateApplication(pid)
@@ -30,6 +35,8 @@ import TypingAssistantCore
   var keyboardID: () -> String? = { Keyboard.currentID }
   var selectKeyboard: (String) -> Bool = { Keyboard.select($0) }
   var modifiers: () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) }
+  /// See `InputMonitor.hasPendingKeyOrClick`.
+  var hasPendingKeyOrClick: () -> Bool = { false }
   var eventSource: () -> CGEventSource? = { CGEventSource(stateID: .privateState) }
   var post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }
 
@@ -47,6 +54,11 @@ import TypingAssistantCore
   var changeCount: Int { get }
   func snapshot() -> [Item]
   func copiedString() -> String?
+  func data(forType type: NSPasteboard.PasteboardType) -> Data?
+  /// Whether something on the clipboard is marked as secret or as there for a moment only.
+  var holdsProtectedCopy: Bool { get }
+  var hasPublishedTypes: Bool { get }
+  var isCleared: Bool { get }
   func writeString(_ text: FieldText, replacing revision: Int) -> (claimed: Int, written: Bool)?
   /// The clipboard version Pim last limited to this Mac. The option itself cannot be read back.
   var hostOnlyChangeCount: Int? { get }
@@ -71,9 +83,22 @@ extension NSPasteboard: CompatibilityPasteboard {
     }
   }
 
+  var holdsProtectedCopy: Bool {
+    Self.isProtected(types ?? [])
+      || pasteboardItems?.contains { Self.isProtected($0.types) } == true
+  }
+
+  var isCleared: Bool { types?.isEmpty == true && pasteboardItems?.isEmpty == true }
+
+  var hasPublishedTypes: Bool {
+    guard let types, !types.isEmpty, let items = pasteboardItems, !items.isEmpty else {
+      return false
+    }
+    return items.allSatisfy { !$0.types.isEmpty }
+  }
+
   func copiedString() -> String? {
-    let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
-    guard pasteboardItems?.contains(where: { $0.types.contains(concealed) }) != true
+    guard pasteboardItems?.contains(where: { Self.isConcealed($0.types) }) != true
     else { return nil }
     return string(forType: .string)
   }
@@ -127,6 +152,10 @@ extension NSPasteboard: CompatibilityPasteboard {
   private var clipboardCaptures = 0
   var clipboardCaptureInFlight: Bool { clipboardCaptures > 0 }
   var pasteboardChangeCount: Int { pasteboard.changeCount }
+  var canReplaceClipboard: Bool {
+    let revision = pasteboard.changeCount
+    return !pasteboard.holdsProtectedCopy && pasteboard.changeCount == revision
+  }
   private let pasteboard: any CompatibilityPasteboard
   private let environment: ReplacementEnvironment
 
@@ -177,7 +206,7 @@ extension NSPasteboard: CompatibilityPasteboard {
   /// restores the pasteboard afterwards. The general pasteboard has no verified Copy sender, so
   /// AI gets its Selection directly from the source via Accessibility.
   func performSelectionFallback(
-    _ command: Command, settings: Settings,
+    _ command: Command, settings: Settings, afterTyping: Bool = false,
     validateSource: @MainActor (String?) -> Bool = { _ in true },
     onCommitted: @MainActor () -> Void = {}
   ) async -> CommandStatus {
@@ -193,15 +222,26 @@ extension NSPasteboard: CompatibilityPasteboard {
       return current == (target, range)
     }
 
+    let beforeCount = pasteboard.changeCount
+    // Whatever was copied before comes back after Paste, and a page that reads late gets it.
+    guard canReplaceClipboard else { return .clipboardProtected }
     clipboardCaptures += 1
     defer { clipboardCaptures -= 1 }
-    let beforeCount = pasteboard.changeCount
     let saved = pasteboard.snapshot()
     let hostOnly = pasteboard.hostOnlyChangeCount == beforeCount
     guard stillCurrent() else { return .stale }
     var ownedCount: Int?
+    var wroteReplacement = false
+    var clearedOnly = false
+    func ordinaryCopy(_ revision: Int) -> Bool {
+      pasteboard.changeCount == revision && pasteboard.hasPublishedTypes
+        && !pasteboard.holdsProtectedCopy && pasteboard.changeCount == revision
+    }
     defer {
-      if let ownedCount, pasteboard.changeCount == ownedCount {
+      // Pim marks its own replacement transient. Only the incoming copy must be ordinary.
+      if let ownedCount, pasteboard.changeCount == ownedCount,
+        wroteReplacement || (clearedOnly ? pasteboard.isCleared : ordinaryCopy(ownedCount))
+      {
         pasteboard.restore(saved, replacing: ownedCount, hostOnly: hostOnly)
       }
     }
@@ -209,7 +249,7 @@ extension NSPasteboard: CompatibilityPasteboard {
     // PID-directed shortcuts carry their own flags, even while the trigger's Shift is held.
     let copyStarted = ContinuousClock.now
     guard post(key: 8, pid: pid, ifUnchangedSince: beforeCount) else {
-      return pasteboard.changeCount == beforeCount ? .unavailable : .stale
+      return hasMovedOn(since: beforeCount) ? .stale : .unavailable
     }
     let fromTarget = await waitForCopy(after: beforeCount, pid: pid)
     let copyTime = copyStarted.duration(to: .now)
@@ -222,11 +262,29 @@ extension NSPasteboard: CompatibilityPasteboard {
     // After an app switch the first change can be a copy that the user made there. Keep it, even
     // if that leaves a very late copy of ours on the clipboard.
     guard fromTarget else { return .stale }
+    // The target cleared the board but published nothing before the deadline.
+    if pasteboard.isCleared {
+      clearedOnly = true
+      ownedCount = copiedCount
+      return .unavailable
+    }
+    // Another owner may have made the only copy while the target ignored the shortcut.
+    guard ordinaryCopy(copiedCount) else { return .clipboardProtected }
     ownedCount = copiedCount
     let source = pasteboard.copiedString()
     guard stillCurrent(source) else { return .stale }
     // A concealed or non-text copy does not prove that the selection is empty.
     guard let source, !source.isEmpty else { return .unavailable }
+    // A Selection that the field reports needs no guess.
+    if (range?.length ?? 0) == 0 {
+      // Typing ended any other Selection. Only a terminal keeps its highlighted output.
+      if afterTyping, !environment.isTerminal(pid) { return .noInsertionPoint }
+      if marksWholeLine() { return .noSelection }
+      // One line with its break is what editors copy without a Selection. Several lines are not.
+      if source.last?.isNewline == true, !source.dropLast().contains(where: \.isNewline) {
+        return .unconvertibleSelection
+      }
+    }
     guard command.acceptsSourceLength(source) else { return .unavailable }
     guard
       let converted = LayoutDetection.manualConversion(
@@ -242,15 +300,17 @@ extension NSPasteboard: CompatibilityPasteboard {
     }
     guard selectionFallbackIsCurrent(token, pid: pid), pasteboard.changeCount == copiedCount
     else { return .stale }
+    guard ordinaryCopy(copiedCount) else { return .clipboardProtected }
     guard let write = pasteboard.writeString(result, replacing: copiedCount) else {
       return pasteboard.changeCount == copiedCount ? .failed : .stale
     }
+    wroteReplacement = true
     ownedCount = write.claimed
     guard write.written else { return .failed }
     let originalKeyboard = targetKeyboard != nil ? environment.keyboardID() : nil
     guard stillCurrent(source) else { return .stale }
     guard post(key: 9, pid: pid, ifUnchangedSince: write.claimed) else {
-      return pasteboard.changeCount == write.claimed ? .failed : .stale
+      return hasMovedOn(since: write.claimed) ? .stale : .failed
     }
     selectionUndo = (target, originalKeyboard)
     onCommitted()
@@ -265,6 +325,20 @@ extension NSPasteboard: CompatibilityPasteboard {
     return .replaced
   }
 
+  /// Zed and the editor of VS Code, also inside a browser, write next to the text whether they
+  /// copied the line of the cursor because nothing was selected.
+  private func marksWholeLine() -> Bool {
+    let empty = #""isFromEmptySelection":true"#
+    return [
+      ("zed-metadata", #""is_entire_line":true"#, String.Encoding.utf8),
+      ("org.chromium.web-custom-data", empty, .utf16LittleEndian),
+      ("org.mozilla.custom-clipdata", empty, .utf16LittleEndian),
+    ].contains { type, mark, encoding in
+      guard let mark = mark.data(using: encoding) else { return false }
+      return pasteboard.data(forType: .init(type))?.range(of: mark) != nil
+    }
+  }
+
   /// Undoes the latest Tier 3 clipboard-paste replacement via `⌘Z` and restores keyboard layout.
   func undoSelectionFallback() async -> CommandStatus {
     guard let previous = selectionUndo else { return .noUndo }
@@ -273,7 +347,7 @@ extension NSPasteboard: CompatibilityPasteboard {
       invalidate()
       return .stale
     }
-    guard post(key: 6, pid: previous.target.pid) else { return .failed }
+    guard post(key: 6, pid: previous.target.pid) else { return hasMovedOn() ? .stale : .failed }
     selectionUndo = nil
     try? await Task.sleep(for: .milliseconds(50))
     if let keyboard = previous.keyboard, selectionFallbackIsCurrent(token, target: previous.target)
@@ -294,15 +368,21 @@ extension NSPasteboard: CompatibilityPasteboard {
 
   /// Whether the target app was still in front when the clipboard changed.
   private func waitForCopy(after count: Int, pid: pid_t) async -> Bool {
-    guard pasteboard.changeCount == count else { return true }
+    // Clearing and publishing are separate steps of one clipboard revision.
+    func waiting() -> Bool {
+      let current = pasteboard.changeCount
+      return current == count || (current == count &+ 1 && !pasteboard.hasPublishedTypes)
+    }
+    guard waiting() else { return true }
     // Some editors commit a queued Copy after 250 ms, even when focus already reads back.
     let deadline = ContinuousClock.now.advanced(by: .milliseconds(600))
     // One non-cancelling polling task lets us restore the clipboard even after cancellation.
     return await Task { @MainActor [self] in
       var inFront = true
       var milliseconds = 2
-      while pasteboard.changeCount == count, ContinuousClock.now < deadline {
-        if environment.frontmostPID() != pid { inFront = false }
+      while waiting(), ContinuousClock.now < deadline {
+        // A panel does not make the Copy of the app behind it someone else's.
+        if environment.frontAppPID() != pid { inFront = false }
         try? await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(milliseconds))))
         milliseconds =
           switch milliseconds {
@@ -315,6 +395,10 @@ extension NSPasteboard: CompatibilityPasteboard {
     }.value
   }
 
+  private func hasMovedOn(since revision: Int? = nil) -> Bool {
+    revision.map { pasteboard.changeCount != $0 } == true || environment.hasPendingKeyOrClick()
+  }
+
   private func post(key: CGKeyCode, pid: pid_t, ifUnchangedSince revision: Int? = nil) -> Bool {
     guard let source = environment.eventSource(),
       let down = KeyboardReplacement.makeEvent(
@@ -322,7 +406,8 @@ extension NSPasteboard: CompatibilityPasteboard {
       let up = KeyboardReplacement.makeEvent(
         key, keyDown: false, source: source, flags: .maskCommand)
     else { return false }
-    if let revision, pasteboard.changeCount != revision || Task.isCancelled { return false }
+    // Asked last. Behind a letter or a click the shortcut would reach another place.
+    guard !hasMovedOn(since: revision), revision == nil || !Task.isCancelled else { return false }
     environment.post(down, pid)
     environment.post(up, pid)
     return true

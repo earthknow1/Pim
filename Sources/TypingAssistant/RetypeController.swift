@@ -26,6 +26,8 @@ import TypingAssistantCore
   }
 
   var hasRun: Bool { !run.text.isEmpty }
+  /// What was typed up to the Insertion point, or nothing if that is only space.
+  var typedText: String { run.text.allSatisfy(\.isWhitespace) ? "" : run.text }
 
   /// Runs off the tap callback via async dispatch, so it reads nothing from the target app.
   func typed(_ text: String, layout: KeyboardLayout) {
@@ -57,7 +59,7 @@ import TypingAssistantCore
       invalidate()
       return .stale
     }
-    guard Self.countable(source) else { return .noInsertionPoint }
+    guard Command.countableInTerminal(source) else { return .noInsertionPoint }
     guard let result = FieldText(converted, atPrompt: environment.isTerminal(pid)) else {
       return .failed
     }
@@ -72,7 +74,9 @@ import TypingAssistantCore
     }
     guard let eventSource = CGEventSource(stateID: .privateState) else { return .failed }
     // A tap event may be waiting for main while mayBegin checks focus and Copy.
-    guard mayBegin(), run.text == source, runPID == pid, canContinue(in: pid) else { return .stale }
+    guard mayBegin(), run.text == source, runPID == pid,
+      environment.frontmostPID() == pid, canContinue(in: pid)
+    else { return .stale }
     invalidate()
     for _ in 0..<source.count {
       guard await key(51, pid: pid, source: eventSource) else { return .unverified }
@@ -86,14 +90,9 @@ import TypingAssistantCore
     return .replaced
   }
 
-  /// Terminals disagree on what one Backspace removes from a base letter with marks.
-  static func countable(_ text: String) -> Bool {
-    // Include a base outside the run so a leading mark cannot hide a deletion of that base.
-    !text.isEmpty && ("ก" + text).count == text.unicodeScalars.count + 1
-  }
-
   func isCurrentApp(_ pid: pid_t) -> Bool {
-    enabled() && environment.externalPID() == pid
+    // After the first Backspace a floating panel alone must not split this PID-directed edit.
+    enabled() && environment.frontAppPID() == pid && !environment.secureInputEnabled()
   }
 
   private func canContinue(in pid: pid_t) -> Bool {

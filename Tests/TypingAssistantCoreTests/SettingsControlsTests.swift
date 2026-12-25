@@ -80,7 +80,7 @@ import Testing
   rebuilt.setCaps(false)
   await rebuilt.capsSetting.pending?.value
   #expect(!rebuilt.caps && !Preferences.capsLockNoDelay)
-  #expect(capsDetail() == nil)
+  #expect(capsDetail() == S.capsLockSummary.s)
 }
 
 @MainActor private func reapplyWakeWhileChangeHeld(

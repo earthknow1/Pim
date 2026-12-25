@@ -335,6 +335,10 @@ import os
   private nonisolated let mayRunTap: @Sendable () -> Bool
   private let readCapsLock: @MainActor () -> Bool
   private let keyboardID: @MainActor () -> String?
+  /// After ⌥E the field gets é and not the key that was pressed, and ⌥S types ß. Pim cannot
+  /// follow a word with such a letter.
+  private enum AccentedWord { case awaitsLetter, open }
+  private var accentedWord: AccentedWord?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
   private var appObservers: NotificationObservers?
 
@@ -353,9 +357,16 @@ import os
     }
   }
 
+  /// A letter, arrow, shortcut or click that the app may already have and main has not handled.
+  /// Handled, each one ends the command that runs. A scroll moves no caret and does not count.
+  var hasPendingKeyOrClick: Bool {
+    stateLock.withLock { $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil }
+  }
+
   func trackPendingInput(for commands: CommandController) {
     onTypingQueueDrained = { [weak commands] in commands?.typingQueueDrained() }
     commands.pendingTypingUnits = { [weak self] in self?.pendingTypingUnits ?? 0 }
+    commands.hasPendingKeyOrClick = { [weak self] in self?.hasPendingKeyOrClick ?? false }
     commands.hasPendingAutoInterruption = { [weak self] in
       self?.stateLock.withLock { $0.pendingAutoInterruptionID != nil } ?? false
     }
@@ -366,6 +377,9 @@ import os
       resources.map { CGEvent.tapIsEnabled(tap: $0.tap) } ?? false
     }
   }
+
+  /// Only speak when a key from the user can stop the sentence.
+  var canInterruptSpeech: Bool { isRunning && !paused && !secureInputEnabled() }
 
   init(
     secureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
@@ -510,10 +524,11 @@ import os
     return started
   }
 
-  /// Asks the window server, which knows about a revoke while `AXIsProcessTrusted` can still say
-  /// yes. The probe matches no real event and is removed at once.
+  /// With access to some apps only, macOS can still create a tap, but one that hears nothing.
+  /// The window server knows about a revoke while `AXIsProcessTrusted` can still say yes.
+  /// The probe matches no real event and is removed at once.
   nonisolated static func mayRunActiveTap() -> Bool {
-    guard AXIsProcessTrusted(),
+    guard ControlAccess.isFull,
       let probe = CGEvent.tapCreate(
         tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
         eventsOfInterest: 1 << CGEventType.null.rawValue,
@@ -531,6 +546,7 @@ import os
 
   private func resetDeliveries(keepHeldKeys: Bool = false) {
     interruptVoice()
+    accentedWord = nil
     stateLock.withLock {
       $0.discardThroughDeliveryID = $0.lastDeliveryID
       $0.queuedInvalidationID = nil
@@ -721,7 +737,17 @@ import os
     case .suppress:
       return nil
     case .invalidate:
-      enqueue(coalescing: \TapState.queuedInvalidationID) { $0.onInvalidate() }
+      enqueue(coalescing: \TapState.queuedInvalidationID) {
+        $0.accentedWord = nil
+        $0.onInvalidate()
+      }
+      let flags = event.flags
+      if type == .keyDown, !secureInput,
+        flags.intersection([.maskAlternate, .maskControl, .maskCommand]) == .maskAlternate
+      {
+        let key = event.getIntegerValueField(.keyboardEventKeycode)
+        enqueue { $0.deliverOptionKey(key, flags: flags) }
+      }
     case .scroll:
       // Its own queue entry, so a scroll can never stand in for a click or key behind it.
       enqueue(coalescing: \TapState.queuedScrollID) { if !$0.isWriting() { $0.onInvalidate() } }
@@ -952,6 +978,14 @@ import os
     let capsFlagsChanged = key == 57 && type == .flagsChanged
     let shortcut = Shortcut(key: key, flags: modifiers)
     let matched = state.shortcuts.first { $0.shortcut == shortcut }
+    // ⌃F6 is the macOS shortcut for the floating window. An app cannot offer it for a panel of Pim,
+    // and a draft of Pim does not lead to its result either.
+    if key == 97, modifiers == .maskControl, type == .keyDown, matched == nil, !state.paused,
+      !state.ownAppFrontmost, !state.resultHasKeyboard, state.scrollTargets.result != nil
+    {
+      state.capturedKeys[key] = .command
+      return isRepeat ? .suppress : .enterResult
+    }
     // The editor owns its keystrokes. Do not feed its contents to Auto, Retype or Undo.
     if state.panelHasKeyboard, matched?.action.isAI != true, matched?.action != .captureText {
       return .pass
@@ -985,13 +1019,6 @@ import os
       state.capsShortcut = .idle
     }
     guard matched == nil, !state.paused, type == .keyDown else { return .pass }
-    // ⌃F6 is the macOS shortcut for the floating window. An app cannot offer it for a panel of Pim.
-    if key == 97, modifiers == .maskControl, state.scrollTargets.result != nil,
-      !state.ownAppFrontmost
-    {
-      state.capturedKeys[key] = .command
-      return isRepeat ? .suppress : .enterResult
-    }
     if state.capturesTyping,
       modifiers.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty,
       ![36, 48, 51, 53, 76, 117, 123, 124, 125, 126].contains(key)
@@ -999,6 +1026,19 @@ import os
       return .typing(mode: state.mode)
     }
     return .invalidate
+  }
+
+  private func deliverOptionKey(_ key: Int64, flags: CGEventFlags) {
+    guard (0...127).contains(key), let id = keyboardID(),
+      let typed = Keyboard.withOption(
+        keyCode: UInt16(key), shift: flags.contains(.maskShift),
+        capsLock: flags.contains(.maskAlphaShift), in: id)
+    else { return }
+    if typed.isDead {
+      accentedWord = .awaitsLetter
+    } else if typed.text.unicodeScalars.contains(where: InsertionPointText.isOptionLetter) {
+      accentedWord = .open
+    }
   }
 
   private func deliverTyping(_ event: CGEvent, mode: String) {
@@ -1021,6 +1061,14 @@ import os
       : nil
     guard let text = translated ?? NSEvent(cgEvent: event)?.characters, !text.isEmpty
     else { return }
+    // The accent takes the next key whatever it is, also Space. The word ends at the Space after it.
+    let composes = accentedWord == .awaitsLetter
+    let ends = layout != .english || text.allSatisfy(\.isWhitespace)
+    accentedWord = composes || accentedWord == .open && !ends ? .open : nil
+    guard accentedWord == nil else {
+      onInvalidate()
+      return
+    }
     // Home, End, Page Up and function keys produce only control codes and insert no text.
     if text.unicodeScalars.allSatisfy({ $0.properties.generalCategory == .control }) {
       onInvalidate()

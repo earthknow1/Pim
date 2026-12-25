@@ -15,17 +15,18 @@ import notify
   mutating func retryOnNextPoll() { wasTrusted = false }
 
   mutating func enable(
-    _ input: InputMonitor, on trigger: Trigger, trusted: @autoclosure () -> Bool,
+    _ input: InputMonitor, on trigger: Trigger, access: @autoclosure () -> ControlAccess,
     running: @autoclosure () -> Bool, bundle: @autoclosure () -> String?, start: () -> Bool,
     stop: () -> Void
   ) -> String? {
     if trigger == .poll {
       let previous = wasTrusted
-      wasTrusted = trusted()
+      let access = access()
+      wasTrusted = access == .allApps
       let runs = running()
       if !wasTrusted, runs {
         stop()
-        return S.needsAccessibility.s
+        return S.accessProblem(access)
       }
       // Time without permission or on pause must not use up the one new start.
       let expected = previous && wasTrusted && !input.paused
@@ -40,11 +41,13 @@ import notify
 
     let bundle = bundle()
     input.activateApp(enabled: Preferences.assistantEnabled(in: bundle), bundle: bundle)
-    wasTrusted = trusted()
-    guard wasTrusted else { return S.needsAccessibility.s }
+    let before = access()
+    wasTrusted = before == .allApps
+    guard wasTrusted else { return S.accessProblem(before) }
     guard running() || start() else {
-      wasTrusted = trusted()
-      return wasTrusted ? S.stopped.s : S.needsAccessibility.s
+      let after = access()
+      wasTrusted = after == .allApps
+      return wasTrusted ? S.stopped.s : S.accessProblem(after)
     }
     if trigger == .request && input.paused { input.paused = false }
     return S.ready.s
@@ -61,6 +64,8 @@ import notify
   private let ocrPreparation = OCRPreparation()
   private let captureText: CaptureText
   private let messages: MessageLog
+  private let spokenResult: SpokenResult
+  private let sounds: DictationSounds
   private lazy var screenshot: ScreenshotCapture = {
     let capture = ScreenshotCapture()
     capture.isPanning = { [weak input] in input?.panningScreenText == true }
@@ -165,8 +170,11 @@ import notify
       voicePanel.update(
         status, sourceWindow: FocusedElement.withInputBudget { field.focusedWindowFrame })
     },
-    failure: { [weak self] error in self?.session.showNotice(error.message.s) })
-  private let compatibility = CompatibilityController()
+    failure: { [weak self] error in self?.session.showNotice(error.message.s) }, sounds: sounds)
+  private lazy var compatibility = CompatibilityController(
+    environment: .init(hasPendingKeyOrClick: { [weak input] in
+      input?.hasPendingKeyOrClick == true
+    }))
   private lazy var commands = CommandController(
     field: field,
     generateResponse: { [ai] command, selection, settings in
@@ -239,13 +247,20 @@ import notify
 
   init(
     input: InputMonitor = InputMonitor(), selectionButton: SelectionButton = SelectionButton(),
-    captureText: CaptureText = CaptureText(), messages: MessageLog = MessageLog()
+    captureText: CaptureText = CaptureText(), messages: MessageLog = MessageLog(),
+    spokenResult: SpokenResult = SpokenResult(), sounds: DictationSounds = DictationSounds()
   ) {
     self.messages = messages
+    self.spokenResult = spokenResult
+    self.sounds = sounds
     self.input = input
     self.selectionButton = selectionButton
     self.captureText = captureText
     super.init()
+    spokenResult.maySpeak = { [weak self] in
+      guard let self else { return false }
+      return input.canInterruptSpeech && voiceStatus == nil
+    }
     captureText.canCopy = { [weak self] in self?.canCaptureScreenshot(.captureText) == true }
     captureText.allowsCommit = { [weak input] in input?.allowsScreenCopy($0) == true }
     captureText.clipboardBusy = { [weak self] in
@@ -268,8 +283,8 @@ import notify
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    // Codex's first AX focus read was measured at 1.47 s; background/input probes use 80 ms.
-    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 2)
+    AXUIElementSetMessagingTimeout(
+      AXUIElementCreateSystemWide(), FocusedElement.messagingTimeout)
     signal(SIGTERM, SIG_IGN)
     let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
     termination.setEventHandler { MainActor.assumeIsolated { NSApp.terminate(nil) } }
@@ -278,9 +293,9 @@ import notify
 
     Task { await models.removeUnusedDownloads() }
     CapsLockDelay.startObserving(setting: settingsWindow.model.capsSetting)
-    if Preferences.capsLockNoDelay {
-      Task { _ = await CapsLockDelay.applyAsync(enabled: true) }
-    }
+    // The permission window marks the first launch later on.
+    CapsLockDelay.start(
+      enabled: Preferences.capsLockNoDelay, ranBefore: !PermissionSetup.firstLaunch())
 
     installMainMenu()
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -294,6 +309,7 @@ import notify
     input.onVoice = { [weak self] action in
       guard let self else { return }
       if action.startsSession {
+        spokenResult.stop()
         guard canDictate, session.prepareForVoice() else {
           input.resetVoice()
           return
@@ -311,6 +327,7 @@ import notify
       }
     }
     input.onActionAtPoint = { [weak self] action, point, captureID in
+      self?.spokenResult.stop()
       self?.runCommand(
         action, mouse: Self.appKitPoint(point), invocation: .shortcut, captureID: captureID)
       if action.isAI || action.isScreenCapture { self?.refreshCommandRouting() }
@@ -321,6 +338,7 @@ import notify
     }
     input.onDismissAI = { [weak self] in
       guard let self else { return }
+      spokenResult.stop()
       if screenshot.isActive || captureText.isReading {
         cancelScreenCapture()
         return
@@ -385,6 +403,7 @@ import notify
       }
     }
     input.onTyping = { [weak self] text, layout, mode in
+      self?.spokenResult.inputArrived()
       self?.keyboardReturn.dropWork()
       guard let self, !input.suspended, ownAppIsFrontmost == false else { return }
       voice.invalidateUndo()
@@ -400,6 +419,7 @@ import notify
     input.onInvalidate = { [weak self] in
       Signposts.measure("tap-context-changed") {
         guard let self else { return }
+        self.spokenResult.inputArrived()
         // A click or key in the other app can select another text for the command that waits.
         self.keyboardReturn.dropWork()
         self.voice.invalidateUndo()
@@ -512,7 +532,10 @@ import notify
     }
     guard session.needsContextValidation else { return }
     Signposts.measure("context-validation") {
-      FocusedElement.withInputBudget { session.validateContext() }
+      FocusedElement.withInputBudget {
+        // A panel of another app hides the field for now. What Pim remembers of it can wait.
+        if !KeyboardFocus.isElsewhere { session.validateContext() }
+      }
     }
   }
 
@@ -596,6 +619,7 @@ import notify
   func refreshTarget(bundle: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier) {
     let enabled = Preferences.assistantEnabled(in: bundle)
     indicatorState = nil
+    spokenResult.stop()
     input.activateApp(enabled: enabled, bundle: bundle)
     keyboardReturn.dropWork()
     voice.interrupt()
@@ -674,7 +698,7 @@ import notify
 
   private var inactiveState: MenuBarIndicator? {
     MenuBarIndicator.inactive(
-      trusted: AXIsProcessTrusted(), running: input.isRunning, paused: input.paused,
+      access: ControlAccess.current, running: input.isRunning, paused: input.paused,
       enabled: !input.suspended)
   }
 
@@ -683,7 +707,7 @@ import notify
     let inactive = inactiveState
     pauseItem.title =
       switch inactive {
-      case .needsAccessibility: S.openPermissionMenu.s
+      case .needsAccessibility, .someAppsOnly: S.openPermissionMenu.s
       case .stopped: S.retry.s
       case .paused: S.resume.s
       default: S.pause.s
@@ -757,7 +781,7 @@ import notify
 
   private func canCaptureScreenshot(_ action: ShortcutAction) -> Bool {
     guard input.isRunning, !input.suspended, ownAppIsFrontmost == false,
-      AXIsProcessTrusted(), Preferences.commandEnabled(action),
+      ControlAccess.isFull, Preferences.commandEnabled(action),
       let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
       bundle == input.activeBundle, Preferences.assistantEnabled(in: bundle),
       !IsSecureEventInputEnabled()
@@ -767,7 +791,7 @@ import notify
 
   private var canDictate: Bool {
     input.isRunning && !input.suspended && ownAppIsFrontmost == false
-      && !IsSecureEventInputEnabled() && AXIsProcessTrusted()
+      && !IsSecureEventInputEnabled() && ControlAccess.isFull
       && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == input.activeBundle
   }
 
@@ -1072,7 +1096,7 @@ import notify
   @discardableResult private func enable(on trigger: InputRecovery.Trigger = .request) -> String {
     guard
       let status = recovery.enable(
-        input, on: trigger, trusted: AXIsProcessTrusted(), running: input.isRunning,
+        input, on: trigger, access: ControlAccess.current, running: input.isRunning,
         bundle: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, start: input.start,
         stop: stopInput)
     else { return "" }
@@ -1104,7 +1128,7 @@ import notify
     let pid = ProcessInfo.processInfo.processIdentifier
     let build = info["CFBundleVersion"] as? String ?? "-"
     let commit = info["TACommitHash"] as? String ?? "-"
-    let trusted = AXIsProcessTrusted()
+    let trusted = ControlAccess.isFull
     let eventTap = input.isRunning
     DiagnosticEvent(stage: .lifecycle, accessibility: trusted, eventTap: eventTap).record()
     lifecycle.notice(
@@ -1138,6 +1162,11 @@ import notify
     let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     guard !input.suspended, Preferences.assistantEnabled(in: bundle), ownAppIsFrontmost == false
     else { return nil }
+    // Quick Actions can open without a source.
+    if action != .quickActions, KeyboardFocus.isElsewhere {
+      return CommandSession.Target(
+        method: .clipboardFree, blocked: .keyboardElsewhere, bundle: bundle)
+    }
     let inspection = Signposts.measure("command-preflight") {
       field.inspectForCommand(
         selectionOnly: action?.isAI == true, captureContext: action == .layout)
@@ -1177,9 +1206,10 @@ import notify
   func present(_ effect: CommandSession.Effect) {
     switch effect {
     case .showNotice(let text, let kind, let anchor):
+      spokenResult.stop()
       messages.post(text, kind)
       showNotice(text, anchor: anchor)
-    case .announce(let text): messages.say(text)
+    case .announce(let text): sayWithoutWindow(text)
     case .hideNotice: notice = nil
     case .showQuickActions(let action, let selection, let anchor, let onPresented):
       dismissSelectionButton()
@@ -1218,6 +1248,11 @@ import notify
         self?.refreshIndicator()
       }
     }
+  }
+
+  /// VoiceOver reads a notice or panel by itself. Without one it drops what Pim announces.
+  private func sayWithoutWindow(_ text: String) {
+    if !spokenResult.say(text) { messages.say(text) }
   }
 
   private func announce(_ result: CommandSession.AIResult) {
@@ -1300,7 +1335,7 @@ import notify
 
   @objc private func togglePause() {
     voice.interrupt()
-    guard AXIsProcessTrusted() else {
+    guard ControlAccess.isFull else {
       settingsWindow.model.openPermission()
       return
     }
@@ -1355,6 +1390,7 @@ import notify
     selectionRefresh?.cancel()
     CapsLockDelay.stopObserving()
     input.stop()
+    CapsLockDelay.giveBackBeforeQuitting()
     session.invalidate()
     contextCheck.stop()
     for timer in timers { timer.invalidate() }

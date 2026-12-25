@@ -419,6 +419,7 @@ extension View {
     super.init()
     panel.delegate = self
     panel.headerDragEnded = { [weak self] in self?.resize() }
+    panel.mayTakeKeyboardBack = { [weak self] in self?.isMenu == false }
     panel.title = "Quick Actions"
     panel.setAccessibilityRole(.window)
     panel.setAccessibilityIdentifier("ai.quick.window")
@@ -441,7 +442,8 @@ extension View {
       focusDraft()
       return true
     }
-    guard !hasDraft else { return false }
+    // A late language chooser must not replace an empty draft that the user went back into.
+    guard !hasDraft, selection == nil || !panel.isKeyWindow else { return false }
     guard
       let anchor = anchor
         ?? AIResultAnchor.capture(
@@ -512,6 +514,8 @@ extension View {
   private func mount() {
     guard let anchor else { return }
     let compact = selection != nil
+    // The chooser can replace an empty draft that is still on screen.
+    if compact { panel.refuseKeyboard() }
     attachment.expanded = false
     panel.pendingReading = nil
     let width = min(Self.standardWidth, anchor.visible.width - 32)
@@ -586,14 +590,14 @@ extension View {
   private func enterMenu() {
     guard isMenu else { return }
     menuHasKeyboard = true
-    panel.makeKeyAndOrderFront(nil)
+    panel.takeKeyboard()
     keyboardMode = .editor
   }
 
   private func focusDraft() {
     // Becoming key can synchronously deliver a queued Paste and release the editor for arrows.
     if model.phase == .editing, let editor { panel.makeFirstResponder(editor) }
-    panel.makeKeyAndOrderFront(nil)
+    panel.takeKeyboard()
     panel.focusText(resultScroll)
     keyboardMode = .editor
   }

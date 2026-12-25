@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import os
 
 @testable import TypingAssistant
 @testable import TypingAssistantCore
@@ -557,4 +558,235 @@ private func recognitionError() -> NSError {
     try await log.append(.init(time: now, stage: .result), now: now)
   }
   #expect(try Data(contentsOf: original) == bytes)
+}
+
+@Test func aLogThatIsOffWritesNothingFromThatMoment() async throws {
+  let fm = FileManager.default
+  let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? fm.removeItem(at: folder) }
+  let enabled = OSAllocatedUnfairLock(initialState: true)
+  let log = DiagnosticLog(directory: folder, enabled: { enabled.withLock { $0 } })
+  func record(_ app: String) { DiagnosticEvent(stage: .command, app: app).record(to: log) }
+  func contents() throws -> String {
+    try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+      .map { try String(contentsOf: $0, encoding: .utf8) }.joined()
+  }
+
+  record("test.before")
+  await log.settle()
+  let atSwitch = try contents()
+  enabled.withLock { $0 = false }
+  for _ in 0..<20 { record("test.off") }
+  await log.settle()
+  await log.maintain()
+  #expect(atSwitch.contains("test.before"))
+  #expect(try contents() == atSwitch)
+
+  // Nothing comes back, not even the empty folder, and the export says so.
+  try await log.removeAll()
+  try fm.removeItem(at: folder)
+  record("test.off")
+  await log.settle()
+  await log.maintain()
+  let export = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  await #expect(throws: DiagnosticLog.ExportError.empty) { try await log.export(to: export) }
+  #expect(!fm.fileExists(atPath: folder.path))
+
+  enabled.withLock { $0 = true }
+  record("test.again")
+  await log.settle()
+  #expect(try contents().contains("test.again"))
+}
+
+@Test func anEventThatStillWaitsWhenTheLogIsTurnedOffIsDropped() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  // On when the event is handed over, off when its turn comes.
+  let questions = OSAllocatedUnfairLock(initialState: 0)
+  let log = DiagnosticLog(
+    directory: folder,
+    enabled: {
+      questions.withLock {
+        $0 += 1
+        return $0 == 1
+      }
+    })
+  DiagnosticEvent(stage: .command, app: "test.waiting").record(to: log)
+  await log.settle()
+  #expect(questions.withLock { $0 } == 2)
+  #expect(!FileManager.default.fileExists(atPath: folder.path))
+}
+
+@Test func removingTheLogLeavesOtherFilesAlone() async throws {
+  let fm = FileManager.default
+  let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let outside = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer {
+    try? fm.removeItem(at: folder)
+    try? fm.removeItem(at: outside)
+  }
+  let log = DiagnosticLog(directory: folder)
+  #expect(await !log.hasFiles())
+  #expect(!fm.fileExists(atPath: folder.path))
+  let now = Date()
+  for age in [1, 0] {
+    let date = now.addingTimeInterval(Double(-age * 86400))
+    try await log.append(DiagnosticEvent(time: date, stage: .command, app: "test.app"), now: now)
+  }
+  // Older than Pim keeps, but still Pim's own file.
+  try Data("old".utf8).write(to: folder.appendingPathComponent("events-2020-01-01.jsonl"))
+  try Data("mine".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+  try Data("outside".utf8).write(to: outside)
+  try fm.createSymbolicLink(
+    at: folder.appendingPathComponent("events-2020-01-02.jsonl"), withDestinationURL: outside)
+  #expect(await log.hasFiles())
+  try await log.removeAll()
+  #expect(await !log.hasFiles())
+  let left = try fm.contentsOfDirectory(atPath: folder.path).sorted()
+  #expect(left == ["events-2020-01-02.jsonl", "notes.txt"])
+  #expect(try String(contentsOf: outside, encoding: .utf8) == "outside")
+}
+
+@Test @MainActor func theLogSwitchAsksBeforeItDeletesFiles() async throws {
+  let fm = FileManager.default
+  let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let suite = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer {
+    try? fm.removeItem(at: folder)
+    defaults.removePersistentDomain(forName: suite)
+  }
+  let log = DiagnosticLog(
+    directory: folder,
+    enabled: { Preferences.writesDiagnosticLog(defaults: UserDefaults(suiteName: suite)!) })
+  func files() -> Int { (try? fm.contentsOfDirectory(atPath: folder.path).count) ?? 0 }
+  func setting() -> DiagnosticLogSetting { DiagnosticLogSetting(log: log, defaults: defaults) }
+
+  // On until the person says otherwise, and nothing to offer without files.
+  #expect(setting().enabled)
+  let empty = setting()
+  await empty.set(false)
+  #expect(!empty.enabled && !empty.offersRemoval)
+  await empty.set(true)
+  DiagnosticEvent(stage: .command, app: "test.app").record(to: log)
+  await log.settle()
+  #expect(files() == 1)
+
+  let kept = setting()
+  await kept.set(false)
+  #expect(kept.offersRemoval && files() == 1)
+  kept.keepFiles()
+  #expect(!kept.offersRemoval && files() == 1)
+  #expect(!setting().enabled)
+
+  let removed = setting()
+  await removed.set(true)
+  #expect(!removed.offersRemoval)
+  await removed.set(false)
+  await removed.removeFiles()
+  #expect(!removed.offersRemoval && !removed.failed && files() == 0)
+  DiagnosticEvent(stage: .command, app: "test.app").record(to: log)
+  await log.settle()
+  #expect(files() == 0)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func switchingOffWaitsForTheCurrentLogWriteAndDropsWaitingEvents(reopen: Bool) async throws {
+  let folder = try makeTemporaryDirectory()
+  let suite = "Log.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer {
+    defaults.removePersistentDomain(forName: suite)
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let reads = OSAllocatedUnfairLock(initialState: 0)
+  let resume = DispatchSemaphore(value: 0)
+  defer { resume.signal() }
+  let log = DiagnosticLog(
+    directory: folder,
+    enabled: {
+      let allowed = Preferences.writesDiagnosticLog(defaults: UserDefaults(suiteName: suite)!)
+      let index = reads.withLock {
+        $0 += 1
+        return $0
+      }
+      if index == 2 { #expect(resume.wait(timeout: .now() + 5) == .success) }
+      return allowed
+    })
+  let setting = DiagnosticLogSetting(log: log, defaults: defaults)
+  DiagnosticEvent(stage: .command, app: "test.active").record(to: log)
+  try await waitForQuickInput { reads.withLock { $0 } == 2 }
+  DiagnosticEvent(stage: .command, app: "test.queued").record(to: log)
+  let off = Task { await setting.set(false) }
+  try await waitForQuickInput { !Preferences.writesDiagnosticLog(defaults: defaults) }
+  #expect(setting.enabled)
+  if reopen { await setting.set(true) }
+  resume.signal()
+  await off.value
+  #expect(setting.enabled == reopen)
+  await setting.set(true)
+  await log.settle()
+  let files = try FileManager.default.contentsOfDirectory(
+    at: folder, includingPropertiesForKeys: nil)
+  let contents = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
+  #expect(!contents.contains("test.queued"))
+}
+
+@Test(arguments: [false, true]) @MainActor
+func deletingTheLogRefusesAChangedFolder(link: Bool) async throws {
+  let fm = FileManager.default
+  let root = try makeTemporaryDirectory()
+  let suite = "Log.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer {
+    defaults.removePersistentDomain(forName: suite)
+    try? fm.removeItem(at: root)
+  }
+  let folder = root.appending(path: "Pim")
+  let old = root.appending(path: "old")
+  let archive = root.appending(path: "archive")
+  let name = "events-2026-12-01.jsonl"
+  for dir in [folder, archive] {
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data("keep".utf8).write(to: dir.appending(path: name))
+  }
+  let setting = DiagnosticLogSetting(log: DiagnosticLog(directory: folder), defaults: defaults)
+  await setting.set(false)
+  try #require(setting.offersRemoval)
+  try fm.moveItem(at: folder, to: old)
+  if link {
+    try fm.createSymbolicLink(at: folder, withDestinationURL: archive)
+  } else {
+    try fm.moveItem(at: archive, to: folder)
+  }
+  await setting.removeFiles()
+  #expect(setting.failed && setting.offersRemoval)
+  for dir in [old, folder] {
+    #expect(fm.fileExists(atPath: dir.appending(path: name).path))
+  }
+}
+
+@Test(arguments: [false, true]) @MainActor
+func aLinkedLogFolderReportsWhyTheFilesStay(parent: Bool) async throws {
+  let fm = FileManager.default
+  let root = try makeTemporaryDirectory()
+  defer { try? fm.removeItem(at: root) }
+  let suite = "Log.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let real = root.appending(path: "archive/Pim")
+  try fm.createDirectory(at: real, withIntermediateDirectories: true)
+  let file = real.appending(path: "events-2026-12-24.jsonl")
+  try Data("keep".utf8).write(to: file)
+  let link = root.appending(path: "linked")
+  try fm.createSymbolicLink(
+    at: link, withDestinationURL: parent ? real.deletingLastPathComponent() : real)
+  let folder = parent ? link.appending(path: "Pim") : link
+  let setting = DiagnosticLogSetting(log: DiagnosticLog(directory: folder), defaults: defaults)
+  await setting.set(false)
+  #expect(!setting.enabled && !setting.offersRemoval && setting.failed)
+  await setting.removeFiles()
+  #expect(try Data(contentsOf: file) == Data("keep".utf8))
+  await setting.set(true)
+  #expect(!setting.failed)
 }

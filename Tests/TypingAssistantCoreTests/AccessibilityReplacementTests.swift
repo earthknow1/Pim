@@ -1067,6 +1067,102 @@ private func axRechecksLengthAfterTheSourceRead(_ edit: SourceEdit, rangeWriter:
   }
 }
 
+/// Spotlight can open while the last count is read. The saved field would still take the write.
+/// It can also be gone again before Pim puts the caret back.
+@Test(arguments: [true, false], [true, false]) @MainActor
+func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool, closes: Bool) async throws {
+  let field = TestField("I said l;ylfu")
+  let initial = try #require(field.context)
+  let source = TextSnapshot(
+    context: initial, range: NSRange(location: 7, length: 6), text: "l;ylfu")
+  var away = false
+  var counted = false
+  var writes = 0
+  if rangeWriter {
+    _ = await AccessibilityText.replaceRange(
+      source, with: "สวัสดี", caret: .endOfResult, window: { nil }, matches: { field.matches($0) },
+      matchesCount: {
+        away = true
+        counted = true
+        return true
+      }, maySubmit: { !away },
+      write: { _, _ in
+        writes += 1
+        return (.success, true)
+      }, readback: { _, _, _ in nil })
+  } else {
+    _ = await AccessibilityText.replaceSelectedText(
+      source, with: "สวัสดี", caret: .endOfResult,
+      context: { field.context }, read: { field.read($0, in: $1) },
+      select: {
+        field.view.setSelectedRange($0)
+        return true
+      }, characterCount: { 13 },
+      confirmedCount: { _ in
+        away = true
+        counted = true
+        return 13
+      },
+      keyboardStays: {
+        defer { if closes { away = false } }
+        return !away
+      },
+      write: { _ in
+        writes += 1
+        return .success
+      })
+  }
+  #expect(counted && writes == 0)
+  #expect(field.view.string == "I said l;ylfu")
+  #expect(field.view.selectedRange() == initial.selection)
+}
+
+/// The panel can close right after it hid the field. The next answer is healthy again.
+@Test @MainActor func aFieldBehindAPanelIsNotForgotten() {
+  #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, behindPanel: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: false))
+}
+
+/// macOS can be slow to name the focused app. A letter typed meanwhile would replace the source.
+@Test @MainActor func aLetterDuringTheLastFocusQuestionStopsTheWrite() async throws {
+  let field = TestField("I said l;ylfu")
+  let initial = try #require(field.context)
+  var source = TextSnapshot(
+    context: initial, range: NSRange(location: 7, length: 6), text: "l;ylfu")
+  var waiting = 0
+  source.layoutWrite = LayoutWrite(
+    origin: initial.origin, resultEnd: 13, pendingUnits: { waiting })
+  var counted = false
+  var writes = 0
+  let result = await AccessibilityText.replaceSelectedText(
+    source, with: "สวัสดี", caret: .endOfResult, context: { field.context },
+    read: { field.read($0, in: $1) },
+    select: {
+      field.view.setSelectedRange($0)
+      return true
+    }, characterCount: { 13 },
+    confirmedCount: { _ in
+      counted = true
+      return 13
+    },
+    keyboardStays: {
+      // Only the last question. An earlier letter is caught by the checks in between.
+      if counted { waiting = 1 }
+      return true
+    },
+    write: { _ in
+      writes += 1
+      return .success
+    })
+  #expect(counted && writes == 0)
+  #expect(field.view.selectedRange() == initial.selection)
+  guard case .notStarted = result else {
+    Issue.record("A stopped write must not look like a sent one")
+    return
+  }
+}
+
 private enum RetainedResult: CaseIterable {
   case selectedText, longerSource, range, keyboard
 }

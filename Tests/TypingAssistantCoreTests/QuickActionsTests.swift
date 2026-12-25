@@ -58,12 +58,14 @@ import Testing
     return
   }
   #expect(bytes == picture)
-  board.clearContents()
-  let hidden = NSPasteboardItem()
-  hidden.setString("sample", forType: .string)
-  hidden.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
-  #expect(board.writeObjects([hidden]))
-  #expect(throws: QuickInput.Failure.unavailable) { _ = try QuickInput.read(board) }
+  for mark in ["org.nspasteboard.ConcealedType", "com.agilebits.onepassword"] {
+    board.clearContents()
+    let hidden = NSPasteboardItem()
+    hidden.setString("sample", forType: .string)
+    hidden.setData(Data(), forType: .init(mark))
+    #expect(board.writeObjects([hidden]))
+    #expect(throws: QuickInput.Failure.unavailable) { _ = try QuickInput.read(board) }
+  }
   board.clearContents()
   board.setString(String(repeating: "😀", count: 8193), forType: .string)
   #expect(throws: QuickInput.Failure.tooLong) { _ = try QuickInput.read(board) }

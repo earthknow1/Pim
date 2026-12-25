@@ -204,3 +204,23 @@ func rewriteRejectsInventedProtectedContent(output: String) {
     try TranslationRules.validateRewrite(source: "Please call tomorrow.", output: output)
   }
 }
+
+@Test func linksAreFoundByTheirShape() {
+  for text in [
+    "https://example.com", "see HTTP://EXAMPLE.COM/a", "www.example.com", "example.com",
+    "anna@example.com", "mailto:anna@example.com", "my-bank.app", "ไปที่my-bank.app นะ",
+    "(login.dev)", "x.shop/pay", "ร้านค้า.ไทย", "ตัวอย่าง.คอม", "пример.рф", "例子.中国",
+    "xn--e1afmkfd.xn--p1ai", "file:///tmp/a", "tel://123", "http://127.0.0.1:8080", "\u{1F600}.la",
+    "a.b.example.photography", "evil.App", "192.168.0.1/pay", "Open 192.168.0.1.",
+    "tel:+66812345678",
+  ] {
+    #expect(TranslationRules.hasLink(text), "\(text)")
+  }
+  for text in [
+    "", "สวัสดี", "Please rewrite this.", "3.5 kg", "10.30 a.m.", "v1.2.3", "e.g. this", "U.S.A.",
+    "พ.ศ. 2569", "น.ส.สมหญิง", "เสร็จแล้ว.ขอบคุณ", "wait...what", "One. Two.", "@anna", "a@b",
+    "50% / 20", "and/or",
+  ] {
+    #expect(!TranslationRules.hasLink(text), "\(text)")
+  }
+}

@@ -82,7 +82,7 @@ struct SettingsItem: Identifiable {
 
 @MainActor @Observable final class SettingsModel {
   enum AccessStatus {
-    case missing, granted, stopped, paused
+    case missing, someApps, granted, stopped, paused
   }
 
   enum ScreenAccess {
@@ -119,7 +119,8 @@ struct SettingsItem: Identifiable {
   var onModeChange: () -> Void = {}
   var onEnable: () -> String = { "" }
   @ObservationIgnored var inputStatus: () -> (running: Bool, paused: Bool) = { (true, false) }
-  @ObservationIgnored var readAccess: () -> Bool = { AXIsProcessTrusted() }
+  @ObservationIgnored var readAccess: () -> ControlAccess = { ControlAccess.current }
+  @ObservationIgnored var requestAccess: () -> Void = { ControlAccess.request() }
   @ObservationIgnored var openSystemSettings: () -> Void = {
     NSWorkspace.shared.open(
       URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
@@ -197,9 +198,16 @@ struct SettingsItem: Identifiable {
 
   private(set) var tone = Preferences.aiOptions().tone
   private(set) var translationTarget = Preferences.translationTarget()
-  private(set) var access: AccessStatus = AXIsProcessTrusted() ? .granted : .missing
+  private(set) var access: AccessStatus =
+    switch ControlAccess.current {
+    case .missing: .missing
+    case .someApps: .someApps
+    case .allApps: .granted
+    }
   private(set) var awaitingPermission = false
-  var trusted: Bool { access != .missing }
+  /// The permission whose page Pim opened last.
+  private(set) var openedPermission: PermissionGuide.Access?
+  var trusted: Bool { access != .missing && access != .someApps }
   private(set) var screenAccess: ScreenAccess = .missing
   @ObservationIgnored var readLoginStatus: () -> SMAppService.Status = {
     SMAppService.mainApp.status
@@ -622,14 +630,12 @@ struct SettingsItem: Identifiable {
   func recheck() {
     // The status poll must never restart the input monitor or resume a paused session.
     let status = inputStatus()
-    let next: AccessStatus
-    if !readAccess() {
-      next = .missing
-    } else if status.paused {
-      next = .paused
-    } else {
-      next = status.running ? .granted : .stopped
-    }
+    let next: AccessStatus =
+      switch readAccess() {
+      case .missing: .missing
+      case .someApps: .someApps
+      case .allApps: status.paused ? .paused : status.running ? .granted : .stopped
+      }
     if access != next { access = next }
     if trusted && awaitingPermission { awaitingPermission = false }
     if pane == .permissions { refreshVoiceAccess() }
@@ -674,13 +680,14 @@ struct SettingsItem: Identifiable {
       recheckScreenAccess()
       if screenAccess == .granted { return }
     }
+    openedPermission = .screen
     if screenAccess == .missing { askForScreenAccess() } else { openScreenSettings() }
     if screenAccess != .granted { onPermissionGuide(.screen) }
   }
 
   func revealPermissionIfNeeded() {
     guard pane == .general || pane == .permissions,
-      access == .missing || access == .stopped
+      !trusted || access == .stopped
     else { return }
     query = ""
     revealRow(.permission)
@@ -694,7 +701,11 @@ struct SettingsItem: Identifiable {
   }
 
   func openPermission() {
-    awaitingPermission = !readAccess()
+    let access = readAccess()
+    awaitingPermission = access != .allApps
+    openedPermission = .accessibility
+    // From macOS 27.3 this shows no question. It lists Pim under Recently Requested.
+    if S.accessMoved, access == .missing { requestAccess() }
     openSystemSettings()
     if awaitingPermission { onPermissionGuide(.accessibility) }
   }
@@ -900,7 +911,8 @@ struct SettingsItem: Identifiable {
           id: .shortcuts, title: S.shortcuts.s, keywords: [S.openShortcuts.s]),
         .init(
           id: .caps, title: S.capsLock.s,
-          detail: capsSetting.failed ? S.capsLockFailed.s : nil, help: S.capsLockDetail.s,
+          detail: (capsSetting.failed ? S.capsLockFailed : S.capsLockSummary).s,
+          help: S.capsLockDetail.s,
           keywords: ["Caps Lock"]),
       ]
       let apps = configuredApps
@@ -924,7 +936,7 @@ struct SettingsItem: Identifiable {
           id: .usage, title: S.statistics.s,
           keywords: [
             S.statistics.en, S.statistics.th, "usage", "statistics", "reset", "export",
-            "diagnostics", "log", "ส่งออก", "วินิจฉัย",
+            "diagnostics", "log", "ส่งออก", "วินิจฉัย", "บันทึก", "privacy", "ความเป็นส่วนตัว",
           ]),
         .init(
           id: .login, title: S.loginItem.s,
@@ -1056,10 +1068,13 @@ struct SettingsItem: Identifiable {
           id: .resultMode(.rewrite),
           title: Localized("หลังเรียบเรียงใหม่", "After rewriting").s,
           detail: Localized(
-            "หากแทนที่ไม่ได้ Pim จะแสดงผลให้คัดลอก",
-            "If replacement isn’t available, you can still copy the result."
+            "ถ้าเห็นลิงก์หรืออีเมลในข้อความ Pim จะให้ดูผลก่อนเสมอ ถ้าแทนที่ไม่ได้ ยังคัดลอกผลได้",
+            "If the text shows a link or an email address, Pim always lets you see the result first. If it can’t replace the text, you can still copy the result."
           ).s,
-          keywords: ["Rewrite result behavior", "วิธีใช้ผล Rewrite", "Replace", "Suggest", "Preview"]),
+          keywords: [
+            "Rewrite result behavior", "วิธีใช้ผล Rewrite", "Replace", "Suggest", "Preview", "link",
+            "ลิงก์",
+          ]),
         .init(
           id: .comparison(.rewrite),
           title: Localized("แสดงส่วนที่แก้ไข", "Show changes").s,
@@ -1189,7 +1204,8 @@ struct SettingsItem: Identifiable {
     let detail = Localized("ถอดเสียงภาษาไทย · \(size)", "Thai dictation · \(size)").s
     let selection = voice.engine == .lomasub ? Localized("เลือกไว้ใช้งาน", "Selected").s : nil
     let partial =
-      assets.hasStoredFiles && assets.status != .ready
+      (assets.hasStoredFiles || assets.partialBytes > 0)
+        && ![.ready, .downloading].contains(assets.status)
       ? Localized("มีไฟล์บางส่วนขนาด \(onDisk)", "\(onDisk) of assets on disk").s : nil
     let error =
       voiceRemovalFailed
@@ -1206,8 +1222,10 @@ struct SettingsItem: Identifiable {
   var storage: String {
     let installed = installedModels
     let size = ByteCountFormatter.string(
-      fromByteCount: installed.reduce(voiceAssets.installedBytes + models.retainedStageBytes) {
-        $0 + models.installedBytes($1)
+      fromByteCount: LocalModel.allModels.reduce(
+        voiceAssets.installedBytes + models.retainedStageBytes
+      ) {
+        $0 + models.installedBytes($1) + models.partialBytes($1)
       }, countStyle: .file)
     let pending = installed.filter { models.pendingCleanup($0) }
     if !pending.isEmpty {
@@ -1225,17 +1243,30 @@ struct SettingsItem: Identifiable {
     if models.isBusy(entry) && models.installedURL(for: entry) != nil {
       return Localized("กำลังใช้งานหรือตรวจสอบ", "In use or verifying").s
     }
+    let partial = models.partialBytes(entry)
+    var unfinished: String?
+    if partial > 0 && !models.isBusy(entry) {
+      let part = ByteCountFormatter.string(fromByteCount: partial, countStyle: .file)
+      let size = ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file)
+      unfinished =
+        Localized(
+          "ดาวน์โหลดแล้ว \(part) จาก \(size) ถ้าต่อไม่ได้อาจเริ่มใหม่ทั้งไฟล์ รุ่นที่เลิกใช้แล้วอาจถูกลบ",
+          "\(part) of \(size) downloaded. Pim may start over if it cannot resume. Obsolete downloads may be removed."
+        ).s
+    }
     if models.hasStoredEntry(entry)
       && (models.state(of: entry) == .failed || models.state(of: entry) == .spaceNeeded
         || models.installedBytes(entry) != entry.bytes)
     {
       let size = ByteCountFormatter.string(
         fromByteCount: models.installedBytes(entry), countStyle: .file)
-      return Localized(
+      let unverified = Localized(
         "ไฟล์ไม่ครบหรือยังไม่ผ่านการตรวจสอบ · \(size)",
         "Incomplete or unverified · \(size)"
       ).s
+      return [unverified, unfinished].compactMap { $0 }.joined(separator: " · ")
     }
+    if let unfinished { return unfinished }
     if models.pendingCleanup(entry) {
       return Localized(
         "รอตรวจและย้ายไปถังขยะเมื่อปิดการตั้งค่า",
@@ -1389,6 +1420,59 @@ extension ShortcutAction {
     case .undo: "arrow.uturn.backward"
     case .translation: "character.bubble"
     case .rewrite: "pencil"
+    }
+  }
+}
+
+/// The switch in Settings. Files from before stay until the person decides about them.
+@MainActor @Observable final class DiagnosticLogSetting {
+  private(set) var enabled: Bool
+  private var offeredFolder: ModelFileStamp.DirectoryID?
+  var offersRemoval: Bool { offeredFolder != nil }
+  private(set) var failed = false
+  @ObservationIgnored private let log: DiagnosticLog
+  @ObservationIgnored private let defaults: UserDefaults
+
+  init(log: DiagnosticLog = .shared, defaults: UserDefaults = .standard) {
+    self.log = log
+    self.defaults = defaults
+    enabled = Preferences.writesDiagnosticLog(defaults: defaults)
+  }
+
+  /// Stop taking events immediately. Show Off only after the last write has returned.
+  func set(_ value: Bool) async {
+    offeredFolder = nil
+    failed = false
+    Preferences.setWritesDiagnosticLog(value, defaults: defaults)
+    if value {
+      enabled = true
+      return
+    }
+    log.invalidatePendingEvents()
+    await log.settle()
+    do {
+      let folder = try await log.removalFolder()
+      guard !Preferences.writesDiagnosticLog(defaults: defaults) else { return }
+      offeredFolder = folder
+    } catch {
+      guard !Preferences.writesDiagnosticLog(defaults: defaults) else { return }
+      failed = true
+    }
+    enabled = false
+  }
+
+  func keepFiles() {
+    offeredFolder = nil
+    failed = false
+  }
+
+  func removeFiles() async {
+    do {
+      guard let offeredFolder else { return }
+      try await log.removeAll(in: offeredFolder)
+      self.offeredFolder = nil
+    } catch {
+      failed = true
     }
   }
 }

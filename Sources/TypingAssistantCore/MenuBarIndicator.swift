@@ -1,12 +1,13 @@
 /// Only probe the focused field while assistance is available.
 public enum MenuBarIndicator: Equatable, Sendable {
   case editable, noField, unsupported, secure
-  case paused, disabledInApp, needsAccessibility, stopped
+  case paused, disabledInApp, needsAccessibility, someAppsOnly, stopped
 
   public static func inactive(
-    trusted: Bool, running: Bool, paused: Bool, enabled: Bool
+    access: ControlAccess, running: Bool, paused: Bool, enabled: Bool
   ) -> Self? {
-    if !trusted { return .needsAccessibility }
+    if access == .missing { return .needsAccessibility }
+    if access == .someApps { return .someAppsOnly }
     if paused { return .paused }
     if !running { return .stopped }
     return enabled ? nil : .disabledInApp
@@ -24,7 +25,7 @@ public enum MenuBarIndicator: Equatable, Sendable {
   public var winks: Bool {
     switch self {
     case .editable, .noField, .unsupported, .secure: true
-    case .paused, .disabledInApp, .needsAccessibility, .stopped: false
+    case .paused, .disabledInApp, .needsAccessibility, .someAppsOnly, .stopped: false
     }
   }
 }

@@ -183,7 +183,7 @@ func voiceRejectedShorterSegmentDoesNotReplayThePreviousTail(moreSpeech: Bool) a
   let assets = VoiceAssets(directory: root) { source in
     let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.copyItem(
-      at: fixture.appending(path: "hf").appending(path: source.lastPathComponent), to: file)
+      at: fixture.appending(path: "hf").appending(path: source.url.lastPathComponent), to: file)
     return file
   }
   await assets.prepare().value
@@ -349,7 +349,7 @@ func voiceRejectedShorterSegmentDoesNotReplayThePreviousTail(moreSpeech: Bool) a
     let corrupt = root.appending(path: weights.name)
     try Data("xyz".utf8).write(to: corrupt)
     let assets = VoiceAssets(directory: root, files: [tokenizer, weights]) { source in
-      if source.lastPathComponent == weights.name {
+      if source.url.lastPathComponent == weights.name {
         withUnsafeCurrentTask { $0?.cancel() }
         throw CancellationError()
       }

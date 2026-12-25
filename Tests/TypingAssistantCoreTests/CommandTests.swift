@@ -1545,6 +1545,13 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   var origin = UUID()
   var keyboardID = KeyboardLayout.english.rawValue
   var protected = false
+  var keyboardIsElsewhere = false
+  /// As in the app, a panel hides the field except from Pim's own write.
+  private var isWriting = false
+  private var isHidden: Bool { protected || (keyboardIsElsewhere && !isWriting) }
+  /// macOS is asked whether the keyboard is still here. A key or a panel can come meanwhile.
+  var onKeyboardQuestion: () -> Void = {}
+  var afterKeyboardQuestion: () -> Void = {}
   var isTerminal = false
   var exposesContext = true
   var canReadRange = true
@@ -1565,6 +1572,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   var usesSelectedText = false
   var selectedTextStatus: AXError = .success
   var beforeWrite: () -> Void = {}
+  var refusesWrite = false
   var onReplacement: () -> Void = {}
   enum AXRefusal { case range, selectedText, lostReply }
   var axRefusal: AXRefusal?
@@ -1596,19 +1604,29 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   func useKeyboardTransport() {
     keyboardEvents = { [unowned self] event in
       guard event.type == .keyDown else { return true }
-      if event.getIntegerValueField(.keyboardEventKeycode) == 123 {
-        view.moveLeftAndModifySelection(nil)
-      } else {
-        insert(NSEvent(cgEvent: event)!.characters!)
+      switch event.getIntegerValueField(.keyboardEventKeycode) {
+      case 123 where event.flags.contains(.maskShift): view.moveLeftAndModifySelection(nil)
+      case 123: view.moveLeft(nil)
+      case 124: view.moveRight(nil)
+      default: insert(NSEvent(cgEvent: event)!.characters!)
       }
       return true
     }
   }
 
+  // As in KeyboardFocus, a live temporary selection gets no new system question.
+  private var lastKeyboardAnswer = true
+  private func keyboardStays() -> Bool {
+    onKeyboardQuestion()
+    defer { afterKeyboardQuestion() }
+    lastKeyboardAnswer = !keyboardIsElsewhere
+    return lastKeyboardAnswer
+  }
+
   var context: TextContext? {
     onContextRead()
     defer { afterContextRead() }
-    return protected || !exposesContext
+    return isHidden || !exposesContext
       ? nil : TextContext(origin: origin, selection: view.selectedRange())
   }
 
@@ -1635,7 +1653,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
       }
       return nil
     }
-    guard origin == self.origin, !protected, canReadRange, range.location >= 0,
+    guard origin == self.origin, !isHidden, canReadRange, range.location >= 0,
       NSMaxRange(range) <= view.string.utf16.count
     else { return nil }
     if rejectsSplitSurrogates, range.length > 0,
@@ -1665,6 +1683,8 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   ) async -> WriteResult {
     let text = text.string
     guard evidence.confirm(matches(snapshot)) else { return .notStarted }
+    isWriting = true
+    defer { isWriting = false }
     func keyboardWrite() async -> WriteResult {
       guard let keyboardEvents else { return .notStarted }
       // In-memory events only. Creating a private source requires a live WindowServer.
@@ -1673,7 +1693,13 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
         forDictation: forDictation, modifiers: keyboardModifiers,
         eventSource: {
           CGEventSource(stateID: .privateState) ?? CGEventSource(stateID: .combinedSessionState)
-        }, mayBegin: mayBegin, post: { self.canDispatch(evidence) && keyboardEvents($0) })
+        }, checkKeyboard: keyboardStays, mayBegin: mayBegin,
+        post: {
+          self.canDispatch(evidence)
+            && KeyboardReplacement.mayPost(
+              $0, evidence: evidence, keyboardStays: self.lastKeyboardAnswer)
+            && keyboardEvents($0)
+        })
     }
     if let axRefusal {
       let direct: WriteResult
@@ -1691,7 +1717,8 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
           mayPrepareSelection: {
             !snapshot.isAutoCorrection || mayBegin(snapshot.context.selection)
           },
-          mayBegin: { mayBegin(snapshot.range) },
+          mayBegin: { mayBegin(snapshot.range) }, checkKeyboard: keyboardStays,
+          keyboardStays: { self.lastKeyboardAnswer && self.origin == snapshot.context.origin },
           write: { _ in
             self.replacementStarted = true
             return .attributeUnsupported
@@ -1709,6 +1736,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
               && evidence.confirm(self.matches($0) && self.context == $0.context)
           },
           matchesCount: { length.stillMatches(self.characterCount(ifMatching: snapshot.context)) },
+          maySubmit: { evidence.mayWrite(ifKeyboardStays: self.keyboardStays()) },
           write: { _, _ in
             self.replacementStarted = true
             return axRefusal == .lostReply ? (.cannotComplete, nil) : (.success, false)
@@ -1719,7 +1747,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
               expectedCharacterCount: length.expected, source: snapshot)
           })
       }
-      if forDictation { return direct }
+      if forDictation || evidence.isHeldBack { return direct }
       return await AccessibilityText.replaceWithKeyboardFallback(
         direct, canFallback: { evidence.mayPrepare && self.matches(snapshot) },
         keyboardWrite: keyboardWrite)
@@ -1739,11 +1767,13 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
           mayPrepareSelection: {
             !snapshot.isAutoCorrection || mayBegin(snapshot.context.selection)
           },
-          mayBegin: { mayBegin(snapshot.range) },
+          mayBegin: { mayBegin(snapshot.range) }, checkKeyboard: keyboardStays,
+          keyboardStays: { self.lastKeyboardAnswer && self.origin == snapshot.context.origin },
           write: { value in
             axWrite(self.view.selectedRange(), value)
             return self.selectedTextStatus
           })
+        if evidence.isHeldBack { return direct }
         return await AccessibilityText.replaceWithKeyboardFallback(
           direct,
           canFallback: {
@@ -1754,7 +1784,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
       return await AccessibilityText.replaceRange(
         snapshot, with: text, caret: caret, window: textBeforeInsertionPoint,
         matches: { mayBegin(snapshot.context.selection) && evidence.confirm(self.matches($0)) },
-        maySubmit: { evidence.mayPrepare },
+        maySubmit: { evidence.mayWrite(ifKeyboardStays: self.keyboardStays()) },
         write: { range, value in
           axWrite(range, value)
           return (.success, true)
@@ -1768,7 +1798,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
     }
     if keyboardEvents != nil { return await keyboardWrite() }
     beforeWrite()
-    guard mayBegin(snapshot.context.selection) else { return .notStarted }
+    guard !refusesWrite, mayBegin(snapshot.context.selection) else { return .notStarted }
     replacementStarted = true
     snapshot.layoutWrite?.submit(
       NSRange(location: snapshot.range.location, length: text.utf16.count),
@@ -1816,6 +1846,23 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
     if view.selectedRange().length > 0, range.length == 0 { collapses += 1 }
     if let setSelection { setSelection(range) } else { view.setSelectedRange(range) }
     return true
+  }
+
+  var beforeHolds: () -> Void = {}
+  var afterHolds: () -> Void = {}
+
+  /// The app reads the saved field here, so a panel in front of it changes nothing.
+  func holds(_ snapshot: TextSnapshot) -> Bool {
+    beforeHolds()
+    let writes = isWriting
+    isWriting = true
+    defer {
+      isWriting = writes
+      afterHolds()
+    }
+    return read(snapshot.range, in: snapshot.context.origin).map {
+      matchesSourceText($0, expected: snapshot.text)
+    } ?? false
   }
 
   var rejectsKeyboardSelect = false

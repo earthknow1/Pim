@@ -13,9 +13,10 @@ import Testing
   var trusted = false
   var running = false
   var screen = false
-  model.readAccess = { trusted }
+  model.readAccess = { trusted ? .allApps : .missing }
   model.inputStatus = { (running, false) }
   model.readScreenAccess = { screen }
+  model.requestAccess = { Issue.record("Unexpected Accessibility request") }
   model.openSystemSettings = { Issue.record("Unexpected Accessibility settings") }
   model.openScreenSettings = { Issue.record("Unexpected Screen Recording settings") }
   model.requestScreenAccess = { Issue.record("Unexpected Screen Recording request") }
@@ -68,8 +69,9 @@ import Testing
     var screen = false
     var requests = 0
     var opens = 0
-    model.readAccess = { trusted }
+    model.readAccess = { trusted ? .allApps : .missing }
     model.readScreenAccess = { screen }
+    model.requestAccess = {}
     model.openSystemSettings = { opens += 1 }
     model.openScreenSettings = { opens += 1 }
     model.requestScreenAccess = { requests += 1 }

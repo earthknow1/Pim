@@ -3,7 +3,8 @@ import SwiftUI
 
 extension SettingsStyle {
   enum Setup {
-    static let size = CGSize(width: 600, height: 482)
+    /// The first card says more from macOS 27.3.
+    static var size: CGSize { CGSize(width: 600, height: S.accessMoved ? 530 : 482) }
     static let header = Font.system(size: 25, weight: .bold)
     static let name = Font.system(size: 15, weight: .semibold)
     static let icon: CGFloat = 70
@@ -33,7 +34,7 @@ extension SettingsStyle {
     let first = firstLaunch(defaults: defaults)
     if first { defaults.set(true, forKey: firstLaunchKey) }
     if requestedSettings { return .settings }
-    if !model.readAccess() { return first ? .setup : .settings }
+    if model.readAccess() != .allApps { return first ? .setup : .settings }
     return model.inputStatus().running ? .background : .settings
   }
 
@@ -85,8 +86,9 @@ extension SettingsStyle {
   }
 }
 
-private struct PermissionSetupView: View {
+struct PermissionSetupView: View {
   let model: SettingsModel
+  var height: CGFloat? = SettingsStyle.Setup.size.height
   let close: () -> Void
   @Environment(\.colorScheme) private var scheme
 
@@ -109,7 +111,19 @@ private struct PermissionSetupView: View {
   }
 
   private var instruction: String {
+    if model.access == .someApps {
+      return Localized(
+        "Pim ยังไม่ได้รับอนุญาตให้ใช้กับทุกแอป ปุ่มลัดจึงใช้ไม่ได้",
+        "Pim isn’t allowed for all apps, so shortcuts won’t work."
+      ).s
+    }
     if !model.trusted {
+      if S.accessMoved {
+        return Localized(
+          "เพิ่ม Pim ในการตั้งค่าระบบเพื่อเริ่มใช้งาน",
+          "Add Pim in System Settings to start using it."
+        ).s
+      }
       return Localized(
         "เปิดการช่วยการเข้าถึงในการตั้งค่าระบบเพื่อเริ่มใช้ Pim",
         "Allow Accessibility in System Settings to start using Pim."
@@ -127,6 +141,19 @@ private struct PermissionSetupView: View {
     return Localized(
       "เปิดการบันทึกหน้าจอได้ภายหลัง หากต้องการแปลหรือคัดลอกข้อความจากหน้าจอ",
       "You can allow Screen Recording later to translate or copy text from the screen."
+    ).s
+  }
+
+  var settingsHint: String {
+    // The steps for access to other apps would be wrong on the Screen Recording page.
+    let onScreenPage = model.openedPermission == .screen && model.screenAccess == .needsSettings
+    if !model.trusted, !onScreenPage {
+      if model.access == .someApps { return S.addPimAgain.s }
+      if S.accessMoved { return S.addPim.s }
+    }
+    return Localized(
+      "เปิดสวิตช์ Pim แล้วเปิดแอปใหม่หาก macOS แจ้ง",
+      "Turn on Pim and restart it if macOS asks."
     ).s
   }
 
@@ -168,14 +195,11 @@ private struct PermissionSetupView: View {
       .padding(.top, SettingsStyle.Setup.topInset)
       .padding(.horizontal, SettingsStyle.Setup.horizontalInset)
       Spacer(minLength: SettingsStyle.controlGap)
-      if model.awaitingPermission || model.screenAccess == .needsSettings {
+      if model.awaitingPermission || model.access == .someApps
+        || model.screenAccess == .needsSettings
+      {
         HStack(spacing: SettingsStyle.controlGap) {
-          Text(
-            Localized(
-              "เปิดสวิตช์ Pim แล้วเปิดแอปใหม่หาก macOS แจ้ง",
-              "Turn on Pim and restart it if macOS asks."
-            ).s
-          ).settingsDetail()
+          Text(settingsHint).settingsDetail()
           Button(S.recheckPermission.s, action: model.recheck)
             .controlSize(.small).accessibilityIdentifier("setup.recheck")
         }
@@ -201,7 +225,7 @@ private struct PermissionSetupView: View {
       }.controlSize(.large).padding(SettingsStyle.cardInset)
     }
     .padding(.top, SettingsStyle.Setup.topInset)
-    .frame(width: SettingsStyle.Setup.size.width, height: SettingsStyle.Setup.size.height)
+    .frame(width: SettingsStyle.Setup.size.width, height: height)
     .background(.regularMaterial)
     .ignoresSafeArea()
   }
@@ -245,6 +269,7 @@ private struct PermissionSetupView: View {
       }
     }
     .padding(.horizontal, SettingsStyle.sectionGap)
+    .padding(.vertical, SettingsStyle.controlGap)
     .frame(minHeight: SettingsStyle.Setup.cardHeight)
     .background {
       RoundedRectangle(cornerRadius: SettingsStyle.inset, style: .continuous)

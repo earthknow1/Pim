@@ -19,6 +19,7 @@ import AppKit
       CGEventSource.flagsState(.combinedSessionState)
     },
     eventSource: @MainActor () -> CGEventSource? = { CGEventSource(stateID: .privateState) },
+    checkKeyboard: @MainActor () -> Bool = { true },
     mayBegin: @MainActor (NSRange) -> Bool = { _ in true }, post: @MainActor (CGEvent) -> Bool
   ) async -> WriteResult {
     let isAnswer = !forDictation && caret == .endOfResult && snapshot.layoutWrite == nil
@@ -137,7 +138,9 @@ import AppKit
           && evidence.permitsPreparation(
             forDictation: forDictation, mayBegin: { mayBegin(originalSelection) })
       }
-      guard maySelect() else { return .notStarted }
+      guard maySelect(), evidence.mayWrite(ifKeyboardStays: checkKeyboard()) else {
+        return .notStarted
+      }
       let mayExpand = caret != .endOfResult || originalSelection == target.range.endCaret
       tracker?.step = .select(target.range, mayExpand: mayExpand)
       let accepted = field.select(
@@ -207,6 +210,9 @@ import AppKit
     // Editors can navigate CRLF and combining marks differently from Swift Character.
     // Even a refused key-up can leave the accepted key-down in flight.
     while selection != write.range {
+      if temporary == nil, !evidence.mayWrite(ifKeyboardStays: checkKeyboard()) {
+        return .notStarted
+      }
       let before = TextContext(origin: origin, selection: selection)
       tracker?.step = .extend(from: selection, to: write.range)
       let step = key(
@@ -244,11 +250,13 @@ import AppKit
     else { return await abort() }
 
     let layout = snapshot.layoutWrite
-    var submitted = false
     var expected = selected
     var expectedCount = originalCount
+    if temporary == nil, !evidence.mayWrite(ifKeyboardStays: checkKeyboard()) {
+      return .notStarted
+    }
     func maySubmit() -> Bool {
-      if submitted {
+      if evidence.submitted {
         if let expectedCount, field.characterCount(ifMatching: expected) != expectedCount {
           return false
         }
@@ -275,8 +283,9 @@ import AppKit
     for chunk in chunks {
       // A previous chunk's readback may have yielded to a focus or caret change.
       guard !Task.isCancelled,
-        !submitted || ((!forDictation || mayBegin(expected.selection)) && field.context == expected)
-      else { return submitted ? .unverified : await abort() }
+        !evidence.submitted
+          || ((!forDictation || mayBegin(expected.selection)) && field.context == expected)
+      else { return evidence.submitted ? .unverified : await abort() }
       let range = NSRange(location: offset, length: chunk.utf16.count)
       tracker?.step = .write(range)
       let step = key(
@@ -285,10 +294,10 @@ import AppKit
       // A dispatch interruption on key-up cannot undo the accepted down.
       if step == .downOnly { return .unverified }
       guard evidence.confirm(step != .interrupted) else {
-        return submitted ? .unverified : .notStarted
+        return evidence.submitted ? .unverified : .notStarted
       }
-      guard step == .posted else { return submitted ? .unverified : await abort() }
-      submitted = true
+      guard step == .posted else { return evidence.submitted ? .unverified : await abort() }
+      evidence.submitted = true
       let remaining = NSMaxRange(replacement.resultRange) - NSMaxRange(range)
       guard
         let verified = await field.verifiedReplacement(
@@ -487,6 +496,17 @@ import AppKit
     guard recovering || (maySubmit() && !Task.isCancelled), post(down) else { return .refused }
     onDown()
     return post(up) ? .posted : .downOnly
+  }
+
+  /// The first text and the ⇧← that selects its source need the keyboard of the app. A key-up, a
+  /// plain arrow and the rest of a text only finish what has begun, so nothing stops them here.
+  static func mayPost(
+    _ event: CGEvent, evidence: ReplacementEvidence, keyboardStays: @autoclosure () -> Bool
+  ) -> Bool {
+    let code = event.getIntegerValueField(.keyboardEventKeycode)
+    let isPlainArrow = (code == 123 || code == 124) && !event.flags.contains(.maskShift)
+    guard event.type == .keyDown, !isPlainArrow, !evidence.submitted else { return true }
+    return evidence.mayWrite(ifKeyboardStays: keyboardStays())
   }
 
   package static func makeEvent(

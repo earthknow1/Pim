@@ -280,6 +280,8 @@ Nothing was changed. To change the certificate on purpose:
   3. ditto "$dist" "$app"
   4. open "$app"
   5. In System Settings > Privacy & Security > Accessibility, remove Pim and add it again.
+     From macOS 27.3 this is System & App Protection Override. Remove Pim with -, add it with +
+     and choose Override System Protections. With Choose Apps the last step fails.
   6. Open Pim Settings and wait for Granted. If shortcuts failed to start, click Retry.
   7. sh scripts/release.sh --verify
 EOF

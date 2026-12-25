@@ -332,10 +332,13 @@ struct DiagnosticEvent: Codable, Sendable {
 actor DiagnosticLog {
   static let shared = DiagnosticLog(
     directory: URL.libraryDirectory
-      .appending(path: "Logs/Pim", directoryHint: .isDirectory))
+      .appending(path: "Logs/Pim", directoryHint: .isDirectory),
+    enabled: { Preferences.writesDiagnosticLog() })
   private let directory: URL
   private let dailyLimit: UInt64
+  private nonisolated let enabled: @Sendable () -> Bool
   private nonisolated let pending = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+  private nonisolated let generation = OSAllocatedUnfairLock(initialState: 0)
   private var cleanedDay: String?
   private let logger = Logger(subsystem: "dev.earthknow.TypingAssistant", category: "diagnostics")
   private let encoder: JSONEncoder = {
@@ -345,9 +348,43 @@ actor DiagnosticLog {
     return encoder
   }()
 
-  init(directory: URL, dailyLimit: UInt64 = 1_048_576) {
+  init(
+    directory: URL, dailyLimit: UInt64 = 1_048_576,
+    enabled: @escaping @Sendable () -> Bool = { true }
+  ) {
     self.directory = directory
     self.dailyLimit = dailyLimit
+    self.enabled = enabled
+  }
+
+  /// Everything handed over so far has been written or dropped.
+  func settle() async { await pending.withLock { $0 }?.value }
+
+  func hasFiles() -> Bool { ((try? managedFiles()) ?? []).isEmpty == false }
+
+  func removalFolder() throws -> ModelFileStamp.DirectoryID? {
+    guard ModelFileStamp(directory) != nil else { return nil }
+    guard let folder = ModelFileStamp.DirectoryID(directory) else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    guard hasFiles() else { return nil }
+    guard ModelFileStamp.DirectoryID(directory) == folder else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    return folder
+  }
+
+  /// The confirmation belongs to this directory, even if the path is reused later.
+  func removeAll(in offered: ModelFileStamp.DirectoryID? = nil) async throws {
+    await settle()
+    guard let folder = ModelFileStamp.DirectoryID(directory), offered == nil || offered == folder
+    else { throw CocoaError(.fileWriteInvalidFileName) }
+    for (file, _) in try managedFiles() {
+      guard ModelFileStamp.DirectoryID(directory) == folder else {
+        throw CocoaError(.fileWriteInvalidFileName)
+      }
+      try FileManager.default.removeItem(at: file)
+    }
   }
 
   private func day(_ date: Date) -> String { String(date.ISO8601Format().prefix(10)) }
@@ -365,6 +402,17 @@ actor DiagnosticLog {
   }
 
   // Only manage our own daily files. Never follow links or include arbitrary files in exports.
+  private func managedFiles() throws -> [(file: URL, day: String)] {
+    try FileManager.default.contentsOfDirectory(
+      at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+    ).compactMap { file in
+      guard let day = managedDay(file.lastPathComponent) else { return nil }
+      let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+      guard values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+      return (file, day)
+    }
+  }
+
   private func retained(_ now: Date) throws -> [URL] {
     let fm = FileManager.default
     try fm.createDirectory(
@@ -372,12 +420,7 @@ actor DiagnosticLog {
       attributes: [.posixPermissions: 0o700])
     let days = retainedDays(now)
     var files: [URL] = []
-    for file in try fm.contentsOfDirectory(
-      at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-    {
-      guard let date = managedDay(file.lastPathComponent) else { continue }
-      let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-      guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+    for (file, date) in try managedFiles() {
       if date < days.lowerBound {
         try fm.removeItem(at: file)
       } else if days.contains(date) {
@@ -388,21 +431,31 @@ actor DiagnosticLog {
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
 
+  /// Old files still go after 30 days when the log is off, but the folder does not come back.
   func maintain() {
+    guard enabled() || FileManager.default.fileExists(atPath: directory.path) else { return }
     do { _ = try retained(Date()) } catch { logger.error("Diagnostic cleanup failed") }
+  }
+
+  // Invalidate queued events even when logging is turned right back on.
+  nonisolated func invalidatePendingEvents() {
+    generation.withLock { $0 &+= 1 }
   }
 
   // Separate unstructured tasks can reach the actor out of order, even for one trace.
   nonisolated func enqueue(_ event: DiagnosticEvent) {
+    let session = generation.withLock { $0 }
+    guard enabled() else { return }
     pending.withLock { previous in
       previous = Task(priority: .utility) { [previous] in
         await previous?.value
-        await record(event)
+        await record(event, session: session)
       }
     }
   }
 
-  private func record(_ event: DiagnosticEvent) {
+  private func record(_ event: DiagnosticEvent, session: Int) {
+    guard enabled(), generation.withLock({ $0 == session }) else { return }
     do { try append(event, now: Date()) } catch { logger.error("Diagnostic append failed") }
   }
 
@@ -442,7 +495,9 @@ actor DiagnosticLog {
   }
 
   func export(to destination: URL, now: Date = Date()) async throws {
-    await pending.withLock { $0 }?.value
+    await settle()
+    // When the log is off, looking for files must not create the folder again.
+    guard enabled() || hasFiles() else { throw ExportError.empty }
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     let days = retainedDays(now)

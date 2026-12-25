@@ -9,10 +9,12 @@ public enum KeyboardLayout: String, Sendable {
 
   public var opposite: Self { self == .english ? .thai : .english }
 
-  /// U.S. and Canadian type the same as ABC on every key. No other Apple layout does.
+  /// U.S. and Canadian type the same as ABC on every key, ABC – Extended on every key without
+  /// Option. No other Apple layout does.
   public init?(sourceID: String) {
     switch sourceID {
-    case Self.english.rawValue, "com.apple.keylayout.US", "com.apple.keylayout.Canadian":
+    case Self.english.rawValue, "com.apple.keylayout.US", "com.apple.keylayout.Canadian",
+      "com.apple.keylayout.USExtended":
       self = .english
     case Self.thai.rawValue: self = .thai
     default: return nil
@@ -223,22 +225,53 @@ public enum Keyboard {
       keyCode, shift: shift, capsLock: capsLock, data: data, keyboardType: keyboardType)
   }
 
+  /// What this key types with Option on an English source. A dead key types nothing and waits for
+  /// the next letter, as ⌥E does before é. The sources that count as one layout differ here, so
+  /// it asks the one that is on.
+  public static func withOption(
+    keyCode: UInt16, shift: Bool, capsLock: Bool = false, in sourceID: String
+  ) -> (text: String, isDead: Bool)? {
+    guard KeyboardLayout(sourceID: sourceID) == .english else { return nil }
+    let filter = [kTISPropertyInputSourceID as String: sourceID] as CFDictionary
+    // The source that is on is enabled. Only a remembered one needs the slower full list.
+    for all in [false, true] {
+      let sources = TISCreateInputSourceList(filter, all)?.takeRetainedValue() as? [TISInputSource]
+      guard let data = sources?.first.flatMap(layoutData) else { continue }
+      let modifiers = Self.modifiers(shift: shift, capsLock: capsLock) | UInt32(optionKey >> 8)
+      return translate(
+        keyCode, modifiers: modifiers, options: 0, data: data, keyboardType: UInt32(LMGetKbdType())
+      ).map { ($0.text, $0.deadKey != 0) }
+    }
+    return nil
+  }
+
   private static func character(
     _ key: UInt16, shift: Bool, capsLock: Bool = false, data: CFData, keyboardType: UInt32
   ) -> String? {
+    translate(
+      key, modifiers: modifiers(shift: shift, capsLock: capsLock),
+      options: OptionBits(kUCKeyTranslateNoDeadKeysMask), data: data, keyboardType: keyboardType
+    )?.text
+  }
+
+  private static func modifiers(shift: Bool, capsLock: Bool) -> UInt32 {
+    (shift ? UInt32(shiftKey >> 8) : 0) | (capsLock ? UInt32(alphaLock >> 8) : 0)
+  }
+
+  private static func translate(
+    _ key: UInt16, modifiers: UInt32, options: OptionBits, data: CFData, keyboardType: UInt32
+  ) -> (text: String, deadKey: UInt32)? {
     let layout = UnsafeRawPointer(CFDataGetBytePtr(data)).assumingMemoryBound(
       to: UCKeyboardLayout.self)
     var deadKey: UInt32 = 0
     var length = 0
     var output = [UniChar](repeating: 0, count: 8)
-    let modifiers: UInt32 =
-      (shift ? UInt32(shiftKey >> 8) : 0) | (capsLock ? UInt32(alphaLock >> 8) : 0)
     let status = UCKeyTranslate(
       layout, key, UInt16(kUCKeyActionDown), modifiers,
-      keyboardType, OptionBits(kUCKeyTranslateNoDeadKeysMask),
+      keyboardType, options,
       &deadKey, output.count, &length, &output
     )
     guard status == noErr else { return nil }
-    return String(utf16CodeUnits: output, count: length)
+    return (String(utf16CodeUnits: output, count: length), deadKey)
   }
 }
