@@ -178,6 +178,10 @@ extension VoiceSpeechError {
     case .lineBelow: S.lineBelow
     case .singleLineOnly: S.singleLineOnly
     case .noFieldAnswer: S.noFieldAnswer
+    case .fieldStoppedAnswering:
+      Localized(
+        "ช่องนี้ตอบช้าเกินไป Pim จึงหยุดพิมพ์ด้วยเสียง คำที่พิมพ์แล้วยังอยู่ในช่อง",
+        "This field stopped answering, so dictation ended. The words so far are still there.")
     }
   }
 }

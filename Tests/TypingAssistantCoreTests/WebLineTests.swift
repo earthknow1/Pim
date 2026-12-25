@@ -32,8 +32,11 @@ import Testing
   var isForDictation = false
   var hidesText = false
   var refusesRangeWriter = false
+  var refusal: CommandStatus?
   /// How long the page takes for each question about its lines.
   var questionTime = Duration.zero
+  /// How many times Pim still asks before the page has time again. Nil for as long as it is set.
+  var slowChecks: Int? = 0
   private(set) var questions = 0
 
   var readObserver: TextReadObserver?
@@ -261,16 +264,20 @@ import Testing
   private func writer(
     for snapshot: TextSnapshot, with text: String, within limit: Duration = WebLine.timeLimit
   ) -> WebLine.Writer {
+    if let refusal { return .refused(refusal) }
     guard checksLines else { return .any }
     let start = ContinuousClock.now
     questions = 0
+    let isSlow = slowChecks != 0
+    slowChecks = slowChecks.map { max(0, $0 - 1) }
+    let questionTime = isSlow ? WebLine.timeLimit : questionTime
     return WebLine.writer(
       for: snapshot.range, with: text, replacing: snapshot.text,
       selection: snapshot.context.selection, count: count, in: self,
       within: limit,
       now: {
         self.questions += 1
-        return start + self.questionTime * self.questions
+        return start + questionTime * self.questions
       })
   }
 
@@ -801,6 +808,48 @@ func dictationStartsOnlyWhereItCanCorrectItself(before: [String], line: Int, sta
   #expect(page.lines == expected)
   #expect(await voice.undo())
   #expect(page.lines == before)
+}
+
+/// A page that is busy for a moment, while a preview or the last text is on its way.
+@Test(arguments: [1, 3], [false, true]) @MainActor
+func aSlowPageDoesNotEndDictation(slowChecks: Int, isLast: Bool) async throws {
+  for page in [ChromePage(textBox: "note "), ChromePage([["first"], ["note "]])] {
+    page.isForDictation = true
+    page.placeCaret(page.lines.count - 1)
+    let before = page.lines
+    let voice = VoiceSession(field: page)
+    let id = try #require(voice.begin(engine: .apple))
+    await voice.receive(.partial("ลอง"), for: id)
+    if !isLast { page.slowChecks = slowChecks }
+    await voice.receive(.partial("ลองดู"), for: id)
+    #expect(voice.isActive && voice.failure == nil)
+    if isLast { page.slowChecks = slowChecks }
+    await voice.receive(.final("ลองดูนะ"), for: id)
+    #expect(page.lines == before.dropLast() + ["note ลองดูนะ"])
+    #expect(!voice.isActive && voice.failure == nil)
+    #expect(await voice.undo())
+    #expect(page.lines == before)
+  }
+}
+
+/// Whatever stops the dictation after the first word, the words stay and can be undone.
+@Test(arguments: [false, true]) @MainActor
+func aDictationThatHasToStopKeepsItsUndo(isSlow: Bool) async throws {
+  let page = ChromePage(textBox: "note ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let voice = VoiceSession(field: page, patience: .milliseconds(150))
+  let id = try #require(voice.begin(engine: .apple))
+  await voice.receive(.partial("ลอง"), for: id)
+  if isSlow { page.slowChecks = nil } else { page.refusal = .lineBelow }
+  await voice.receive(.final("ลองดู"), for: id)
+  #expect(page.lines == ["note ลอง"] && !voice.isActive)
+  let failure = try #require(voice.failure)
+  // The other notice says that nothing has changed.
+  #expect(failure == (isSlow ? .fieldStoppedAnswering : .lineBelow))
+  (page.slowChecks, page.refusal) = (0, nil)
+  #expect(await voice.undo())
+  #expect(page.lines == ["note "])
 }
 
 @Test @MainActor func onlyChromiumIsAsked() {

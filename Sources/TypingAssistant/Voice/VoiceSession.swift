@@ -20,6 +20,8 @@ enum VoiceSpeechError: String, Error, Sendable {
   case modelUnavailable, recognitionFailed
   /// See the same cases of `CommandStatus`.
   case lineBelow, singleLineOnly, noFieldAnswer
+  /// The field did not answer in time while some words were in it already.
+  case fieldStoppedAnswering
 
   init(refusal: CommandStatus) {
     self =
@@ -44,6 +46,9 @@ enum VoiceSpeechError: String, Error, Sendable {
   private var recordedReady = false
   private var undoDeadline: ContinuousClock.Instant?
   private let undoDuration: Duration
+  /// A text that a slow field has not let in yet, and how long Pim tries again.
+  private var waiting: (event: VoiceSpeechEvent, until: ContinuousClock.Instant)?
+  private let patience: Duration
   private var expiry: Task<Void, Never>?
 
   private let mayWrite: () -> Bool
@@ -55,8 +60,9 @@ enum VoiceSpeechError: String, Error, Sendable {
   init(
     field: any TextAccess, record: @escaping CommandTrace.Recorder = { _ in },
     mayWrite: @escaping () -> Bool = { true }, latestEdit: @escaping () -> CMTime? = { nil },
-    undoDuration: Duration = .seconds(60)
+    undoDuration: Duration = .seconds(60), patience: Duration = .seconds(2)
   ) {
+    self.patience = patience
     self.undoDuration = undoDuration
     self.mayWrite = mayWrite
     self.latestEdit = latestEdit
@@ -144,6 +150,7 @@ enum VoiceSpeechError: String, Error, Sendable {
     deliveredEdit = latestEdit()
     recordedPreview = false
     recordedReady = false
+    waiting = nil
     following = nil
     owned = insertion
     return trace.event.traceID
@@ -229,8 +236,15 @@ enum VoiceSpeechError: String, Error, Sendable {
         }
         guard following == nil else { return }
         if case .refused(let reason) = write {
-          failure = VoiceSpeechError(refusal: reason)
+          if reason == .noFieldAnswer, await waitForField(with: event) { return }
+          failure =
+            recordedPreview && reason == .noFieldAnswer
+            ? .fieldStoppedAnswering : VoiceSpeechError(refusal: reason)
           interrupt(reason)
+          if !owned.text.isEmpty {
+            self.owned = owned
+            offerUndo()
+          }
           return
         }
         guard case .written(let result) = write else {
@@ -257,18 +271,37 @@ enum VoiceSpeechError: String, Error, Sendable {
         }
         self.trace = nil
         if self.owned?.text.isEmpty == false {
-          let deadline = ContinuousClock.now.advanced(by: undoDuration)
-          undoDeadline = deadline
-          expiry = Task { [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-            self?.invalidateUndo()
-          }
+          offerUndo()
           trace.finish(.replaced)
         } else {
           trace.end(.noText)
         }
       }
     case .silence: break
+    }
+  }
+
+  /// Nothing was sent, so the text can wait for a field that is only slow. False once it has waited
+  /// long enough and no later text can bring its words.
+  private func waitForField(with event: VoiceSpeechEvent) async -> Bool {
+    let now = ContinuousClock.now
+    if waiting?.event != event { waiting = (event, now + patience) }
+    if let waiting, now < waiting.until {
+      if queued == nil { queued = event }
+      try? await Task.sleep(for: .milliseconds(100))
+      return true
+    }
+    waiting = nil
+    if case .partial = event { return true }
+    return false
+  }
+
+  private func offerUndo() {
+    let deadline = ContinuousClock.now.advanced(by: undoDuration)
+    undoDeadline = deadline
+    expiry = Task { [weak self] in
+      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+      self?.invalidateUndo()
     }
   }
 
