@@ -513,6 +513,19 @@ func voiceUndoRetriesOnlyAnUnsentDeletionWithinItsOriginalDeadline(outcome: Stri
   #expect(field.view.string == (outcome == "timeout" ? "prefix\n" : "prefix\nspoken"))
 }
 
+@Test @MainActor func dictationNeverPressesReturnInATerminal() async throws {
+  let field = TestField("% ")
+  field.isTerminal = true
+  field.forDictation = true
+  field.useKeyboardTransport()
+  let session = VoiceSession(field: field)
+  let id = try #require(session.begin(engine: .lomasub))
+  await session.receive(.partial("echo one\n"), for: id)
+  #expect(field.view.string == "% echo one ")
+  await session.receive(.final("echo one\necho two"), for: id)
+  #expect(field.view.string == "% echo one echo two")
+}
+
 @Test @MainActor func voiceUndoExpiresWithoutAdditionalInput() async throws {
   let field = TestField("Test ")
   let session = VoiceSession(field: field, undoDuration: .milliseconds(30))

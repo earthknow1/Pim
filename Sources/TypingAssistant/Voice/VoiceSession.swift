@@ -174,7 +174,7 @@ enum VoiceSpeechError: String, Error, Sendable {
         interrupt()
         return
       }
-      if let text = Self.cleaned(raw), !owned.text.utf16.elementsEqual(text.utf16) {
+      if let text = cleaned(raw), !owned.text.utf16.elementsEqual(text.utf16) {
         var common = 0
         for (a, b) in zip(owned.text, text) {
           guard a.utf16.elementsEqual(b.utf16) else { break }
@@ -185,8 +185,14 @@ enum VoiceSpeechError: String, Error, Sendable {
         let suffix = TextSnapshot(
           context: owned.context, range: range,
           text: (owned.text as NSString).substring(from: common))
+        guard
+          let added = FieldText((text as NSString).substring(from: common), for: field)
+        else {
+          interrupt(.failed)
+          return
+        }
         let write = await field.replace(
-          suffix, with: (text as NSString).substring(from: common), caret: .endOfResult,
+          suffix, with: added, caret: .endOfResult,
           mayBegin: {
             self.trace === trace && self.following == nil && !self.editPending && self.mayWrite()
           })
@@ -245,8 +251,10 @@ enum VoiceSpeechError: String, Error, Sendable {
   }
 
   // A quoted example or a real Thai verb is more important than dropping every hesitation.
-  private static func cleaned(_ raw: String) -> String? {
+  private func cleaned(_ raw: String) -> String? {
     guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    // A terminal prompt is one line. Keep the words, a line break would run them.
+    let raw = field.isTerminal ? String(raw.map { $0.isNewline ? " " : $0 }) : raw
     guard raw.contains("เอ่อ"), !raw.contains(where: { "\"“”'‘’".contains($0) }) else { return raw }
     return raw.replacingOccurrences(
       of: #"(?<!\S)(?<!น้ำ )(?<!น้ำตา )(?<!คำว่า )(?<!พูดว่า )เอ่อ+(?! (?:ล้น|ท่วม|ขึ้น|คลอ|ออก|ระเหย))(?: |$)"#,
@@ -275,7 +283,7 @@ enum VoiceSpeechError: String, Error, Sendable {
     }
     self.owned = nil
     let result = await field.replace(
-      owned, with: "", caret: .endOfResult,
+      owned, with: .empty, caret: .endOfResult,
       mayBegin: { self.undoDeadline == deadline && ContinuousClock.now < deadline })
     if undoDeadline == deadline {
       if case .notStarted = result, ContinuousClock.now < deadline, field.matches(owned) {

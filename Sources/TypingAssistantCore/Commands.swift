@@ -12,11 +12,6 @@ public enum Command: String, CaseIterable, Sendable {
   package static func acceptsReplacement(_ text: String) -> Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf16.count <= 32_768
   }
-
-  /// At a terminal prompt a line break is the Return key, not text.
-  package static func acceptsTerminalText(_ text: String) -> Bool {
-    !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
-  }
 }
 
 package enum RewriteTone: String, CaseIterable, Sendable {
@@ -314,7 +309,7 @@ public struct TextReadObserver {
   /// Pass the original selection during preparation and indexed writes, or the exact range
   /// verified by the writer before replacing a temporary selection.
   func replace(
-    _ snapshot: TextSnapshot, with text: String, caret: CaretTarget,
+    _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
     evidence: ReplacementEvidence, mayBegin: @MainActor (NSRange) -> Bool
   ) async -> WriteResult
   func replacementReadback(
@@ -480,7 +475,7 @@ enum ReplacementReadback {
 
 extension TextAccess {
   public func replace(
-    _ snapshot: TextSnapshot, with text: String, caret: CaretTarget,
+    _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
     mayBegin: @MainActor () -> Bool = { true }
   ) async -> WriteResult {
     await replace(
@@ -1567,6 +1562,10 @@ extension TextAccess {
     -> CommandStatus
   {
     guard let undo, !undo.restoring else { return .noUndo }
+    // A terminal prompt is one line, so a break at the edge of the old text stays behind.
+    let original =
+      field.isTerminal ? undo.before.trimmingCharacters(in: .newlines) : undo.before
+    guard let before = FieldText(original, for: field) else { return .failed }
     let lifetime = undoLifetime
     let token = generation
     guard let count = verifiedUndoCount(undo, at: context.selection), lifetime == undoLifetime
@@ -1583,7 +1582,7 @@ extension TextAccess {
       action == nil
       ? .bestEffort(
         Self.selectionAfterUndo(
-          context.selection, result: undo.after.range, restored: undo.before.utf16.count))
+          context.selection, result: undo.after.range, restored: original.utf16.count))
       : .endOfResult
     let selection = RestoreSelection(context)
     let source = TextSnapshot(context: context, range: undo.after.range, text: undo.after.text)
@@ -1591,7 +1590,7 @@ extension TextAccess {
       self.isCurrent(token) && self.undoLifetime == lifetime && !selection.moved
     }
     let restored = await write(
-      source, with: undo.before, caret: caret, evidence: evidence, observing: selection
+      source, with: before, caret: caret, evidence: evidence, observing: selection
     ) { _ in
       guard self.isCurrent(token), self.undoLifetime == lifetime else { return false }
       guard self.verifiedUndoCount(undo, at: context.selection) == count else {
@@ -1659,7 +1658,7 @@ extension TextAccess {
     }
     pending = nil
     guard Command.acceptsReplacement(result) else { return .failed }
-    guard !field.isTerminal || Command.acceptsTerminalText(result) else {
+    guard let text = FieldText(result, for: field) else {
       return isLayout ? .unconvertibleSelection : .failed
     }
     var source = snapshot
@@ -1681,7 +1680,7 @@ extension TextAccess {
       evidence.mayPrepare && evidence.confirm(mayBegin(expected) && evidence.mayPrepare)
     }
     let replacement = await write(
-      source, with: result, caret: .endOfResult, evidence: evidence, observing: selection,
+      source, with: text, caret: .endOfResult, evidence: evidence, observing: selection,
       mayBegin: authorized)
     let current = isCurrent(token)
     if case .sourceChanged = replacement { return .stale }
@@ -1722,7 +1721,7 @@ extension TextAccess {
   }
 
   private func write(
-    _ snapshot: TextSnapshot, with text: String, caret: CaretTarget,
+    _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
     evidence: ReplacementEvidence, observing selection: RestoreSelection,
     mayBegin: @MainActor (NSRange) -> Bool
   ) async -> WriteResult {
@@ -1739,7 +1738,7 @@ extension TextAccess {
       guard mayBegin(expected), !selection.moved else { return false }
       if snapshot.isAutoCorrection { return true }
       selection.beginWrite(
-        NSRange(location: snapshot.range.location, length: text.utf16.count), caret: caret)
+        NSRange(location: snapshot.range.location, length: text.string.utf16.count), caret: caret)
       return true
     }
   }

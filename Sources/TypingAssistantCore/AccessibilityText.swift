@@ -1317,9 +1317,10 @@ struct TextReplacement {
   }
 
   public func replace(
-    _ snapshot: TextSnapshot, with text: String, caret: CaretTarget,
+    _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
     evidence: ReplacementEvidence, mayBegin: @MainActor (NSRange) -> Bool
   ) async -> WriteResult {
+    let text = text.string
     guard !Task.isCancelled, evidence.confirm(matches(snapshot)), let element else {
       return .notStarted
     }
