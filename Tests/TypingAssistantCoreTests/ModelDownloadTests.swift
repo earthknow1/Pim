@@ -581,7 +581,7 @@ func aFileWithASecondNameIsNotWrittenThrough(begunByPim: Bool) async throws {
     .init(body: body, cut: 200_000)
   } test: { server, root in
     let location = root.appending(path: "models")
-    let folder = location.appending(path: "Voice/Lomasub/old")
+    let folder = location.appending(path: "Voice/Lomasub/" + oldRevision)
     try ModelFileStamp.createDirectory(folder)
     func begin(_ url: URL, _ destination: URL) async -> URL {
       var download = ModelDownload(url: url, bytes: Int64(body.count), destination: destination)
@@ -594,16 +594,22 @@ func aFileWithASecondNameIsNotWrittenThrough(begunByPim: Bool) async throws {
       #expect(next.loaded == 0)
       return download.partial
     }
-    let old = await begin(server.url, location.appending(path: "Old.gguf"))
+    let local = location.appending(path: "ChindaMT-4B.gguf")
+    let old = await begin(server.url, local)
+    try markAsBegun(old, url: oldPin(LocalModel.chinda4.url))
     let voice = await begin(server.url, folder.appending(path: "model.safetensors"))
+    let weights = try #require(
+      VoiceAssets.sources.first { $0.lastPathComponent == "model.safetensors" })
+    try markAsBegun(voice, url: oldPin(weights))
     let unrelated = location.appending(path: "Partial-notes.gguf")
     try Data("notes".utf8).write(to: unrelated)
     await LocalModelStore(directory: location).removeUnusedDownloads()
     #expect(ModelFileStamp(old) == nil && ModelFileStamp(voice) == nil)
     #expect(ModelFileStamp(unrelated)?.bytes == 5)
 
-    let kept = await begin(server.url, location.appending(path: "Kept.gguf"))
-    ModelDownload.removeStale(in: location, wanted: [server.url])
+    let kept = await begin(server.url, local)
+    try markAsBegun(kept, url: LocalModel.chinda4.url)
+    ModelDownload.removeStale(in: location, wanted: [LocalModel.chinda4.url])
     #expect(ModelFileStamp(kept)?.bytes == 200_000)
   }
 }
@@ -614,19 +620,23 @@ func aFileWithASecondNameIsNotWrittenThrough(begunByPim: Bool) async throws {
   defer { try? FileManager.default.removeItem(at: root) }
   let models = root.appending(path: "models")
   let voice = models.appending(path: "Voice/Lomasub")
-  let removed = [models, voice.appending(path: "old")]
+  let removed = [models, voice.appending(path: oldRevision)]
+  func partialFile(_ folder: URL) -> URL {
+    folder.appending(path: folder == models ? "Partial-ChindaMT-4B.gguf" : "Partial-tokenizer.json")
+  }
   let kept = [
-    models.appending(path: "backup"), voice.appending(path: "old/backup"),
-    root.appending(path: "elsewhere/Lomasub/old"),
+    models.appending(path: "backup"), voice.appending(path: oldRevision + "/backup"),
+    root.appending(path: "elsewhere/Lomasub/" + oldRevision),
   ]
   let linked = root.appending(path: "linked")
   for folder in removed + kept + [linked] {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   }
   try body.write(to: partialFile(models))
-  try markAsBegun(partialFile(models), url: URL(string: "http://127.0.0.1/old.gguf")!)
+  try markAsBegun(partialFile(models), url: oldPin(LocalModel.chinda4.url))
   for folder in [removed[1]] + kept {
     try FileManager.default.copyItem(at: partialFile(models), to: partialFile(folder))
+    try markAsBegun(partialFile(folder), url: oldPin(VoiceAssets.sources[0]))
   }
   try FileManager.default.createSymbolicLink(
     at: voice.appending(path: "linked"), withDestinationURL: kept[2])
@@ -979,3 +989,49 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
     }
   }
 #endif
+
+private let oldRevision = String(repeating: "1", count: 40)
+
+private func oldPin(_ url: URL) -> URL {
+  url.deletingLastPathComponent().deletingLastPathComponent()
+    .appending(path: oldRevision).appending(path: url.lastPathComponent)
+}
+
+@Test @MainActor func onlyExactObsoleteModelPathsAreSwept() async throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let voice = root.appending(path: "Voice/Lomasub")
+  let old = oldPin(VoiceAssets.sources[0])
+  let paths = [
+    ("Partial-ChindaMT-4B copy.gguf", oldPin(LocalModel.chinda4.url)),
+    ("Partial-ChindaMT-4B.gguf", old),
+    ("Voice/Lomasub/backup/Partial-tokenizer.json", old),
+    ("Voice/Lomasub/\(oldRevision)/Partial-model.safetensors", old),
+    ("Voice/Lomasub/\(String(repeating: "2", count: 40))/Partial-tokenizer.json", old),
+  ]
+  for (path, tag) in paths {
+    let file = root.appending(path: path)
+    try ModelFileStamp.createDirectory(file.deletingLastPathComponent())
+    try body.write(to: file)
+    try markAsBegun(file, url: tag)
+  }
+  let stale = voice.appending(path: "\(oldRevision)/Partial-tokenizer.json")
+  try body.write(to: stale)
+  try markAsBegun(stale, url: old)
+  await LocalModelStore(directory: root).removeUnusedDownloads()
+  for (path, _) in paths {
+    #expect(ModelFileStamp(root.appending(path: path))?.bytes == Int64(body.count), "\(path)")
+  }
+  #expect(ModelFileStamp(stale) == nil)
+}
+
+@Test @MainActor func publicationRetiresThePartialMark() async throws {
+  try await withServer { _, _ in
+    .init(body: body)
+  } test: { server, root in
+    await modelStore(root).install(fixture(server.url)).value
+    #expect(installed(root) == body)
+    let model = root.appending(path: "fixture.gguf")
+    #expect(getxattr(model.path, "dev.earthknow.TypingAssistant.download", nil, 0, 0, 0) == -1)
+  }
+}

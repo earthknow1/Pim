@@ -102,9 +102,45 @@ struct ModelDownload: Sendable {
     try trash(partial)
   }
 
+  /// Only a successful publication retires the tag. Use the locked file, even after its rename.
+  func published(_ stamp: ModelFileStamp) throws -> ModelFileStamp {
+    guard let file = claim.file else { return stamp }
+    let fd = file.fileDescriptor
+    guard stamp.matches(fd), fremovexattr(fd, Self.attribute, 0) == 0,
+      let published = ModelFileStamp(fd)
+    else { throw POSIXError(.EIO) }
+    return published
+  }
+
+  /// A pin may change. Everything else in the source and the local path must match the catalog.
+  @MainActor private static func knownPartial(_ file: URL, source: String, voice: Bool) -> Bool {
+    guard let url = URL(string: source) else { return false }
+    let revision = url.deletingLastPathComponent().lastPathComponent
+    guard revision.wholeMatch(of: #/[a-f0-9]{40}/#) != nil else { return false }
+    let pin: URL
+    if voice {
+      guard file.deletingLastPathComponent().lastPathComponent == revision,
+        let asset = VoiceAssets.sources.first(where: {
+          prefix + $0.lastPathComponent == file.lastPathComponent
+        })
+      else { return false }
+      pin = asset
+    } else {
+      guard
+        let model = (LocalModel.catalog + LocalModel.retired).first(where: {
+          prefix + $0.id + ".gguf" == file.lastPathComponent
+        })
+      else { return false }
+      pin = model.url
+    }
+    let repository = pin.deletingLastPathComponent().deletingLastPathComponent()
+    return repository.appending(path: revision).appending(path: pin.lastPathComponent)
+      .absoluteString == source
+  }
+
   /// A partial file for a version that Pim no longer offers can never be finished. Only the folder
   /// itself counts: what lies deeper is a copy of the user, and a link leads somewhere else.
-  static func removeStale(in folder: URL, wanted: [URL]) {
+  @MainActor static func removeStale(in folder: URL, wanted: [URL], voice: Bool = false) {
     guard ModelFileStamp.safeDirectory(folder) else { return }
     let wanted = Set(wanted.map(\.absoluteString))
     let files = try? FileManager.default.contentsOfDirectory(
@@ -114,8 +150,9 @@ struct ModelDownload: Sendable {
         let lock = try? lock(file)
       else { continue }
       // Only the locked file counts, whatever the path meant before.
-      if let tag = tag(of: lock), !wanted.contains(tag.url), let stamp = ModelFileStamp(file),
-        stamp.isFile, stamp.matches(lock.fileDescriptor)
+      if let tag = tag(of: lock), !wanted.contains(tag.url),
+        knownPartial(file, source: tag.url, voice: voice),
+        let stamp = ModelFileStamp(file), stamp.isFile, stamp.matches(lock.fileDescriptor)
       {
         unlink(file.path)
       }

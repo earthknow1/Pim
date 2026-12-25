@@ -444,8 +444,9 @@ struct LocalModel: Equatable, Sendable {
   func removeUnusedDownloads() async {
     if hasModelDirectory {
       let wanted = LocalModel.catalog.map(\.url) + VoiceAssets.sources
-      for folder in [directory] + VoiceAssets.folders(in: directory) {
-        ModelDownload.removeStale(in: folder, wanted: wanted)
+      ModelDownload.removeStale(in: directory, wanted: wanted)
+      for folder in VoiceAssets.folders(in: directory) {
+        ModelDownload.removeStale(in: folder, wanted: wanted, voice: true)
       }
     }
     await removeUnused { isSavedForCustom($0) }
@@ -509,11 +510,12 @@ struct LocalModel: Equatable, Sendable {
         }
         try Task.checkCancellation()
         states[model.id] = .verifying
-        verified[model.id] = try await ModelFileStamp.installDownload(
+        let installed = try await ModelFileStamp.installDownload(
           downloaded, owned: download.owned, to: destination, preserving: existing
         ) { staged, stamp in
           try await Self.verify(staged, stamp: stamp, fingerprint: fingerprint(for: model))
         }
+        verified[model.id] = try download.published(installed)
         rejectedDownloads[model.id] = nil
         states[model.id] = nil
       } catch {

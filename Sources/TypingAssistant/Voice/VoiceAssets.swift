@@ -192,7 +192,7 @@ enum VoiceAssetStatus: Sendable, Equatable {
               throw VoiceSpeechError.modelUnavailable
             }
           }
-          installed.append((destination, stamp))
+          installed.append((destination, try download.published(stamp)))
           revision += 1
         }
         try Task.checkCancellation()
