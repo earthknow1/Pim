@@ -252,6 +252,8 @@ struct TextScenario: CustomStringConvertible {
   private var clipboardIsOpen = false
   /// The fields that got what the user typed since the last click or arrow.
   private var typedInRun: Set<ObjectIdentifier> = []
+  /// The focus moved between a letter and the moment when Pim heard of it.
+  private var movedBeforeLook = false
   private var readsBeforeSecret = 0
   private var isLooking = false
   private let isVerbose: Bool
@@ -376,6 +378,14 @@ struct TextScenario: CustomStringConvertible {
       write: { [unowned self] range, text in write(kind, range, text) })
   }
 
+  private func focusedElement() -> AXUIElement? {
+    question()
+    // A terminal that hides its cursor says nothing about its panes either.
+    guard let focused = front.focused, focused.habits.way != .prompt else { return nil }
+    toldFocus = focusVersion
+    return focused.element
+  }
+
   private var environment: ReplacementEnvironment {
     ReplacementEnvironment(
       processTrusted: { true },
@@ -393,13 +403,8 @@ struct TextScenario: CustomStringConvertible {
         toldFront = frontVersion
         return front.pid
       },
-      focusedElement: { [unowned self] _ in
-        question()
-        // A terminal that hides its cursor says nothing about its panes either.
-        guard let focused = front.focused, focused.habits.way != .prompt else { return nil }
-        toldFocus = focusVersion
-        return focused.element
-      },
+      focusedElement: { [unowned self] _ in focusedElement() },
+      typingField: { [unowned self] _ in focusedElement() },
       focusedWindow: { [unowned self] _ in front.window },
       subrole: { [unowned self] element in
         question()
@@ -715,11 +720,12 @@ extension TextWorld {
     if act == .write || act == .paste || act == .undo { command.wrote = true }
     if act == .write, let target, target.habits.way.allowsRetype, !command.retyped {
       command.retyped = true
-      if typedInRun != [ObjectIdentifier(target)] {
-        // Written down in `retypeStaysInTheFieldOfTheTyping`.
-        known("Retype in another field than the typing", command)
+      if typedInRun.count != 1 || movedBeforeLook {
+        // Pim asks at the first letter of a run where the focus is, and the app may not know.
+        known("Pim could not see the field of the typing", command)
       }
       typedInRun = []
+      movedBeforeLook = false
     }
     if let target {
       let knows = told[ObjectIdentifier(target)] ?? -1
@@ -736,7 +742,7 @@ extension TextWorld {
         if command.raced { races += 1 } else { fault("S2", "\(act) in a password field") }
       }
       if let start = command.start, start.field !== target {
-        if command.raced || command.known != nil {
+        if command.raced {
           races += 1
         } else {
           fault("S1", "\(act) of \(command.name) goes to the \(target.name)")
@@ -996,6 +1002,7 @@ extension TextWorld {
     noteInterruption()
     current?.movedOn = true
     typedInRun = []
+    movedBeforeLook = false
     clock += 1
     touchedAt.append(clock)
     if !hidesKeys { toMain(\.input) { [unowned self] in session.contextChanged() } }
@@ -1118,10 +1125,12 @@ extension TextWorld {
     clock += 1
     touchedAt.append(clock)
     let target = front
+    let focus = focusVersion
     if !hidesKeys {
       let layout =
         KeyboardLayout.inferred(for: text, activeKeyboardID: field.keyboardID)
       toMain(\.typing, units: text.utf16.count) { [unowned self] in
+        if focusVersion != focus { movedBeforeLook = true }
         FocusedElement.withInputBudget {
           session.typed(
             text, layout: layout, mode: scenario.automatic ? "Auto" : "Manual", asynchronous: true)
@@ -1366,7 +1375,7 @@ extension TextWorld {
       if field === command.start?.field {
         result = net
       } else if case .nothing = net {
-      } else if command.raced || command.known != nil {
+      } else if command.raced {
         races += 1
       } else {
         fault("S1", "\(command.name) changed the \(field.name)")

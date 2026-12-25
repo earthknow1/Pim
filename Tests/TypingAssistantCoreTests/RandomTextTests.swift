@@ -407,7 +407,7 @@ extension TextScenario {
   @Test(arguments: [false, true]) func retypeStaysInTheFieldOfTheTyping(movesFirst: Bool) async {
     var scenario = TextScenario()
     scenario.habits = AppHabits(way: .blind)
-    let moves = TextStep(wait: 0, event: .appMovesFocus)
+    let moves = TextStep(wait: movesFirst ? 1 : 0, event: .appMovesFocus)
     let press = TextStep(wait: movesFirst ? 0 : 1, event: .press(.layout))
     scenario.steps =
       [TextStep(wait: 1, event: .type(" 8iy["))] + (movesFirst ? [moves, press] : [press, moves])

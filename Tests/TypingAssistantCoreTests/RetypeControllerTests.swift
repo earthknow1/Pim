@@ -43,7 +43,7 @@ import Testing
           onPIDRead()
           return pid
         },
-        isTerminal: { [unowned self] _ in isTerminal },
+        typingField: { _ in nil }, isTerminal: { [unowned self] _ in isTerminal },
         selectKeyboard: { [unowned self] in
           keyboard = $0
           return true
