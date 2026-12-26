@@ -3,6 +3,27 @@ import Testing
 
 @testable import TypingAssistantCore
 
+@Test @MainActor func autoLoadsExceptionsOnlyForACandidate() {
+  let (field, commands) = commandFixture("l;ylf")
+  var loads = 0
+  func exceptions() -> LayoutExceptions {
+    loads += 1
+    return LayoutExceptions(words: ["l;ylfu"])
+  }
+
+  commands.typed("u", layout: .english)
+  field.insert("u")
+  #expect(commands.detect(.auto, exceptions: exceptions()) == nil)
+  #expect(loads == 0)
+
+  commands.typed(" ", layout: .english)
+  field.insert(" ")
+  #expect(commands.detect(.auto)?.converted == "สวัสดี ")
+  #expect(commands.detect(.auto, exceptions: exceptions()) == nil)
+  #expect(loads == 1)
+  #expect(!commands.hasCandidate)
+}
+
 @Test(arguments: [
   ("dfx6j,!", "DFX6J,"),
   (#"df -h "/tmp/path l;ylfu""#, "df"),
