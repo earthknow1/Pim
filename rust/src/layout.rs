@@ -105,14 +105,27 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(english: &[u8], thai: &[u8], words: &str) -> Self {
+        let unavailable = Self {
+            english: None,
+            thai: None,
+            words: Vec::new(),
+        };
+        // The models alone would convert commands and names that only the list protects.
+        if english.is_empty() || thai.is_empty() || words.trim().is_empty() {
+            return unavailable;
+        }
+        let Some(english) = CharacterModel::parse(english) else {
+            return unavailable;
+        };
+        let Some(thai) = CharacterModel::parse(thai) else {
+            return unavailable;
+        };
         let mut words: Vec<_> = words.lines().map(|s| s.trim().to_lowercase()).collect();
         words.sort_unstable();
         words.dedup();
-        // The models alone would convert commands and names that only the list protects.
-        let listed = words.iter().any(|word| !word.is_empty());
         Self {
-            english: CharacterModel::parse(english).filter(|_| listed),
-            thai: CharacterModel::parse(thai).filter(|_| listed),
+            english: Some(english),
+            thai: Some(thai),
             words,
         }
     }

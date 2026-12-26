@@ -445,29 +445,30 @@ fn thai_tail_cut_is_a_scalar_and_utf16_offset() {
 }
 
 #[test]
-fn missing_word_list_stops_auto_but_not_manual_conversion() {
+fn unavailable_resources_stop_detection_but_keep_manual_conversion() {
     let (english, thai) = synthetic_models();
+    let (english, thai) = (english.as_slice(), thai.as_slice());
     let typed = "l;ylfu ";
-    let ready = LayoutFixture::new(synthetic_engine());
+    let ready = LayoutFixture::new(Engine::new(english, thai, "\n hello \r\n"));
     assert!(ready.engine.available() && ready.detect(typed).is_some());
-    // An unreadable file arrives as empty text, a truncated one can keep a line break.
-    for words in ["", "\n"] {
-        let fixture = LayoutFixture::new(Engine::new(&english, &thai, words));
+    for (english, thai, words) in [
+        (english, thai, ""),
+        (english, thai, "\n"),
+        (english, thai, " \t\r\n\u{2003}"),
+        (&[], thai, "hello"),
+        (english, &[], "hello"),
+        (&english[..english.len() - 1], thai, "hello"),
+        (english, &thai[..thai.len() - 1], "hello"),
+        (&[], &[], ""),
+    ] {
+        let fixture = LayoutFixture::new(Engine::new(english, thai, words));
         assert!(!fixture.engine.available());
         assert!(fixture.detect(typed).is_none());
-        let span = fixture.span("prefix l;ylfu", false, None).unwrap();
+        assert_eq!(fixture.repair("l;ylfu กกีหำพ"), None);
+        let span = fixture.span("l;ylfu l;ylfu", false, None).unwrap();
         assert_eq!(span.range, utf16_range(7, 6));
+        assert!(!span.extended);
     }
-}
-
-#[test]
-fn manual_conversion_still_works_when_model_resources_are_missing() {
-    let fixture = LayoutFixture::new(Engine::new(&[], &[], ""));
-    assert!(!fixture.engine.available());
-    assert!(fixture.detect("l;ylfu ").is_none());
-    let span = fixture.span("prefix l;ylfu", false, None).unwrap();
-    assert_eq!(span.range, utf16_range(7, 6));
-    assert!(!span.extended);
 }
 
 fn view(data: &[u8]) -> ffi::View {
