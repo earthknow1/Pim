@@ -236,7 +236,9 @@ import TypingAssistantCore
       guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
         throw CommandStatus.modelFailed
       }
-      do { try process.run() } catch { throw CommandStatus.modelUnavailable }
+      do { try BundledHelper.localModel.run(process) } catch {
+        throw CommandStatus.modelUnavailable
+      }
     }
 
     deinit {

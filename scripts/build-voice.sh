@@ -28,10 +28,17 @@ cp "$directory/mlx/lib/mlx.metallib" "$app/Resources/"
 ln -sfn ../Resources/mlx.metallib "$app/Frameworks/mlx.metallib"
 for library in libjaccl.dylib libmlx.dylib; do
   cp "$directory/mlx/lib/$library" "$app/Frameworks/"
-  codesign --force --sign "$identity" "$app/Frameworks/$library"
+  codesign --force --sign "$identity" --options runtime "$app/Frameworks/$library"
 done
+# The hardened runtime loads only libraries of the same team. An ad hoc build has no team.
+entitlements=
+if codesign -dvv "$app/Frameworks/libmlx.dylib" 2>&1 | grep -qx 'TeamIdentifier=not set'; then
+  entitlements=native/voice/adhoc.entitlements
+fi
 xcrun clang++ -std=c++20 -O3 -fobjc-arc -mmacosx-version-min=14.0 \
   -I"$directory/mlx/include" -L"$directory/mlx/lib" -lmlx -framework Foundation \
   -Wl,-rpath,@executable_path/../Frameworks native/voice/main.mm -o "$app/Helpers/PimLomasub"
-codesign --force --sign "$identity" --identifier dev.earthknow.TypingAssistant.Lomasub \
+codesign --force --sign "$identity" --options runtime \
+  ${entitlements:+--entitlements "$entitlements"} \
+  --identifier dev.earthknow.TypingAssistant.Lomasub \
   "$app/Helpers/PimLomasub"

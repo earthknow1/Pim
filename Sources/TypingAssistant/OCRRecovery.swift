@@ -7,8 +7,7 @@ import UniformTypeIdentifiers
 /// the app. Send the already bounded raster to a fresh process, never a screen ID.
 enum OCRRecovery {
   static func read(_ image: CGImage) async throws -> [(String, CGRect)] {
-    let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/PimOCR")
-    return try await read(image, helper: helper)
+    try await read(image, helper: BundledHelper.ocr.url)
   }
 
   static func read(_ image: CGImage, helper: URL) async throws -> [(String, CGRect)] {
@@ -41,7 +40,7 @@ enum OCRRecovery {
     }
 
     // Register cancellation only after launch, so it also covers cancellation during launch.
-    try job.run()
+    try BundledHelper.ocr.run(job)
     let data = png as Data
     return try await withTaskCancellationHandler {
       defer {
