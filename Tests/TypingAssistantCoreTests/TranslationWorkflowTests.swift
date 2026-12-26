@@ -122,6 +122,34 @@ import Testing
       target: .thai))
 }
 
+@Test @MainActor func translationReviewKeepsCuesOnTheirOwnLines() {
+  let english = "If ready, send it.\n\nWait for me."
+  #expect(
+    !TranslationReview.needsReview(source: english, answer: "ถ้าพร้อมส่งเลย\nรอผม", target: .thai))
+  #expect(
+    TranslationReview.needsReview(source: english, answer: "ส่งเลย\nถ้าพร้อม รอผม", target: .thai))
+
+  let thai = "อย่าส่ง\r\nตรวจให้เสร็จ"
+  #expect(
+    !TranslationReview.needsReview(
+      source: thai, answer: "Do not send.\nCheck it.", target: .english))
+  #expect(
+    TranslationReview.needsReview(
+      source: thai, answer: "Do not send. Check it.\nSend it.", target: .english))
+}
+
+@Test func rewriteReviewCountsRepeatedCuesOnSeparateAndMergedLines() {
+  let source = "Wait.\nWait. Wait."
+  #expect(
+    TranslationReview.losesRewriteCue(
+      source: source, answer: "Wait. Wait.\nWait.", language: .english))
+  #expect(
+    TranslationReview.losesRewriteCue(source: source, answer: "Wait. Wait.", language: .english))
+  #expect(
+    !TranslationReview.losesRewriteCue(
+      source: source, answer: "Wait. Wait. Wait.", language: .english))
+}
+
 @Test @MainActor func translationReviewIgnoresCuesInsideTicketCodes() {
   for (source, answer) in [
     ("อย่าส่ง NO123", "Send NO123"), ("ถ้าพร้อมส่ง IF123", "Send IF123"),
