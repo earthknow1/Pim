@@ -374,6 +374,19 @@ func explicitExceptionsKeepAnInternalEditorBoundary(marker: String) async {
   }
 }
 
+@Test func repeatedKeyNamesUseEachDfStartAndBoundary() {
+  let prefix = "👩‍💻 df Entered "
+  let wrapped = "(DF\t\u{2009}eSc)! 📌df ปุ่ม🙂 "
+  let input = prefix + wrapped + "df Enter\u{301} df\u{3000}TAB"
+  let protection = LayoutExceptions().protection(in: input)
+  let first = "👩‍💻 ".utf16.count
+  let second = (prefix + wrapped).utf16.count
+  var commands = IndexSet(integersIn: first..<(first + 2))
+  commands.insert(integersIn: second..<(second + 2))
+  #expect(protection.ranges == commands)
+  #expect(protection.punctuation == IndexSet(integer: prefix.utf16.count))
+}
+
 @Test(arguments: [
   #"df -h /tmp/"My l;ylfu Docs""#, #"df -h /tmp/'My l;ylfu Docs'"#,
   #"df -h /tmp/My\ l;ylfu"#, #"df --file=./my/"🙂 l;ylfu"/Docs"#,
