@@ -78,7 +78,7 @@ struct AppRulesSheet: View {
         .background.secondary, in: RoundedRectangle(cornerRadius: SettingsStyle.Sheet.radius)
       )
       .onChange(of: model.configuredApps) { old, new in
-        if let added = new.first(where: { !old.contains($0) }) {
+        if let added = Self.firstAddedApp(from: old, to: new) {
           query = ""
           visibleApp = added
         }
@@ -95,6 +95,17 @@ struct AppRulesSheet: View {
     .padding(SettingsStyle.inset)
     .frame(width: SettingsStyle.Sheet.apps.width, height: SettingsStyle.Sheet.apps.height)
     .onExitCommand { dismiss() }
+  }
+
+  // SettingsModel.configuredApps returns sorted, unique bundle IDs in both snapshots.
+  static func firstAddedApp(from old: [String], to new: [String]) -> String? {
+    var index = 0
+    for app in new {
+      while index < old.count, old[index] < app { index += 1 }
+      guard index < old.count, old[index] == app else { return app }
+      index += 1
+    }
+    return nil
   }
 
   private func rule(_ bundle: String, name: String) -> some View {
