@@ -4,6 +4,14 @@ import Testing
 
 @testable import TypingAssistant
 
+@Test @MainActor func appRulesFindTheFirstAdditionEvenWhenOtherAppsAreRemoved() {
+  let old = ["a", "c", "e"]
+  #expect(AppRulesSheet.firstAddedApp(from: old, to: ["c", "e"]) == nil)
+  #expect(AppRulesSheet.firstAddedApp(from: old, to: ["a", "c", "e", "f"]) == "f")
+  #expect(AppRulesSheet.firstAddedApp(from: old, to: ["c", "d", "f"]) == "d")
+  #expect(AppRulesSheet.firstAddedApp(from: ["café"], to: ["cafe\u{301}", "ก"]) == "ก")
+}
+
 @Test @MainActor func settingsSearchPrefersAnExactTitleOverAnEarlierKeyword() {
   for language in [AppLanguage.english, .thai] {
     let restore = overrideSettingsAppearance(language, mode: .apple)
