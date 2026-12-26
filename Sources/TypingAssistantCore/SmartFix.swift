@@ -120,7 +120,7 @@ public struct LayoutExceptions: Sendable {
   )
   private static let keyPress = try! NSRegularExpression(
     pattern:
-      #"(?i)^df[\p{Zs}\t]+(?:enter|return|space|tab|escape|esc|shift|ctrl|cmd|delete|backspace|ปุ่ม)"#
+      #"(?i)df[\p{Zs}\t]+(?:enter|return|space|tab|escape|esc|shift|ctrl|cmd|delete|backspace|ปุ่ม)"#
   )
 
   private static func isEmoji(_ character: Character) -> Bool {
@@ -155,10 +155,8 @@ public struct LayoutExceptions: Sendable {
     return parts
   }
 
-  private static func namesKey(in text: String, range: NSRange) -> Bool {
-    guard let match = keyPress.firstMatch(in: text, range: range),
-      let end = Range(match.range, in: text)?.upperBound
-    else { return false }
+  private static func hasKeyBoundary(in text: String, after range: NSRange) -> Bool {
+    guard let end = Range(range, in: text)?.upperBound else { return false }
     for next in text[end...] {
       if next.isWhitespace || isWordSeparator(next) { return true }
       if !terminalPunctuation.contains(next) && !openingPunctuation.values.contains(next) {
@@ -254,14 +252,24 @@ public struct LayoutExceptions: Sendable {
       protected.insert(integersIn: match.range.location..<NSMaxRange(match.range))
     }
 
+    // Bridge the selection to Foundation only once for key names, and only if we encounter df.
+    lazy var keyPressStarts: Set<Int> = {
+      var starts = Set<Int>()
+      Self.keyPress.enumerateMatches(in: text, range: all) { match, _, _ in
+        if let match, Self.hasKeyBoundary(in: text, after: match.range) {
+          starts.insert(match.range.location)
+        }
+      }
+      return starts
+    }()
+
     func protectWord(_ word: String, in range: NSRange) -> Bool {
       guard matches(word, canClose: wrappers[NSMaxRange(range)] != nil) else { return false }
       if word.hasSuffix("df"), word.dropLast(2).allSatisfy({ Self.openingPunctuation[$0] != nil }),
         word == "df" || !words.contains(word)
       {
         let start = NSMaxRange(range) - 2
-        let following = NSRange(location: start, length: string.length - start)
-        if Self.namesKey(in: text, range: following) {
+        if keyPressStarts.contains(start) {
           punctuation.insert(integersIn: range.location..<start)
           return false
         }
