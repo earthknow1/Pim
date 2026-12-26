@@ -80,7 +80,8 @@ public struct ConversionSpan: Equatable, Sendable {
   /// UTF-16 unit, so ranges stay valid. Curly double quotes stay: `"` alone does not tell a
   /// real quotation from a mistyped key.
   static func typedQuotes(_ text: String) -> String {
-    text.replacing("‘", with: "'").replacing("’", with: "'")
+    guard text.unicodeScalars.contains(where: { $0 == "‘" || $0 == "’" }) else { return text }
+    return text.replacing("‘", with: "'").replacing("’", with: "'")
   }
 }
 
