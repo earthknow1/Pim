@@ -358,18 +358,20 @@ private struct GlossaryProjection {
 
 private struct GlossaryTermMatcher {
   let text: String
-  let candidates: [Character: [String]]
+  let words: [String: String]
+  let lengthsByInitial: [Character: [Int]]
   let blocked: IndexSet
   let boundaries: Set<String.Index>
   private var numberEnds = [String.Index: String.Index]()
 
   init(text: String, words: [String: String], allowNumbers: Bool = false) {
     self.text = text
-    var candidates: [Character: [String]] = [:]
-    for word in words.keys.sorted(by: { $0.count > $1.count }) {
-      if let first = word.first { candidates[first, default: []].append(word) }
+    self.words = words
+    var lengths: [Character: Set<Int>] = [:]
+    for word in words.keys {
+      if let first = word.first { lengths[first, default: []].insert(word.count) }
     }
-    self.candidates = candidates
+    lengthsByInitial = lengths.mapValues { $0.sorted() }
     var blocked = IndexSet()
     let input = text as NSString
     for range in TranslationRules.protectedRanges(in: text) {
@@ -416,16 +418,24 @@ private struct GlossaryTermMatcher {
   }
 
   func matches(at start: String.Index) -> [(Range<String.Index>, String)] {
-    guard let options = candidates[text[start]], boundary(start) else { return [] }
+    guard let lengths = lengthsByInitial[text[start]], boundary(start) else { return [] }
     var matches: [(Range<String.Index>, String)] = []
-    for word in options where text[start...].hasPrefix(word) {
-      let end = text.index(start, offsetBy: word.count)
+    // Probe once per distinct Character count, walking the text forward only once.
+    var end = start
+    var previous = 0
+    for length in lengths {
+      guard text.formIndex(&end, offsetBy: length - previous, limitedBy: text.endIndex) else {
+        break
+      }
+      previous = length
       guard ends(at: end),
+        let index = words.index(forKey: String(text[start..<end])),
         !blocked.intersects(integersIn: start.utf16Offset(in: text)..<end.utf16Offset(in: text))
       else { continue }
-      matches.append((start..<end, word))
+      matches.append((start..<end, words[index].key))
     }
-    return matches
+    // Both greedy matching and the fallback need the longest valid spelling first.
+    return matches.reversed()
   }
 
   func greedyRanges() -> [(Range<String.Index>, String)] {
