@@ -22,7 +22,9 @@ import AppKit
     checkKeyboard: @MainActor () -> Bool = { true },
     mayBegin: @MainActor (NSRange) -> Bool = { _ in true }, post: @MainActor (CGEvent) -> Bool
   ) async -> WriteResult {
-    let isAnswer = !forDictation && caret == .endOfResult && snapshot.layoutWrite == nil
+    let isAnswer =
+      !forDictation && caret == .endOfResult && snapshot.layoutWrite == nil
+      && !snapshot.bringsBackText
     let text = isAnswer ? withoutLeadingBreak(text) : text
     let accepts =
       forDictation
@@ -225,9 +227,21 @@ import AppKit
           from: before, until: .now.advanced(by: .milliseconds(500)), context: { field.context })
       else { return .sourceChanged }
       guard after != before else { return await abort() }
-      guard (write.range.location..<selection.location).contains(after.selection.location),
+      guard after.selection.location < selection.location,
         NSMaxRange(after.selection) == NSMaxRange(write.range)
       else { return .sourceChanged }
+      if after.selection.location < write.range.location {
+        // A mark at the start of a word takes the line break or space in front of it along.
+        let extra = NSRange(
+          location: after.selection.location,
+          length: write.range.location - after.selection.location)
+        let text = field.read(extra, in: origin) { evidence.confirm($0 == after) }
+        if let text, text.allSatisfy(\.isWhitespace) {
+          temporary = .arrows(after)
+          _ = await abort()
+        }
+        return .sourceChanged
+      }
       selection = after.selection
       temporary = .arrows(after)
       guard step == .posted, !Task.isCancelled else { return await abort() }

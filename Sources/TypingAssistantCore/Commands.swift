@@ -117,6 +117,8 @@ public struct TextSnapshot: Sendable {
   var autoWindow: AutoWindow?
   var layoutWrite: LayoutWrite?
   var isAutoCorrection: Bool { autoWindow != nil }
+  /// Undo and Redo bring back a text that was there. It is no answer of a model.
+  var bringsBackText = false
 
   func allowsParagraphStart(_ current: @autoclosure () -> Int?) -> Bool {
     guard let autoWindow else { return true }
@@ -181,6 +183,11 @@ public struct TextSnapshot: Sendable {
   private var interrupted = false
   var moved: Bool { interrupted || pendingExpansion != nil }
 
+  /// The field selected more than Pim asked for. Nothing may be written over that, but the caret
+  /// still has to go back.
+  private var grown: TextContext?
+  var mayRestore: Bool { !moved || grown == current }
+
   var unverifiedSelection: NSRange? { pendingExpansion == nil ? nil : current.selection }
 
   init(_ context: TextContext) { current = context }
@@ -191,6 +198,12 @@ public struct TextSnapshot: Sendable {
     pendingExpansion = nil
     current = context
     step = .settled
+  }
+
+  /// The notice of the place where the caret stands now can come after this request.
+  func requestCaret(_ selection: NSRange, from context: TextContext) {
+    if !moved { current = context }
+    step = .select(selection)
   }
 
   var began = false
@@ -214,8 +227,11 @@ public struct TextSnapshot: Sendable {
   func observe(_ context: TextContext) -> Change {
     // AX can deliver Selection and value callbacks for the same arrow step.
     if context == current {
-      if case .settled = step { return .requested }
-      return .unchanged
+      return switch step {
+      case .settled: .requested
+      case .extend(let from, _) where context.selection != from: .requested
+      default: .unchanged
+      }
     }
     defer { current = context }
     if context.origin == current.origin, case .select(let target, true) = step,
@@ -228,18 +244,33 @@ public struct TextSnapshot: Sendable {
       return .requested
     }
     guard context.origin == current.origin, accepts(context.selection) else {
+      let isGrown = context.origin == current.origin && grows(context.selection)
+      grown = isGrown ? context : nil
       step = nil
       pendingExpansion = nil
       interrupted = true
-      return .external
+      return isGrown ? .requested : .external
     }
     if case .write(let result, _) = step, context.selection == result {
       // A field can select the written result before collapsing to its end.
       step = .select(result.endCaret)
+    } else if case .extend(_, let target) = step, context.selection != target {
+      // The notice of one arrow can come after the next one went out.
     } else {
       step = .settled
     }
     return .requested
+  }
+
+  private func grows(_ selection: NSRange) -> Bool {
+    switch step {
+    case .select(let target, _):
+      target.length > 0 && selection.location == target.location
+        && selection.length > target.length
+    case .extend(_, let target):
+      NSMaxRange(selection) == NSMaxRange(target) && selection.location < target.location
+    default: false
+    }
   }
 
   private func accepts(_ selection: NSRange) -> Bool {
@@ -639,7 +670,7 @@ extension TextAccess {
       if case .bestEffort(let selection) = caret, after.selection != selection,
         after.selection == end || after.selection == range
       {
-        restore?.step = .select(selection)
+        restore?.requestCaret(selection, from: after)
         if select(selection, from: after) {
           restoringFrom = after.selection
           return .restoringCaret(verified)
@@ -995,7 +1026,16 @@ extension TextAccess {
     guard let context = typingContext(), context.origin == origin,
       let next = capture?.following(context, ahead: ahead)
     else {
-      if !missedLayoutRead { contextChanged() }
+      if !hasSubmittedLayout, let restoreSelection, restoreSelection.began,
+        !restoreSelection.moved, field.context?.origin == origin
+      {
+        // Pim's own write moves the caret away from the Typing run. That ends the run and not the
+        // command, or Undo would leave the keyboard language behind.
+        endCapture()
+        candidate = nil
+      } else if !missedLayoutRead {
+        contextChanged()
+      }
       return
     }
     capture = next
@@ -1635,7 +1675,8 @@ extension TextAccess {
           context.selection, result: undo.after.range, restored: before.string.utf16.count))
       : .endOfResult
     let selection = RestoreSelection(context)
-    let source = TextSnapshot(context: context, range: undo.after.range, text: undo.after.text)
+    var source = TextSnapshot(context: context, range: undo.after.range, text: undo.after.text)
+    source.bringsBackText = true
     let evidence = ReplacementEvidence(
       hasPendingInput: { self.hasPendingInput() },
       commandIsCurrent: {

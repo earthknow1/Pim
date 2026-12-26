@@ -13,6 +13,8 @@ import TypingAssistantCore
     NSWorkspace.shared.frontmostApplication?.processIdentifier
   }
   var focusedElement: (pid_t) -> AXUIElement? = { FocusedElement.of(pid: $0) }
+  /// Asked while a person types.
+  var typingField: (pid_t) -> AXUIElement? = { FocusedElement.current(pid: $0) }
   var focusedWindow: (pid_t) -> AXUIElement? = { pid in
     let app = AXUIElementCreateApplication(pid)
     var value: CFTypeRef?
