@@ -1,8 +1,11 @@
 //! Stable C ABI. Inputs are borrowed only for the call; returned text is owned by Rust.
 use crate::layout::{self, DetectionOptions, Engine, Layout, Mapping, TextRange, Thresholds};
 use std::{
+    cell::RefCell,
     panic::{catch_unwind, AssertUnwindSafe},
-    ptr, slice, str,
+    ptr,
+    rc::Rc,
+    slice, str,
 };
 
 #[repr(C)]
@@ -29,7 +32,7 @@ impl Default for OwnedBytes {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct KeyMapping {
     pub source: u32,
     pub target: [u32; 8],
@@ -96,16 +99,53 @@ unsafe fn text<'a>(view: View) -> Option<&'a str> {
     str::from_utf8(unsafe { bytes(view)? }).ok()
 }
 
-unsafe fn mapping(data: *const KeyMapping, count: usize) -> Option<Mapping> {
+struct CachedMapping {
+    records: Box<[KeyMapping]>,
+    mapping: Rc<Mapping>,
+}
+
+thread_local! {
+    // Keep the two most recent keyboard directions. Only layout records are retained.
+    static MAPPINGS: RefCell<Vec<CachedMapping>> = const { RefCell::new(Vec::new()) };
+}
+
+unsafe fn mapping(data: *const KeyMapping, count: usize) -> Option<Rc<Mapping>> {
     if count == 0 {
-        return Some(Mapping::new());
+        return Some(Rc::default());
     }
     if data.is_null() || count > 1024 {
         return None;
     }
     // SAFETY: host guarantees `count` aligned, initialized KeyMapping records.
     let records = unsafe { slice::from_raw_parts(data, count) };
-    let mut result = Mapping::new();
+    MAPPINGS
+        .try_with(|cache| {
+            let mut cache = cache.borrow_mut();
+            // The host may reuse an address for a different layout between calls.
+            if let Some(i) = cache
+                .iter()
+                .position(|entry| entry.records.as_ref() == records)
+            {
+                cache.swap(0, i);
+                return Some(Rc::clone(&cache[0].mapping));
+            }
+            let mapping = build_mapping(records)?;
+            cache.truncate(1);
+            cache.insert(
+                0,
+                CachedMapping {
+                    records: records.into(),
+                    mapping: Rc::clone(&mapping),
+                },
+            );
+            Some(mapping)
+        })
+        // Thread-local storage may already be gone during thread teardown.
+        .unwrap_or_else(|_| build_mapping(records))
+}
+
+fn build_mapping(records: &[KeyMapping]) -> Option<Rc<Mapping>> {
+    let mut result = Mapping::with_capacity(records.len());
     for record in records {
         if record.length == 0 || record.length > 8 {
             return None;
@@ -116,7 +156,7 @@ unsafe fn mapping(data: *const KeyMapping, count: usize) -> Option<Mapping> {
             .collect();
         result.insert(char::from_u32(record.source)?, value?);
     }
-    Some(result)
+    Some(Rc::new(result))
 }
 
 fn owned(text: String) -> OwnedBytes {
