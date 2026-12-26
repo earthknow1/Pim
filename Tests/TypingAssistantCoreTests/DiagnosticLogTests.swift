@@ -355,6 +355,39 @@ private func recognitionError() -> NSError {
   #expect(exported.contains(String(decoding: expected, as: UTF8.self)))
 }
 
+@Test func diagnosticLogRevalidatesWholeFieldsOnConsecutiveEvents() async throws {
+  let folder = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let log = DiagnosticLog(directory: folder)
+  let now = try Date("2026-03-01T00:00:00Z", strategy: .iso8601)
+  let valid = DiagnosticEvent(
+    time: now, version: "1.2.3", build: "12", commit: String(repeating: "a", count: 40),
+    stage: .command, app: String(repeating: "b", count: 255), source: "th", target: "zh-Hans")
+  let invalid = DiagnosticEvent(
+    time: now, version: "1.2.3\n", build: "１２", commit: String(repeating: "a", count: 41),
+    stage: .command, app: String(repeating: "b", count: 256), source: "th\u{200B}",
+    target: "zh-Hansx")
+  let stripped = DiagnosticEvent(time: now, version: nil, build: nil, commit: nil, stage: .command)
+  let encoder = JSONEncoder()
+  encoder.dateEncodingStrategy = .iso8601
+  encoder.outputFormatting = [.sortedKeys]
+  func lines(_ events: [DiagnosticEvent]) throws -> Data {
+    try events.reduce(into: Data()) { data, event in
+      data.append(try encoder.encode(event))
+      data.append(10)
+    }
+  }
+  let file = folder.appendingPathComponent("events-2026-03-01.jsonl")
+  let events = [valid, invalid, valid]
+  let expected = try lines([valid, stripped, valid])
+  for event in events { try await log.append(event, now: now) }
+  #expect(try Data(contentsOf: file) == expected)
+  try lines(events).write(to: file)
+  let destination = folder.appendingPathComponent("export.jsonl")
+  try await log.export(to: destination, now: now)
+  #expect(try Data(contentsOf: destination) == expected)
+}
+
 @Test func diagnosticLogExportsOnlyOwnedFilesAndRetainedUTCDates() async throws {
   let fm = FileManager.default
   let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
