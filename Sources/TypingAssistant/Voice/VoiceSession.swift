@@ -175,11 +175,7 @@ enum VoiceSpeechError: String, Error, Sendable {
         return
       }
       if let text = cleaned(raw), !owned.text.utf16.elementsEqual(text.utf16) {
-        var common = 0
-        for (a, b) in zip(owned.text, text) {
-          guard a.utf16.elementsEqual(b.utf16) else { break }
-          common += a.utf16.count
-        }
+        let common = commonPrefixLength(owned.text, text)
         let range = NSRange(
           location: owned.range.location + common, length: owned.range.length - common)
         let suffix = TextSnapshot(
@@ -248,6 +244,23 @@ enum VoiceSpeechError: String, Error, Sendable {
       }
     case .silence: break
     }
+  }
+
+  private func commonPrefixLength(_ previous: String, _ text: String) -> Int {
+    // Most partials append exact bytes. A mark or joiner can still extend the last character.
+    var previous = previous
+    var text = text
+    let matches = previous.withUTF8 { prefix in text.withUTF8 { $0.starts(with: prefix) } }
+    if matches {
+      let end = text.utf8.index(text.startIndex, offsetBy: previous.utf8.count)
+      if String.Index(end, within: text) != nil { return previous.utf16.count }
+    }
+    var common = 0
+    for (a, b) in zip(previous, text) {
+      guard a.utf16.elementsEqual(b.utf16) else { break }
+      common += a.utf16.count
+    }
+    return common
   }
 
   // A quoted example or a real Thai verb is more important than dropping every hesitation.
