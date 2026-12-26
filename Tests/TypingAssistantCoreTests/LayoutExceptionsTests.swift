@@ -3,6 +3,23 @@ import Testing
 
 @testable import TypingAssistantCore
 
+@Test func plainExceptionsMatchOnlyWholeWords() {
+  let words: Set<String> = ["a0", "z9"]
+  for saved in [words, words.union([""]), words.union(["A0"]), ["a0", "\tz9\n"]] {
+    let exceptions = LayoutExceptions(words: saved)
+    #expect(exceptions.words == words)
+    #expect(exceptions.protectedRanges(in: "(A0) z9x") == IndexSet(integersIn: 0..<4))
+    #expect(exceptions.protectedRanges(in: "Z9") == IndexSet(integersIn: 0..<2))
+  }
+}
+
+@Test(arguments: ["8iy[", "wmp🙂8iy", "wmp\u{200B}8iy", "e\u{301}"])
+func oneSpecialSpellingAmongPlainExceptions(word: String) {
+  let exceptions = LayoutExceptions(words: LayoutExceptions.standard.union([word]))
+  let token = "(\(word))"
+  #expect(exceptions.protectedRanges(in: token) == IndexSet(integersIn: 0..<token.utf16.count))
+}
+
 @Test @MainActor func autoLoadsExceptionsOnlyForACandidate() {
   let (field, commands) = commandFixture("l;ylf")
   var loads = 0

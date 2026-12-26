@@ -27,6 +27,16 @@ public struct LayoutExceptions: Sendable {
   }
 
   public init(words: Set<String> = Self.standard) {
+    // Lowercase ASCII letters and digits need neither normalization nor separator indexes.
+    if words.allSatisfy({ word in
+      !word.isEmpty && word.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
+    }) {
+      self.words = words
+      punctuatedWords = [:]
+      compounds = []
+      return
+    }
+
     self.words = Set(words.map(Self.normalized).filter { !$0.isEmpty })
     var punctuated: [String: [String]] = [:]
     var compounds = Set<Compound>()
