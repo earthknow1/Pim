@@ -194,6 +194,20 @@ private func cell(_ text: String, _ x: CGFloat, _ y: CGFloat, width: CGFloat = 6
   }
 }
 
+@Test func screenshotRecognizesOnlyWholeValuesInTheLastCellOfATwoRowGrid() {
+  func reflow(_ text: String) -> String {
+    QuickInput.screenshotText([
+      cell("Item", 0, 44), cell("Tea", 0, 20), cell("Amount", 120, 44), cell(text, 120, 20),
+    ])
+  }
+  for value in ["-๑๒.๕%", "+฿ ๙.๗๕", "๑๒ บาท", "512 GB", "25kg"] {
+    #expect(reflow(value) == "Item\tAmount\nTea\t\(value)")
+  }
+  for label in ["Plan 12", "512 GB extra", "12 seats"] {
+    #expect(reflow(label) == "Item\nTea\nAmount\n\(label)")
+  }
+}
+
 @Test func screenshotHeaderOnlyJoinsVersionLinesByColumn() {
   let header = [
     cell("Benchmarks", 0, 44), cell("CloudModel", 120, 58),
