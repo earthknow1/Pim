@@ -56,6 +56,44 @@ func helperStartsOnlyWithPimsSignature(identifier: String, runtime: Bool, starts
   #expect((process.terminationReason == .exit) == starts)
 }
 
+/// An ad hoc signature belongs to no team, whatever it is called.
+@Test(.enabled(if: launchRequirementsApply)) func helperWithoutPimsTeamDoesNotStart() throws {
+  guard #available(macOS 14.4, *) else { return }
+  let copy = try signedCopy(identifier: BundledHelper.ocr.identifier, runtime: true)
+  defer { try? FileManager.default.removeItem(at: copy) }
+  let process = Process()
+  process.executableURL = copy
+  process.standardInput = FileHandle.nullDevice
+  process.standardOutput = FileHandle.nullDevice
+  process.standardError = FileHandle.nullDevice
+  process.launchRequirement = try BundledHelper.ocr.requirement(team: "ABCDE12345")
+  try process.run()
+  process.waitUntilExit()
+  #expect(process.terminationReason == .uncaughtSignal)
+}
+
+/// The other tests hand over a team. The app itself must always use its own.
+@Test func theAppChecksEveryHelperForItsOwnTeam() throws {
+  let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent().appending(path: "Sources")
+  let files = try #require(
+    FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+  var starts = 0
+  for case let file as URL in files where file.pathExtension == "swift" {
+    let text = try String(contentsOf: file, encoding: .utf8)
+    if file.lastPathComponent == "BundledHelper.swift" {
+      #expect(text.contains("func run(_ process: Process, team: String? = Self.team) throws {"))
+      #expect(text.contains("process.launchRequirement = try requirement(team: team)"))
+      #expect(text.contains("try check(url, team: team)"))
+      #expect(text.contains("if let team { TeamIdentifier(team) }"))
+    } else {
+      starts += text.matches(of: /BundledHelper\.\w+\.run\(\w+\)/).count
+      #expect(text.firstMatch(of: /BundledHelper\.\w+\.run\([^)]*team:/) == nil, "\(file.path)")
+    }
+  }
+  #expect(starts == 4)
+}
+
 @Test(arguments: signatures)
 func helperFileIsCheckedWhereTheKernelCannot(identifier: String, runtime: Bool, starts: Bool) throws
 {
@@ -63,7 +101,6 @@ func helperFileIsCheckedWhereTheKernelCannot(identifier: String, runtime: Bool, 
   defer { try? FileManager.default.removeItem(at: copy) }
   if starts {
     try BundledHelper.ocr.check(copy, team: nil)
-    // An ad hoc signature belongs to no team, whatever it is called.
     #expect(throws: BundledHelper.Mismatch.self) {
       try BundledHelper.ocr.check(copy, team: "ABCDE12345")
     }
