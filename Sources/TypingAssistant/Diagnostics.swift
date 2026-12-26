@@ -87,15 +87,21 @@ struct DiagnosticEvent: Codable, Sendable {
     (LocalModel.allModels + LocalModel.retired).map(\.id) + VoiceEngine.allCases.map(\.rawValue)
       + ["Apple Translation", AppleTranslator.fastModel, "Apple Foundation Models"])
 
+  fileprivate struct Patterns {
+    let version = /[0-9]+\.[0-9]+\.[0-9]+/
+    let build = /[0-9]+/
+    let commit = /[a-f0-9]{7,40}(-dirty\.[a-f0-9]{7})?/
+    let app = /[A-Za-z0-9.-]{1,255}/
+    let language = /[a-z]{2,3}|zh-Hans|zh-Hant/
+  }
+
   // Decoding a daily file strips unknown keys, but its string values still need validation.
-  fileprivate var sanitized: Self {
+  fileprivate func sanitized(using patterns: Patterns) -> Self {
     var copy = self
-    if let version, version.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) == nil { copy.version = nil }
-    if let build, build.wholeMatch(of: /[0-9]+/) == nil { copy.build = nil }
-    if let commit, commit.wholeMatch(of: /[a-f0-9]{7,40}(-dirty\.[a-f0-9]{7})?/) == nil {
-      copy.commit = nil
-    }
-    if let app, app.wholeMatch(of: /[A-Za-z0-9.-]{1,255}/) == nil { copy.app = nil }
+    if let version, version.wholeMatch(of: patterns.version) == nil { copy.version = nil }
+    if let build, build.wholeMatch(of: patterns.build) == nil { copy.build = nil }
+    if let commit, commit.wholeMatch(of: patterns.commit) == nil { copy.commit = nil }
+    if let app, app.wholeMatch(of: patterns.app) == nil { copy.app = nil }
     if let action, action != "auto", action != "voice", ShortcutAction(rawValue: action) == nil {
       copy.action = nil
     }
@@ -110,7 +116,7 @@ struct DiagnosticEvent: Codable, Sendable {
     }
     if let model, !Self.models.contains(model) { copy.model = nil }
     for key in [\Self.source, \Self.target] {
-      if let code = self[keyPath: key], code.wholeMatch(of: /[a-z]{2,3}|zh-Hans|zh-Hant/) == nil {
+      if let code = self[keyPath: key], code.wholeMatch(of: patterns.language) == nil {
         copy[keyPath: key] = nil
       }
     }
@@ -340,6 +346,8 @@ actor DiagnosticLog {
   private nonisolated let pending = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private nonisolated let generation = OSAllocatedUnfairLock(initialState: 0)
   private var cleanedDay: String?
+  // Regex is not Sendable. Compile once per log and reuse only on this actor.
+  private lazy var patterns = DiagnosticEvent.Patterns()
   private let logger = Logger(subsystem: "dev.earthknow.TypingAssistant", category: "diagnostics")
   private let encoder: JSONEncoder = {
     let encoder = JSONEncoder()
@@ -474,7 +482,7 @@ actor DiagnosticLog {
     guard parent >= 0 else { throw CocoaError(.fileWriteUnknown) }
     defer { close(parent) }
     let name = "events-\(eventDay).jsonl"
-    var line = try encoder.encode(event.sanitized)
+    var line = try encoder.encode(event.sanitized(using: patterns))
     line.append(10)
     let fd = openat(parent, name, O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK, 0o600)
     guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -516,7 +524,7 @@ actor DiagnosticLog {
         guard let event = try? decoder.decode(DiagnosticEvent.self, from: Data(line)),
           days.contains(day(event.time))
         else { continue }
-        output.append(try encoder.encode(event.sanitized))
+        output.append(try encoder.encode(event.sanitized(using: patterns)))
         output.append(10)
       }
     }
