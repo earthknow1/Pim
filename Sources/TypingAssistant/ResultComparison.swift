@@ -276,10 +276,41 @@ private struct RewriteChanges: Sendable {
   ) {
     var deletions = IndexSet()
     var additions = IndexSet()
-    for change in after.difference(from: before) {
-      switch change {
-      case .remove(let offset, _, _): deletions.insert(offset)
-      case .insert(let offset, _, _): additions.insert(offset)
+    func recordChanges<Token: Equatable>(_ old: [Token], _ new: [Token]) {
+      for change in new.difference(from: old) {
+        switch change {
+        case .remove(let offset, _, _): deletions.insert(offset)
+        case .insert(let offset, _, _): additions.insert(offset)
+        }
+      }
+    }
+
+    // For a few scattered replacements the direct diff costs less than hashing every token.
+    let directLimit = 8
+    var mismatches = abs(before.count - after.count)
+    for i in 0..<min(before.count, after.count) {
+      if mismatches > directLimit { break }
+      if before[i] != after[i] { mismatches += 1 }
+    }
+    if mismatches <= directLimit {
+      recordChanges(before, after)
+    } else {
+      // Intern equal strings together so the quadratic diff only compares integers.
+      var ids: [String: Int] = [:]
+      func id(_ token: String) -> Int {
+        if let existing = ids[token] { return existing }
+        let next = ids.count
+        ids[token] = next
+        return next
+      }
+      let oldIDs = before.map(id)
+      let oldIDCount = ids.count
+      let newIDs = after.map(id)
+      if newIDs.contains(where: { $0 < oldIDCount }) {
+        recordChanges(oldIDs, newIDs)
+      } else {
+        deletions = IndexSet(integersIn: before.indices)
+        additions = IndexSet(integersIn: after.indices)
       }
     }
     var i = 0

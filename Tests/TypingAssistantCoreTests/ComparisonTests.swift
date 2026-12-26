@@ -48,6 +48,38 @@ import Testing
   #expect(large.content.string.contains("สวัสดี"))
 }
 
+@Test @MainActor func rewriteKeepsAnswerSpellingAndExactHighlightRanges() {
+  func check(
+    _ original: String, _ answer: String, display: String, removed: [String], added: [String]
+  ) {
+    let result = ResultComparison(
+      action: .rewrite, original: original, answer: answer, mode: .always)
+    let content = result.content
+    #expect(content.string.utf8.elementsEqual(display.utf8))
+    func ranges(_ key: NSAttributedString.Key) -> [NSRange] {
+      var marks: [NSRange] = []
+      content.enumerateAttribute(key, in: NSRange(location: 0, length: content.length)) {
+        value, range, _ in
+        if value != nil { marks.append(range) }
+      }
+      return marks
+    }
+    let text = display as NSString
+    #expect(ranges(.strikethroughStyle) == removed.map { text.range(of: $0) })
+    #expect(ranges(.underlineStyle) == added.map { text.range(of: $0) })
+  }
+
+  let old = "Old\nstatus\nfor\nthe\nteam"
+  let new = "New update from our group"
+  check(old, new, display: old + " " + new, removed: [old], added: [new])
+
+  // Canonically equal words have different UTF-16 lengths in the two versions.
+  check(
+    old + "\ncafé 👩🏽‍💻 red café end", new + " cafe\u{301} 👩🏽‍💻 blue cafe\u{301} done",
+    display: old + "\n " + new + " cafe\u{301} 👩🏽‍💻 red blue cafe\u{301} end done",
+    removed: [old + "\n", "red", "end"], added: [new + " ", "blue", "done"])
+}
+
 @Test @MainActor func settingsControlOriginalAndChangesSeparatelyForQuickActions() async throws {
   let restore = preserveDefaults(["comparison.translation", "comparison.rewrite"])
   defer { restore() }
