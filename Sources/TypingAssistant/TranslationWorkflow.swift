@@ -125,21 +125,21 @@ enum TranslationReview {
     // A Thai name in an English instruction does not change its direction.
     let destination = target ?? (try? TranslationPair(text: source))?.target
     let thaiSource = destination == .english
+    let sourceCues = cueCounter(thai: thaiSource)
+    let answerCues = cueCounter(thai: !thaiSource)
     return losesCue(
       source: TranslationRules.translationProse(in: source),
       answer: TranslationRules.translationProse(in: answer)
     ) {
-      let input = cues(in: $0, thai: thaiSource)
-      let output = cues(in: $1, thai: !thaiSource)
-      return input.losesCues(in: output, compareVerification: thaiSource)
+      sourceCues($0).losesCues(in: answerCues($1), compareVerification: thaiSource)
     }
   }
 
   static func losesRewriteCue(source: String, answer: String, language: TranslationLanguage) -> Bool
   {
-    losesCue(source: source, answer: answer) {
-      let thai = language == .thai
-      return cues(in: $0, thai: thai).losesCues(in: cues(in: $1, thai: thai))
+    let cues = cueCounter(thai: language == .thai)
+    return losesCue(source: source, answer: answer) {
+      cues($0).losesCues(in: cues($1))
     }
   }
 
@@ -181,25 +181,34 @@ enum TranslationReview {
     }
   }
 
-  private static func cues(in text: String, thai: Bool) -> Cues {
+  // Reuse one set of regexes per language across the lines and the whole text of this review.
+  private static func cueCounter(thai: Bool) -> (String) -> Cues {
     if thai {
-      return Cues(
-        negations: text.matches(of: /ไม่|อย่า(?!ง)|ห้าม|งดส่ง/).count,
-        waits: text.matches(
-          of: /(?:กรุณา|โปรด|ต้อง|ให้|ขอให้|ช่วย|^|[\s\p{P}])รอ(?:ให้|การ|ผม|ฉัน|เรา|คุณ|ทาง|ลูกค้า|ผล|ยืนยัน)/
-        ).count,
-        verification: contains("จนกว่า", before: "ตรวจ", in: text, breakingAt: \.isNewline)
-          || contains("ตรวจ", before: "เสร็จ", in: text) { ".!?\n".contains($0) },
-        conditions: text.matches(of: /หาก|ถ้า|เว้นแต่|ก็ต่อเมื่อ/).count)
+      let negations = /ไม่|อย่า(?!ง)|ห้าม|งดส่ง/
+      let waits =
+        /(?:กรุณา|โปรด|ต้อง|ให้|ขอให้|ช่วย|^|[\s\p{P}])รอ(?:ให้|การ|ผม|ฉัน|เรา|คุณ|ทาง|ลูกค้า|ผล|ยืนยัน)/
+      let conditions = /หาก|ถ้า|เว้นแต่|ก็ต่อเมื่อ/
+      return { text in
+        Cues(
+          negations: text.matches(of: negations).count,
+          waits: text.matches(of: waits).count,
+          verification: contains("จนกว่า", before: "ตรวจ", in: text, breakingAt: \.isNewline)
+            || contains("ตรวจ", before: "เสร็จ", in: text) { ".!?\n".contains($0) },
+          conditions: text.matches(of: conditions).count)
+      }
     }
-    let english = text.lowercased()
-    return Cues(
-      negations: english.matches(
-        of: /\b(?:no|not|never|cannot|without|avoid|unable|prohibited)\b|n['’]t\b/
-      ).count,
-      waits: english.matches(of: /\b(?:wait|await|hold off|hold on)\b/).count,
-      verification: english.contains(/\b(?:check|review|verif|inspect|proofread)\w*\b/),
-      conditions: english.matches(of: /\b(?:if|unless|provided that|only when)\b/).count)
+    let negations = /\b(?:no|not|never|cannot|without|avoid|unable|prohibited)\b|n['’]t\b/
+    let waits = /\b(?:wait|await|hold off|hold on)\b/
+    let verification = /\b(?:check|review|verif|inspect|proofread)\w*\b/
+    let conditions = /\b(?:if|unless|provided that|only when)\b/
+    return { text in
+      let english = text.lowercased()
+      return Cues(
+        negations: english.matches(of: negations).count,
+        waits: english.matches(of: waits).count,
+        verification: english.contains(verification),
+        conditions: english.matches(of: conditions).count)
+    }
   }
 }
 
