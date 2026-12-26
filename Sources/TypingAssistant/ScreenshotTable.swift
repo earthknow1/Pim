@@ -15,6 +15,18 @@ enum ScreenshotTable {
     let ordered = lines.sorted { $0.box.midY > $1.box.midY }
     let rows = bands(ordered)
     guard let first = rows.first, rows.count >= 2 else { return nil }
+
+    // Reuse the patterns across cells. Only rectangular grids need prices and units.
+    let value = /[+-]?\d+(?:[.,:]\d+)*%?/
+    lazy var price = /[+-]?[$€£¥฿] ?\d\S*/
+    lazy var amount = /[+-]?\d+(?:[.,:]\d+)* ?(?:[$€£¥฿]|[A-Z]{2,3}|[a-z]{2,3}|\p{Thai}{1,8})/
+    func isValue(_ line: Line) -> Bool {
+      line.text.wholeMatch(of: value) != nil
+    }
+    func isQuantity(_ line: Line) -> Bool {
+      line.text.wholeMatch(of: price) != nil || line.text.wholeMatch(of: amount) != nil
+    }
+
     // Plain rectangular grids must agree on the columns in every row. Avoid
     // interleaving two unrelated columns of wrapped article text.
     if first.count >= 2,
@@ -118,17 +130,6 @@ enum ScreenshotTable {
 
   private static func nearest(_ positions: [CGFloat], _ point: CGFloat) -> Int {
     positions.indices.min { abs(positions[$0] - point) < abs(positions[$1] - point) }!
-  }
-
-  private static func isValue(_ line: Line) -> Bool {
-    line.text.wholeMatch(of: /[+-]?\d+(?:[.,:]\d+)*%?/) != nil
-  }
-
-  /// A price or an amount with a short unit.
-  private static func isQuantity(_ line: Line) -> Bool {
-    let price = /[+-]?[$€£¥฿] ?\d\S*/
-    let amount = /[+-]?\d+(?:[.,:]\d+)* ?(?:[$€£¥฿]|[A-Z]{2,3}|[a-z]{2,3}|\p{Thai}{1,8})/
-    return line.text.wholeMatch(of: price) != nil || line.text.wholeMatch(of: amount) != nil
   }
 
   private static func render(_ rows: [[String]]) -> String {
