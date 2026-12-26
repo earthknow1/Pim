@@ -971,6 +971,7 @@ import TypingAssistantCore
       action == .undo || (action == .layout && (commands.canRepeatLayout || previous != nil))
     let selectionRevision = mayRestore ? commands.undoSelectionRevision : nil
     let revision = layoutInputRevision
+    let inputAtStart = inputRevision
     if !waitsForWrite { cancelOperation() }
     let isAI = action?.isAI == true
     let floatingRevision: UUID? =
@@ -991,6 +992,11 @@ import TypingAssistantCore
       }
       await prepareTarget()
       guard !Task.isCancelled else { return }
+      // Input cancels the command behind this one, which may not have passed that on yet.
+      guard inputAtStart == inputRevision else {
+        trace.end(.cancelled)
+        return
+      }
       if case .floating(_, let isCurrent) = invocation, !isCurrent() {
         trace.finish(.stale)
         return

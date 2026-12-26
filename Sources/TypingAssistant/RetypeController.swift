@@ -10,6 +10,8 @@ import TypingAssistantCore
   private let convert: @MainActor (String, KeyboardLayout) -> String?
   private var run = TypingRun()
   private(set) var runPID: pid_t?
+  /// The field that had the focus at the first letter of the run, if the app says so.
+  private var runField: AXUIElement?
 
   init(
     enabled: @escaping @MainActor () -> Bool,
@@ -29,13 +31,14 @@ import TypingAssistantCore
   /// What was typed up to the Insertion point, or nothing if that is only space.
   var typedText: String { run.text.allSatisfy(\.isWhitespace) ? "" : run.text }
 
-  /// Runs off the tap callback via async dispatch, so it reads nothing from the target app.
+  /// Runs off the tap callback via async dispatch, so it asks the target app only once in a run.
   func typed(_ text: String, layout: KeyboardLayout) {
     guard enabled(), let pid = environment.externalPID() else {
       invalidate()
       return
     }
     if runPID != pid { run.clear() }
+    if run.text.isEmpty { runField = environment.typingField(pid) }
     runPID = pid
     run.append(text, layout: layout)
   }
@@ -43,6 +46,7 @@ import TypingAssistantCore
   func invalidate() {
     run.clear()
     runPID = nil
+    runField = nil
   }
 
   func perform(
@@ -75,7 +79,7 @@ import TypingAssistantCore
     guard let eventSource = CGEventSource(stateID: .privateState) else { return .failed }
     // A tap event may be waiting for main while mayBegin checks focus and Copy.
     guard mayBegin(), run.text == source, runPID == pid,
-      environment.frontmostPID() == pid, canContinue(in: pid)
+      environment.frontmostPID() == pid, isInField(of: pid), canContinue(in: pid)
     else { return .stale }
     invalidate()
     for _ in 0..<source.count {
@@ -93,6 +97,12 @@ import TypingAssistantCore
   func isCurrentApp(_ pid: pid_t) -> Bool {
     // After the first Backspace a floating panel alone must not split this PID-directed edit.
     enabled() && environment.frontAppPID() == pid && !environment.secureInputEnabled()
+  }
+
+  /// An app can move the focus by itself, and Backspace would delete in the other field.
+  private func isInField(of pid: pid_t) -> Bool {
+    guard let runField else { return true }
+    return environment.typingField(pid).map { CFEqual($0, runField) } ?? false
   }
 
   private func canContinue(in pid: pid_t) -> Bool {

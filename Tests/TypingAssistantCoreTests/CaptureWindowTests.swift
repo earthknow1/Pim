@@ -92,12 +92,12 @@ private func document(
 }
 
 /// What Pim hands to VoiceOver instead of saying it.
-@MainActor private final class Posted {
+@MainActor final class Posted {
   private(set) var texts: [String] = []
   func add(_ text: String) { texts.append(text) }
 }
 
-@MainActor private final class Desk {
+@MainActor final class Desk {
   let input = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
   let room = SpokenRoom()
   let board = NSPasteboard.withUniqueName()
@@ -120,10 +120,13 @@ private func document(
   private(set) var changes = 0
   private(set) var events: [DiagnosticEvent] = []
 
-  init(voiceOver: Bool = true) throws {
+  init(
+    voiceOver: Bool = true,
+    recognize: @escaping @Sendable (CGImage) async throws -> String = { _ in "Quarterly report" }
+  ) throws {
     _ = NSApplication.shared
     room.voiceOverIsOn = voiceOver
-    copy = CaptureText(pasteboard: board, recognize: { _ in "Quarterly report" })
+    copy = CaptureText(pasteboard: board, recognize: recognize)
     delegate = AppDelegate(
       input: input, captureText: copy,
       messages: MessageLog(announce: { [posted] text, _ in posted.add(text) }),
