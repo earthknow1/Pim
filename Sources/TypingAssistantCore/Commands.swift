@@ -1226,9 +1226,11 @@ extension TextAccess {
   }
 
   /// Automatic detection over the text before the Insertion point, read from the field now.
+  /// Load exceptions only when the detector finds a candidate to check.
   /// `acceptDetection()` performs the Replacement.
   public func detect(
-    _ mode: DetectionMode, autoConvertsOnSpace: Bool = true, exceptions: LayoutExceptions = .init()
+    _ mode: DetectionMode, autoConvertsOnSpace: Bool = true,
+    exceptions: @autoclosure () -> LayoutExceptions = .init()
   ) -> LayoutCandidate? {
     candidate = nil
     guard let capture, let layout = capture.run.layout, canAutoCorrect,
@@ -1243,7 +1245,7 @@ extension TextAccess {
       found.layout == layout,
       !field.isTerminal || Command.countableInTerminal(found.source)
     else { return nil }
-    let protection = exceptions.protection(in: window.snapshot.text)
+    let protection = exceptions().protection(in: window.snapshot.text)
     guard
       let found = eligibleCandidate(
         found, in: window.snapshot.text, protected: protection.ranges, mode: mode,
