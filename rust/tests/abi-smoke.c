@@ -7,7 +7,41 @@ static TAView view(const char *s) {
     return (TAView){ (const uint8_t *)s, strlen(s) };
 }
 
+static void check_conversion(const char *input, const TAKeyMapping *map, size_t count,
+                             const char *expected) {
+    TAResult result = ta_convert(view(input), map, count, 0);
+    assert(result.flags == (expected != NULL));
+    if (expected) {
+        assert(result.text.length == strlen(expected));
+        assert(memcmp(result.text.data, expected, result.text.length) == 0);
+    }
+    ta_bytes_free(result.text);
+}
+
+static void check_mapping_updates(void) {
+    TAKeyMapping forward[] = {{'a', {0x0e01}, 1}, {'a', {0x0e02, 0x0e35}, 2}};
+    const TAKeyMapping reverse = {0x0e01, {'a'}, 1};
+    // Alternate directions, then reuse the same storage with a different count and contents.
+    for (int i = 0; i < 3; ++i) {
+        check_conversion("a", forward, 2, "ขี");
+        check_conversion("ก", &reverse, 1, "a");
+    }
+    check_conversion("a", forward, 1, "ก");
+    forward[1].target[1] = 0x0e32;
+    check_conversion("a", forward, 2, "ขา");
+    forward[1].target[1] = 0xd800;
+    check_conversion("a", forward, 2, NULL);
+    forward[1].length = 1;
+    check_conversion("a", forward, 2, "ข");
+    forward[1].source = 0x110000;
+    check_conversion("a", forward, 2, NULL);
+    forward[1].source = 'b';
+    check_conversion("ab", forward, 2, "กข");
+    check_conversion("a", NULL, 0, NULL);
+}
+
 int main(void) {
+    check_mapping_updates();
     const TAKeyMapping map[] = {
         {'l', {0x0e2a}, 1}, {';', {0x0e27}, 1}, {'y', {0x0e31}, 1},
         {'f', {0x0e14}, 1}, {'u', {0x0e35}, 1}, {' ', {' '}, 1},
