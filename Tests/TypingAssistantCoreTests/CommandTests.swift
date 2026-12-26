@@ -3686,7 +3686,41 @@ func autoClearsEditedResultUndoStatusAfterWrite(expire: Bool) async throws {
     storage.attribute(.attachment, at: 6, effectiveRange: nil) as? NSTextAttachment === attachment)
 }
 
+@Test func sourceAndReadbackCheckByteLengthsIncludingEmptyText() {
+  #expect(matchesSourceText("", expected: ""))
+  #expect(matchesReplacementText("", expected: ""))
+  #expect(!matchesSourceText("a", expected: "a\0"))
+  #expect(!matchesReplacementText("a", expected: "a\0"))
+}
+
+@Test func sourceAndReadbackCompareExactTextPastEmbeddedNulls() {
+  let prefix = String(repeating: "กิ 👨‍💻\0", count: 1_000)
+  let source = prefix + "e\u{0301}"
+  let copy = String(decoding: Array(source.utf8), as: UTF8.self)
+  #expect(matchesSourceText(copy, expected: source))
+  #expect(matchesReplacementText(copy, expected: source))
+
+  // The two acute accents are canonically equivalent and have the same byte length.
+  let changed = prefix + "e\u{0341}"
+  #expect(!matchesSourceText(changed, expected: source))
+  #expect(!matchesReplacementText(changed, expected: source))
+}
+
+@Test func sourceAndReadbackPreserveBridgedUTF16Comparisons() {
+  let units = Array(repeating: UInt16(0x0E01), count: 32) + [0xD800]
+  let bridged = NSString(characters: units, length: units.count) as String
+  let repaired = String(decoding: units, as: UTF16.self)
+  // Foundation may repair the unpaired surrogate when bridging.
+  let exact = bridged.utf16.elementsEqual(repaired.utf16)
+  #expect(matchesSourceText(bridged, expected: repaired) == exact)
+  #expect(matchesReplacementText(bridged, expected: repaired) == exact)
+  #expect(matchesSourceText(repaired, expected: bridged) == exact)
+  #expect(matchesReplacementText(repaired, expected: bridged) == exact)
+}
+
 @Test func replacementReadbackOnlyAllowsNBSPInPlaceOfASCIISpace() {
+  #expect(!matchesSourceText("ก\u{00A0}👨‍💻", expected: "ก 👨‍💻"))
+  #expect(matchesReplacementText("ก\u{00A0}👨‍💻\u{00A0}", expected: "ก 👨‍💻 "))
   #expect(!matchesReplacementText("a b c", expected: "a\u{00A0}b c"))
   #expect(matchesReplacementText("a\u{00A0}b c", expected: "a b c"))
   #expect(!matchesReplacementText("a b\u{00A0}c", expected: "a\u{00A0}b c"))

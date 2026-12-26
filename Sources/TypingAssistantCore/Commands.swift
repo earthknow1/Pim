@@ -371,12 +371,25 @@ public struct TextReadObserver {
 
 /// Source checks require the exact UTF-16 sequence, unlike Swift's canonical String equality.
 func matchesSourceText(_ actual: String, expected: String) -> Bool {
-  actual.utf16.elementsEqual(expected.utf16)
+  // Contiguous UTF-8 preserves the exact scalar sequence. Transcoding a foreign NSString
+  // could repair unpaired surrogates, so keep comparing its original UTF-16 units.
+  let match = actual.utf8.withContiguousStorageIfAvailable { lhs in
+    expected.utf8.withContiguousStorageIfAvailable { rhs in
+      guard lhs.count == rhs.count else { return false }
+      guard let a = lhs.baseAddress, let b = rhs.baseAddress else { return lhs.isEmpty }
+      return memcmp(a, b, lhs.count) == 0
+    }
+  }
+  return match.flatMap { $0 } ?? actual.utf16.elementsEqual(expected.utf16)
 }
 
 // Editors may publish an ASCII space as NBSP. Keep the actual read text for Undo.
 func matchesReplacementText(_ actual: String, expected: String) -> Bool {
-  actual.utf16.count == expected.utf16.count
+  // Each permitted space-to-NBSP substitution adds one UTF-8 byte.
+  if actual.isContiguousUTF8, expected.isContiguousUTF8, actual.utf8.count <= expected.utf8.count {
+    return matchesSourceText(actual, expected: expected)
+  }
+  return actual.utf16.count == expected.utf16.count
     && zip(actual.utf16, expected.utf16).allSatisfy {
       $0 == $1 || ($0 == 0x00A0 && $1 == 0x0020)
     }
