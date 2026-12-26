@@ -114,15 +114,15 @@ impl Engine {
         if english.is_empty() || thai.is_empty() || words.trim().is_empty() {
             return unavailable;
         }
+        let mut words: Vec<_> = words.lines().map(|s| s.trim().to_lowercase()).collect();
+        words.sort_unstable();
+        words.dedup();
         let Some(english) = CharacterModel::parse(english) else {
             return unavailable;
         };
         let Some(thai) = CharacterModel::parse(thai) else {
             return unavailable;
         };
-        let mut words: Vec<_> = words.lines().map(|s| s.trim().to_lowercase()).collect();
-        words.sort_unstable();
-        words.dedup();
         Self {
             english: Some(english),
             thai: Some(thai),
