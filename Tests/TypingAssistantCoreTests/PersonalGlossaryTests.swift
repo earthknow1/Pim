@@ -580,6 +580,21 @@ import Testing
     entries: entries + [GlossaryEntry("Pim")])
 }
 
+@Test @MainActor func personalGlossaryMatchesCanonicalSpellingsAcrossOverlappingTerms() throws {
+  let entries = ["Café", "Café Sales", "Café Sales Team", "Café Store", "Sales", "Team"]
+    .map { GlossaryEntry($0) }
+  let compound = "Cafe\u{301} Sales Team"
+  // The source takes the longest match. Validation can use either shorter prefix.
+  try PersonalGlossary.validateRewrite(
+    source: compound, output: "Café Sales Team", entries: entries)
+  for split in ["Café, Sales, Team", "Café Sales, Team"] {
+    try PersonalGlossary.validateRewrite(source: split, output: compound, entries: entries)
+    #expect(throws: CommandStatus.translationMismatch) {
+      try PersonalGlossary.validateRewrite(source: compound, output: split, entries: entries)
+    }
+  }
+}
+
 @Test @MainActor func personalGlossaryChecksManyMissingAndOverlappingTerms() throws {
   let groups = (0..<32).map { ["A\($0) B\($0)", "A\($0)", "B\($0)"] }
   let terms = groups.flatMap { $0 }
