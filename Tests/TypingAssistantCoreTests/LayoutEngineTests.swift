@@ -28,12 +28,8 @@ private func recordedRows() throws -> [RecordedRow?] {
       text: unescaped(fields[6]), layouts: layouts, activeLayout: try #require(layout(fields[1])),
       caret: Int(fields[2]), mode: fields[0] == "auto" ? .auto : .suggest, app: fields[3],
       field: fields[4])
-    let corrections = try stride(from: 10, to: fields.count, by: 7).map { at in
-      LayoutCorrection(
-        range: try #require(range(fields[at])), replacement: unescaped(fields[at + 6]),
-        typedIn: try #require(layout(fields[at + 1])),
-        confidence: try #require(Double(fields[at + 2])), isCertain: fields[at + 3] == "1",
-        reason: fields[at + 5], sentence: try #require(range(fields[at + 4])))
+    let corrections = try stride(from: 10, to: fields.count, by: 7).map {
+      try recordedCorrection(fields, at: $0)
     }
     return RecordedRow(
       question: question,
@@ -41,6 +37,17 @@ private func recordedRows() throws -> [RecordedRow?] {
         corrections: corrections, nextLayout: layout(fields[7]),
         sentence: try #require(range(fields[8])), activeSentence: range(fields[9])))
   }
+}
+
+private func recordedCorrection(_ fields: [String], at start: Int) throws -> LayoutCorrection {
+  let wordRange = try #require(range(fields[start]))
+  let typedIn = try #require(layout(fields[start + 1]))
+  let confidence = try #require(Double(fields[start + 2]))
+  let sentence = try #require(range(fields[start + 4]))
+  return LayoutCorrection(
+    range: wordRange, replacement: unescaped(fields[start + 6]), typedIn: typedIn,
+    confidence: confidence, isCertain: fields[start + 3] == "1", reason: fields[start + 5],
+    sentence: sentence)
 }
 
 private func layout(_ name: String) -> KeyboardLayout? {
