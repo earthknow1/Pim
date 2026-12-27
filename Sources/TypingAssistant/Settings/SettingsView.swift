@@ -345,6 +345,12 @@ struct SettingsView: View {
             .accessibilitySortPriority(3)
             .accessibilityIdentifier("row.detail")
         }
+        if item.id == .labsCorrections, model.pane == .labs {
+          ForEach(model.labs.recent) { entry in
+            Divider().padding(.vertical, SettingsStyle.detailGap)
+            RecentCorrectionRow(model: model, entry: entry)
+          }
+        }
         if item.id == .voiceMicrophone, let access = model.deniedVoiceAccess {
           Button(access.actionTitle) { access.open() }
             .controlSize(.small).accessibilityIdentifier("voice.permission")
@@ -410,7 +416,7 @@ struct SettingsView: View {
       voiceAssetControls
     case .voiceShortcut(let gesture):
       voiceShortcutControl(gesture, item: item)
-    case .labsStatus, .labsWebEditors, .labsCounts, .labsKeepsWords, .labsFile:
+    case .labsStatus, .labsWebEditors, .labsCorrections, .labsCounts, .labsKeepsWords, .labsFile:
       labsControl(item)
     case .caps:
       toggle(item, "capsNoDelay", model.caps, model.setCaps)

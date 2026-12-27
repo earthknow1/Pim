@@ -409,6 +409,11 @@ impl Engine {
             state: State::default(),
         })
     }
+    pub fn ends_in_prefix(&self, correction: &Correction) -> bool {
+        self.model
+            .ends_in_prefix(&correction.replacement, other(layout(correction.from)))
+    }
+
     /// The version of the data, which names the frozen engine it was taken from.
     pub fn label(&self) -> &str {
         &self.label

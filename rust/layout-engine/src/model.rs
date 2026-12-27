@@ -308,6 +308,27 @@ impl Model {
     pub fn english(&self, k: &str) -> f64 {
         self.en.w(k).max(self.en.w(&clean(k).to_ascii_lowercase()))
     }
+    pub fn ends_in_prefix(&self, replacement: &str, target: u8) -> bool {
+        let units = units(replacement);
+        let keys = self.physical(&units, target);
+        let lex = self.lex(target);
+        if target == E {
+            let english = keys.to_ascii_lowercase();
+            return !lex.has(&english) && lex.pre(&english);
+        }
+        if lex.has(&keys) {
+            return false;
+        }
+        if lex.pre(&keys) {
+            return true;
+        }
+        // A Thai run may end in an unfinished word after several complete ones.
+        breaker::split(&units).last().is_some_and(|&(start, end)| {
+            let tail = &keys[start..end];
+            start > 0 && !lex.has(tail) && lex.pre(tail)
+        })
+    }
+
     pub fn fit(&self, k: &str, l: u8) -> f64 {
         if k.is_empty() {
             0.

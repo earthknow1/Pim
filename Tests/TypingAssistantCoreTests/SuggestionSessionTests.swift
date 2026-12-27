@@ -109,14 +109,15 @@ import os
 
   // MARK: The answers
 
-  @Test func rightAndWrongAreOnlyCounted() async {
+  @Test func rightAppliesAndWrongLeavesTheTextAlone() async {
     let desk = PretendDesk()
     defer { desk.clear() }
     await desk.turnOn()
     await desk.typeWrongWord()
     desk.display.onPress(0)
     #expect(await desk.wait { desk.display.content == nil })
-    #expect(desk.record.counts == ["Notepad": .init(shown: 1, right: 1)])
+    #expect(await desk.wait { desk.record.counts == ["Notepad": .init(shown: 1, right: 1)] })
+    #expect(desk.field.state.withLock { $0.text } == "พรุ่งนี้มี meeting ")
     desk.type("ตอน")
     desk.rest()
     await desk.settle()
@@ -186,7 +187,7 @@ import os
     #expect(desk.monitor.suggestionBox == spot?.box)
     desk.display.onPress(0)
     desk.display.onPress(1)
-    #expect(desk.record.counts == ["Notepad": .init(shown: 1, right: 1)])
+    #expect(await desk.wait { desk.record.counts == ["Notepad": .init(shown: 1, right: 1)] })
     desk.rest()
     try await Task.sleep(for: .milliseconds(150))
     #expect(desk.display.content == .noted)

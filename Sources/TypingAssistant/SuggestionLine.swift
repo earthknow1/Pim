@@ -9,15 +9,21 @@ struct SuggestionLineContent: Equatable {
   var buttons: [String]
 
   @MainActor static func suggestion(
-    _ suggestion: Suggestion, room: CGFloat, note: String = "Shows only"
+    _ suggestion: Suggestion, room: CGFloat, shortcut: String? = nil, writable: Bool = false
   ) -> Self {
-    for (index, pieces) in suggestion.forms.enumerated() {
-      let content = Self(pieces: pieces, note: note, buttons: ["Right", "Wrong"])
-      let isWhole = index < suggestion.forms.count - 1
-      let limit = isWhole ? min(SuggestionPlacement.longest, room) : room
-      if SuggestionLineView.width(of: content) <= limit { return content }
+    let note = writable ? shortcut ?? "" : "Shows only"
+    let buttons = writable ? ["Right", "Wrong"] : ["Wrong"]
+    let pieces = suggestion.forms.first ?? []
+    let limit = min(room, SuggestionPlacement.longest)
+    var content = Self(pieces: suggestion.forms.last ?? [], note: note, buttons: buttons)
+    if SuggestionLineView.width(of: content) > room { content.note = "" }
+    // Keep as many complete corrections as fit, starting with the one nearest the caret.
+    for start in pieces.indices.reversed() where start == 0 || pieces[start].isNew {
+      let candidate = Self(pieces: Array(pieces[start...]), note: note, buttons: buttons)
+      guard SuggestionLineView.width(of: candidate) <= limit else { break }
+      content = candidate
     }
-    return Self(pieces: suggestion.forms.last ?? [], buttons: ["Right", "Wrong"])
+    return content
   }
 
   static let question = Self(

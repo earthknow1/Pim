@@ -636,6 +636,7 @@ import notify
   }
 
   private func wireSettingsWindow() {
+    settingsWindow.model.copyCorrection = Self.copyResult
     settingsWindow.model.onScreenshotReady = { [ocrPreparation] in ocrPreparation.start() }
     settingsWindow.model.onSelectionButtonChange = { [weak self] in
       self?.refreshSelectionButtonMenu()

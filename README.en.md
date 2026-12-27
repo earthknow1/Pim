@@ -34,9 +34,11 @@ Be careful pressing it when the text was already right: Pim converts the last wo
 While Pim is running, ⇧⌫ no longer deletes a character.
 
 In Settings → General, choose **Auto** to correct confident layout mistakes as you type and switch keyboards without waiting for Space.
-Choose **Suggest** to underline mistakes in the current sentence.
-Press ⇧⌫ to apply the marked changes together.
-Press it again before typing more, within 60 seconds, to undo the group.
+Choose **Suggest** to preview corrected words together as you type.
+Click **Right** to apply the corrections visible in the preview or **Wrong** to skip the latest one.
+Press ⇧⌫ to apply all underlined changes together.
+After a correction, press ⇧⌫ before typing more, within 60 seconds, to undo the group.
+Open **Settings → Labs → Correction history** to review the original and corrected words, edit a copy, or add an exception.
 Both use [Labs](PRIVACY.en.md#labs) in supported Mac fields.
 Turn on **Settings → Labs → Try web and Electron editors** to check supported editors as you type.
 This option is off by default.

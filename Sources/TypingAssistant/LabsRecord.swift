@@ -1,7 +1,7 @@
 import Foundation
 import TypingAssistantCore
 
-/// The switch for Labs and everything that Labs writes down.
+/// Settings, in-memory corrections and feedback for Labs.
 ///
 /// That is whole numbers by app: how often a suggestion was shown and what the answers were. The two
 /// words of a wrong suggestion go to a file on this Mac, but only after a clear yes, and only when
@@ -34,6 +34,24 @@ import TypingAssistantCore
     var right = 0
     var wrong = 0
   }
+
+  struct Correction: Identifiable {
+    let id = UUID()
+    let edit: UUID
+    let app: String
+    let word: Suggestion.Word
+  }
+
+  private(set) var recent: [Correction] = []
+
+  func remember(_ edit: SentenceEdit, in app: String) {
+    let changes = edit.words.map { Correction(edit: edit.id, app: app, word: $0) }
+    recent = Array((changes.reversed() + recent).prefix(20))
+  }
+
+  func forget(_ edit: SentenceEdit) { recent.removeAll { $0.edit == edit.id } }
+
+  func clearRecent() { recent.removeAll() }
 
   static let switchKey = "labsSuggestions"
   static let webEditorsKey = "labsWebEditors"

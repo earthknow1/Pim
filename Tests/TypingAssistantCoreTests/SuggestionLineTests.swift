@@ -89,7 +89,7 @@ import Testing
   @Test func theLineSaysThatItOnlyShows() throws {
     let suggestion = try #require(Self.suggestion())
     let content = SuggestionLineContent.suggestion(suggestion, room: 400)
-    #expect(content.note == "Shows only" && content.buttons == ["Right", "Wrong"])
+    #expect(content.note == "Shows only" && content.buttons == ["Wrong"])
     #expect(SuggestionLineView.width(of: content) <= 400)
     // A narrow field gets the word alone.
     let narrow = SuggestionLineContent.suggestion(suggestion, room: 220)

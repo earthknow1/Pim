@@ -55,6 +55,20 @@ extension SettingsModel {
         ]
       ),
       (
+        Localized("ประวัติการแก้คำ", "Correction history").s,
+        [
+          .init(
+            id: .labsCorrections, title: Localized("คำที่แก้ล่าสุด", "Recent corrections").s,
+            detail: labs.recent.isEmpty
+              ? Localized("ยังไม่มีคำที่แก้ในรอบนี้", "No corrections this session.").s
+              : Localized(
+                "แสดง 20 คำล่าสุดจาก Auto และ Suggest จนกว่าจะปิด Pim กดที่คำเพื่อแก้ไขสำเนาหรือเพิ่มคำยกเว้น",
+                "Up to 20 words from Auto and Suggest until you quit Pim. Select a word to edit a copy or add an exception."
+              ).s,
+            keywords: ["history", "ประวัติ", "corrected"])
+        ]
+      ),
+      (
         Localized("คำตอบของคุณ", "Your answers").s,
         [
           .init(
@@ -105,6 +119,10 @@ extension SettingsView {
         model.labs.setWebEditors(enabled)
         model.onModeChange()
       }
+    case .labsCorrections:
+      Button(Localized("ล้างประวัติ", "Clear history").s, action: model.labs.clearRecent)
+        .disabled(model.labs.recent.isEmpty)
+        .accessibilityIdentifier("labs.clearCorrections")
     case .labsCounts:
       Button(Localized("ล้าง", "Clear").s, action: model.labs.clearCounts)
         .disabled(model.labs.counts.isEmpty)

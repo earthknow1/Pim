@@ -292,6 +292,19 @@ fn model() -> &'static Model {
 mod tests {
     use super::*;
     #[test]
+    fn incomplete_words_in_live_previews() {
+        let m = model();
+        for word in ["สวั", "สวัส", "สวัสด", "สวัสดีจ้"] {
+            assert!(m.ends_in_prefix(word, T), "{word}");
+        }
+        for word in ["สวัสดี", "สวัสดีครับ", "สวัสดีจ้า", "วันนี้ไปไหน"]
+        {
+            assert!(!m.ends_in_prefix(word, T), "{word}");
+        }
+        assert!(!m.ends_in_prefix("meeting", E));
+    }
+
+    #[test]
     fn smoke() {
         let m = model();
         assert!(m.en.has("hello"));

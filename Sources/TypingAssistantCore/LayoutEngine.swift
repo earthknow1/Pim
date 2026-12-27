@@ -98,7 +98,7 @@ public actor LayoutEngine {
 
   /// Nil when the question contradicts itself, for example with `layouts` of another length, when
   /// the text is over 4 MiB, or when the engine failed. The next question works again.
-  public func analyze(_ question: LayoutQuestion) -> LayoutAnswer? {
+  public func analyze(_ question: LayoutQuestion, wholeWords: Bool = false) -> LayoutAnswer? {
     let layouts = question.layouts?.map { UInt8($0?.rustID ?? 0) }
     guard question.caret ?? 0 >= 0 else { return nil }
     knowsText = true
@@ -120,7 +120,7 @@ public actor LayoutEngine {
     }
     guard let answer else { return nil }
     defer { ta_layout_answer_free(answer) }
-    return LayoutAnswer(copying: answer.pointee)
+    return LayoutAnswer(copying: answer.pointee, wholeWords: wholeWords)
   }
 
   /// Owns the Rust engine. The actor asks it one question at a time.
@@ -143,8 +143,10 @@ public actor LayoutEngine {
 }
 
 extension LayoutAnswer {
-  fileprivate init(copying answer: TALayoutAnswer) {
-    corrections = UnsafeBufferPointer(start: answer.corrections, count: answer.count).compactMap {
+  fileprivate init(copying answer: TALayoutAnswer, wholeWords: Bool) {
+    let unfinished = wholeWords && answer.flags & 2 != 0
+    let records = UnsafeBufferPointer(start: answer.corrections, count: answer.count)
+    corrections = records.dropLast(unfinished ? 1 : 0).compactMap {
       guard let typedIn = KeyboardLayout(rustID: $0.from_layout) else { return nil }
       return LayoutCorrection(
         range: NSRange(location: $0.location, length: $0.length),
@@ -152,7 +154,7 @@ extension LayoutAnswer {
         confidence: $0.confidence, isCertain: $0.certain != 0, reason: String(copying: $0.reason),
         sentence: NSRange(location: $0.sentence_location, length: $0.sentence_length))
     }
-    nextLayout = KeyboardLayout(rustID: answer.next_layout)
+    nextLayout = unfinished ? nil : KeyboardLayout(rustID: answer.next_layout)
     sentence = NSRange(location: answer.sentence_location, length: answer.sentence_length)
     activeSentence =
       answer.flags & 1 != 0

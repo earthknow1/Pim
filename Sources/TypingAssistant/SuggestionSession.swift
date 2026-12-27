@@ -126,8 +126,6 @@ import TypingAssistantCore
     let revision: Int
     let question: LayoutQuestion
     let answer: LayoutAnswer
-    let keys: Int
-    let letters: Int
   }
 
   private struct Shown {
@@ -310,6 +308,7 @@ import TypingAssistantCore
     defer { check.update() }
     if news.isInterrupted { return interrupted() }
     if news.keys > 0 {
+      if shown?.isAnswered == true { dismissLine() }
       clearOffer()
       returnsAt = nil
     }
@@ -430,7 +429,7 @@ import TypingAssistantCore
       returnsAt = nil
       return busy { await $0.showNext() }
     }
-    if shown != nil, !isFollowing { watch() }
+    if shown?.isAnswered == false, !isFollowing { watch() }
   }
 
   private func busy(_ job: @escaping @MainActor (SuggestionSession) async -> Void) {
@@ -443,7 +442,7 @@ import TypingAssistantCore
 
   private func ask(_ batch: KeyBatch) {
     guard let mode else { return }
-    let (epoch, keys, letters) = (epoch, keys, letters)
+    let epoch = epoch
     busy { session in
       guard epoch == session.epoch else { return }
       let paragraph = await session.reader.paragraph()
@@ -462,7 +461,7 @@ import TypingAssistantCore
         // keys have come. Those wait for the next rest.
         guard epoch == session.epoch else { return }
         session.engineKnowsText = true
-        last = await session.engine.analyze(question).map { (question, $0) }
+        last = await session.engine.analyze(question, wholeWords: true).map { (question, $0) }
       }
       guard epoch == session.epoch else { return }
       // Replay deletions and switches, but never start a correction while a person is erasing it.
@@ -473,8 +472,7 @@ import TypingAssistantCore
       session.tries = 0
       session.latest = last.map {
         Latest(
-          paragraph: paragraph, field: field, revision: revision, question: $0.0, answer: $0.1,
-          keys: keys, letters: letters)
+          paragraph: paragraph, field: field, revision: revision, question: $0.0, answer: $0.1)
       }
       await session.showNext()
     }
@@ -503,13 +501,13 @@ import TypingAssistantCore
       if historyIsEmpty == false { record.status = .nothingWrong }
       return
     }
-    // A newer batch will include the keys that arrived during replay.
-    guard keys == latest.keys, input.keyHistory.withLock({ $0?.revision == edit.revision }) else {
+    // A timer can see a key in the tap before its main-thread notification arrives.
+    guard input.keyHistory.withLock({ $0?.revision == edit.revision }) else {
       return
     }
     if latest.question.mode == .auto {
       guard writable else { return }
-      return await apply(edit, undo: false)
+      return await apply(edit, via: .auto)
     }
     let next = edit.suggestion
     let caret = latest.question.caret ?? latest.question.text.utf16.count
@@ -520,22 +518,24 @@ import TypingAssistantCore
       caret: latest.paragraph.start + caret)
     let epoch = epoch
     let place = await reader.place(target, ranges: edit.ranges, screens: screens)
-    guard epoch == self.epoch, keys == latest.keys, asksToKeep == nil, shown?.isAnswered != true
+    guard epoch == self.epoch, input.keyHistory.withLock({ $0?.revision == edit.revision }),
+      asksToKeep == nil, shown?.isAnswered != true
     else { return }
     guard let place, place.marks.allSatisfy({ $0.intersects(place.scene.field) }) else {
       return stepAside()
     }
-    let canApply = writable && !place.marks.isEmpty
+    let hasShortcut = writable && !place.marks.isEmpty
     let content = SuggestionLineContent.suggestion(
       next, room: SuggestionPlacement.room(in: place.scene),
-      note: canApply ? Preferences.shortcut(.layout).label(thai: false) : "Shows only")
+      shortcut: hasShortcut ? Preferences.shortcut(.layout).label(thai: false) : nil,
+      writable: writable)
     if content != shown?.content { placement.refresh() }
     shown = Shown(
       word: next.word, content: content, width: SuggestionLineView.width(of: content),
-      target: target, letters: latest.letters, place: place, keys: keys)
+      target: target, letters: letters, place: place, keys: keys)
     guard draw(isResting: true) else { return }
-    if canApply, input.keyHistory.withLock({ $0?.revision == edit.revision }) {
-      offer(edit, undo: false)
+    if writable, input.keyHistory.withLock({ $0?.revision == edit.revision }) {
+      offer(edit, undo: false, shortcut: hasShortcut)
     }
     record.status = .shown
     if counted.insert(next.word).inserted { record.count(.shown, in: app.name) }
@@ -564,6 +564,10 @@ import TypingAssistantCore
 
   private func hide() {
     clearOffer()
+    dismissLine()
+  }
+
+  private func dismissLine() {
     input.suggestionBox = nil
     asksToKeep = nil
     placement.hide()
@@ -624,15 +628,17 @@ import TypingAssistantCore
     input.editTicket.withLock { $0 = nil }
   }
 
-  private func offer(_ edit: SentenceEdit, undo: Bool) {
+  private func offer(_ edit: SentenceEdit, undo: Bool, shortcut: Bool = true) {
     let ticket = InputMonitor.EditTicket(revision: edit.revision, undo: undo)
     pending = (edit, ticket, parts.now().advanced(by: .seconds(60)))
-    input.editTicket.withLock { $0 = ticket }
+    input.editTicket.withLock { $0 = shortcut ? ticket : nil }
     check.update()
   }
 
   func handle(_ action: ShortcutAction) -> Bool {
-    guard let pending, action == .layout || (action == .undo && pending.ticket.undo) else {
+    guard let pending, pending.ticket.undo || shown?.place.marks.isEmpty == false,
+      action == .layout || (action == .undo && pending.ticket.undo)
+    else {
       return false
     }
     take(pending.ticket.id)
@@ -643,10 +649,14 @@ import TypingAssistantCore
     guard let pending, pending.ticket.id == id else { return }
     hide()
     guard parts.now() < pending.until else { return }
-    enqueue { session in await session.apply(pending.edit, undo: pending.ticket.undo) }
+    enqueue { session in
+      await session.apply(pending.edit, via: pending.ticket.undo ? .undo : .shortcut)
+    }
   }
 
-  private func apply(_ edit: SentenceEdit, undo: Bool) async {
+  private enum Acceptance { case auto, shortcut, right, undo }
+
+  private func apply(_ edit: SentenceEdit, via action: Acceptance) async {
     guard edit.epoch == epoch, !writing, !input.suspended, !parts.secureInput(),
       parts.front()?.pid == app.pid, parts.coverage(app.pid, record.webEditors) != nil,
       record.detection(in: parts.bundle(app.pid)) == mode,
@@ -671,12 +681,20 @@ import TypingAssistantCore
         return true
       })
     else { return }
-    hide()
+    if action == .undo {
+      record.forget(edit)
+    } else {
+      record.remember(edit, in: app.name)
+      if action == .right { record.count(.right, in: app.name) }
+    }
+    if action != .right { hide() }
     latest = nil
     if edit.destination != edit.layout, parts.select(edit.destination) {
       input.note(.layout(edit.destination))
     }
-    if !undo, let revision = history.withLock({ $0?.revision }), let layout = parts.layout() {
+    if action != .undo, let revision = history.withLock({ $0?.revision }),
+      let layout = parts.layout()
+    {
       offer(edit.reversed(revision: revision, layout: layout), undo: true)
     }
     await engine.reset()
@@ -686,25 +704,33 @@ import TypingAssistantCore
   // MARK: The answers
 
   private func pressed(_ button: Int) {
-    guard let shown, !shown.isAnswered else { return }
-    clearOffer()
+    guard let shown, !shown.isAnswered, shown.content.buttons.indices.contains(button) else {
+      return
+    }
     if let word = asksToKeep {
       record.setKeepsWords(button == 0)
       record.keep(word, in: app.name)
+    } else if writable && button == 0 {
+      guard let pending, !pending.ticket.undo, parts.now() < pending.until,
+        let edit = pending.edit.visibleSuffix(shown.content.pieces.filter(\.isNew).count)
+      else { return }
+      clearOffer()
+      thank(shown, accepting: true)
+      enqueue { session in await session.apply(edit, via: .right) }
+      return
     } else {
-      record.count(button == 0 ? .right : .wrong, in: app.name)
+      clearOffer()
+      record.count(.wrong, in: app.name)
       answered.insert(shown.word)
-      if button != 0 {
-        guard record.keepsWords != nil else { return askToKeep(shown) }
-        record.keep(shown.word, in: app.name)
-      }
+      guard record.keepsWords != nil else { return askToKeep(shown) }
+      record.keep(shown.word, in: app.name)
     }
     thank(shown)
   }
 
   /// The line stays where it is for as long as a second click can take. That click would otherwise
   /// land in the text behind it.
-  private func thank(_ shown: Shown) {
+  private func thank(_ shown: Shown, accepting: Bool = false) {
     asksToKeep = nil
     self.shown = Shown(
       word: shown.word, content: .noted, width: shown.width, target: shown.target,
@@ -714,8 +740,8 @@ import TypingAssistantCore
     Task { [weak self, parts] in
       await parts.pause(.seconds(NSEvent.doubleClickInterval))
       guard let self, epoch == self.epoch, self.shown?.isAnswered == true else { return }
-      hide()
-      busy { await $0.showNext() }
+      dismissLine()
+      if !accepting { busy { await $0.showNext() } }
     }
   }
 

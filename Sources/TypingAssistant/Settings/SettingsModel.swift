@@ -60,7 +60,7 @@ struct SettingsItem: Identifiable {
     case voiceShortcut(VoiceGesture)
     case shortcut(ShortcutAction)
     case tutorial, reset
-    case labsStatus, labsWebEditors, labsCounts, labsKeepsWords, labsFile
+    case labsStatus, labsWebEditors, labsCorrections, labsCounts, labsKeepsWords, labsFile
   }
 
   let id: ID
@@ -120,6 +120,7 @@ struct SettingsItem: Identifiable {
   }
   let labs: LabsRecord
   var onModeChange: () -> Void = {}
+  var copyCorrection: (String) -> Bool = { _ in false }
   var onEnable: () -> String = { "" }
   @ObservationIgnored var inputStatus: () -> (running: Bool, paused: Bool) = { (true, false) }
   @ObservationIgnored var readAccess: () -> ControlAccess = { ControlAccess.current }
@@ -1447,6 +1448,7 @@ extension SettingsItem.ID {
     case .reset: ("row.reset", "arrow.counterclockwise")
     case .labsStatus: ("row.labs.status", "dot.radiowaves.left.and.right")
     case .labsWebEditors: ("row.labs.webEditors", "globe")
+    case .labsCorrections: ("row.labs.corrections", "clock.arrow.circlepath")
     case .labsCounts: ("row.labs.counts", "chart.bar")
     case .labsKeepsWords: ("row.labs.keepsWords", "square.and.pencil")
     case .labsFile: ("row.labs.file", "doc.text")

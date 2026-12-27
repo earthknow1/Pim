@@ -221,12 +221,12 @@ enum S {
 
   static let autoFix = Localized("แก้ผิดแป้นอัตโนมัติ", "Auto-fix wrong keyboard layout")
   static let autoFixSummary = Localized(
-    "ในช่องที่รองรับ แก้อัตโนมัติจะสลับแป้นให้ระหว่างพิมพ์ ส่วนแนะนำจะขีดเส้นใต้คำผิด กด ⇧⌫ เพื่อแก้พร้อมกัน กดตัวเลือกเดิมซ้ำเพื่อปิด",
-    "Auto fixes and switches keyboards as you type in supported fields. Suggest underlines mistakes. Press ⇧⌫ to fix them together. Select again to turn off."
+    "แก้อัตโนมัติจะสลับแป้นให้ระหว่างพิมพ์ ส่วนแนะนำให้กด Right เพื่อแก้คำที่แสดง หรือ ⇧⌫ เพื่อแก้ทุกคำที่ขีดเส้นใต้ กดตัวเลือกเดิมซ้ำเพื่อปิด",
+    "Auto corrects and switches keyboards as you type. In Suggest, click Right to apply the preview or press ⇧⌫ to fix all underlined words. Select again to turn off."
   )
   static let autoFixDetail = Localized(
-    "การแก้อัตโนมัติตรวจคำบน Mac และไม่บันทึกสิ่งที่พิมพ์ลงเครื่อง จำไว้ชั่วคราวเพื่อแก้และคืนข้อความ แล้วลืมภายใน 60 วินาทีหลังหยุดพิมพ์ ใช้ได้แม้ปิด AI",
-    "Auto-fix checks words on this Mac and doesn’t save what you type. It keeps recent typing in memory to fix and undo, and forgets it within 60 seconds after you stop. Works with AI off."
+    "Pim ตรวจคำบน Mac แม้ปิด AI ดูหรือล้างคำที่แก้ล่าสุดได้ในหน้าทดลอง ประวัติจะหายไปเมื่อออกจาก Pim",
+    "Pim checks words on this Mac, even with AI off. Review or clear recent corrections in Labs. The history clears when you quit Pim."
   )
 
   static let aiEnabled = Localized("เปิดใช้คำสั่ง AI", "Enable AI commands")

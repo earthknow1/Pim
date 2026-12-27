@@ -59,15 +59,21 @@ public struct Suggestion: Equatable, Sendable {
       let scalar = Unicode.Scalar(text.character(at: start)), spaces.contains(scalar)
     { start += 1 }
     sentence = start
-    let new = Piece(nearest.replacement, isNew: true)
-    let before = text.substring(
-      with: NSRange(location: start, length: nearest.range.location - start))
-    // A sentence that still holds another wrong word would be shown wrong, so then the line has
-    // only the new word.
-    let hasOthers = corrections.contains {
-      $0.range != nearest.range && $0.range.location >= start
+    var pieces: [Piece] = []
+    var position = start
+    for item in corrections
+    where item.range.location >= position
+      && NSMaxRange(item.range) <= NSMaxRange(nearest.range) && Self.isTyped(item, text, layouts)
+    {
+      if item.range.location > position {
+        let gap = NSRange(location: position, length: item.range.location - position)
+        pieces.append(Piece(text.substring(with: gap)))
+      }
+      pieces.append(Piece(item.replacement, isNew: true))
+      position = NSMaxRange(item.range)
     }
-    forms = hasOthers || before.isEmpty ? [[new]] : [[Piece(before), new], [new]]
+    let last = [Piece(nearest.replacement, isNew: true)]
+    forms = pieces.count > 1 ? [pieces, last] : [last]
   }
 
   /// Pim speaks only about letters whose keys it has seen. When the letter before them may belong

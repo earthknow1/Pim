@@ -40,7 +40,7 @@ typedef struct {
     size_t sentence_location, sentence_length; // The sentence at the caret.
     size_t active_location, active_length;     // Suggest: the sentence with the current corrections.
     uint32_t next_layout; // Auto: the layout to switch to, 0 leaves it alone.
-    uint32_t flags;       // Bit 0: the active range is set.
+    uint32_t flags;       // Bit 0: active range. Bit 1: unfinished final word at the caret.
 } TALayoutAnswer;
 
 // `data` is the whole engine.bin, needed only for this call.

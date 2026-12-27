@@ -55,7 +55,7 @@ pub struct LayoutAnswer {
     pub active_location: usize,
     pub active_length: usize,
     pub next_layout: u32,
-    /// Bit 0 = the active range is set.
+    /// Bit 0 = active range, bit 1 = unfinished final word at the caret.
     pub flags: u32,
 }
 
@@ -90,7 +90,7 @@ fn layout(id: u32) -> Option<Layout> {
     }
 }
 
-fn owned(answer: Answer) -> *mut LayoutAnswer {
+fn owned(answer: Answer, unfinished: bool) -> *mut LayoutAnswer {
     let corrections: Vec<LayoutCorrection> = answer
         .corrections
         .iter()
@@ -115,7 +115,7 @@ fn owned(answer: Answer) -> *mut LayoutAnswer {
             active_location: answer.active.as_ref().map_or(0, |range| range.start),
             active_length: answer.active.as_ref().map_or(0, |range| range.len()),
             next_layout: answer.next.map_or(0, id),
-            flags: u32::from(answer.active.is_some()),
+            flags: u32::from(answer.active.is_some()) | (u32::from(unfinished) << 1),
         },
         corrections,
         replacements: answer
@@ -238,7 +238,12 @@ pub unsafe extern "C" fn ta_layout_engine_analyze(
         };
         let mut engine = handle.engine.lock().unwrap_or_else(PoisonError::into_inner);
         match catch_unwind(AssertUnwindSafe(|| engine.analyze(&question))) {
-            Ok(answer) => Some(owned(answer)),
+            Ok(answer) => {
+                let unfinished = answer.corrections.last().is_some_and(|last| {
+                    last.range.end == caret.unwrap_or(units) && engine.ends_in_prefix(last)
+                });
+                Some(owned(answer, unfinished))
+            }
             Err(_) => {
                 // The panic may have left half a history behind.
                 engine.reset_session();

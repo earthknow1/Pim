@@ -328,17 +328,23 @@ public actor SuggestionReader {
 
   public enum Outcome: Sendable { case stale, verified, uncertain }
 
-  public func apply(_ edit: SentenceEdit, currentInput: @Sendable () -> Bool) -> Outcome {
+  public func apply(_ edit: SentenceEdit, currentInput: @Sendable () -> Bool) async -> Outcome {
     guard edit.field == identity, let writer = current() as? any RangeWriter,
       canReplace, writer.hasKeyboard, edit.matches(paragraph(), after: false),
       current() != nil, writer.hasKeyboard, currentInput()
     else { return .stale }
     writer.replace(edit.range, with: edit.replacement)
-    guard writer.hasKeyboard, edit.matches(paragraph(), after: true) else {
-      uncertainField = writer
-      return .uncertain
+    // Chromium can acknowledge a replacement before updating its accessibility tree.
+    let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+    while writer.hasKeyboard, currentInput(), edit.field == identity {
+      let snapshot = paragraph()
+      if edit.matches(snapshot, after: true) { return .verified }
+      guard edit.matches(snapshot, after: false), ContinuousClock.now < deadline,
+        (try? await Task.sleep(for: .milliseconds(15))) != nil
+      else { break }
     }
-    return .verified
+    uncertainField = writer
+    return .uncertain
   }
 
   // MARK: Reading

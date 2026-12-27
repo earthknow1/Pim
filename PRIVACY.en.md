@@ -66,7 +66,7 @@ That text stays on this Mac and is not shared with your other devices. Clipboard
 
 **Auto** and **Suggest** use this local engine in supported fields, including when Auto is enabled for just one app.
 Auto can change text and switch keyboards while you type.
-Suggest waits for the layout shortcut.
+Suggest waits for you to click Right or use the layout shortcut.
 Pim checks the surrounding paragraph before and after one range replacement, without pasting or posting keys.
 It keeps the original and corrected text in memory for Undo until further typing, interruption or 60 seconds.
 If the field cannot replace a range, Suggest can still show a preview and Auto uses its older path after Space.
@@ -80,7 +80,10 @@ If the field cannot replace a range, Suggest can still show a preview and Auto u
   Pim skips known terminal apps, protected fields and fields labelled as passwords, PINs or codes.
   The [limits described under Password fields](#password-fields) apply when an app omits or misreports this information.
 
-All this stays in the memory of the app.
+Settings → Labs → Correction history shows the app name and the original and corrected words for up to 20 verified corrections.
+Pim keeps these in memory until you clear the history or quit.
+A successful Undo removes the corresponding entries.
+You can edit and copy a word on this Mac or explicitly save the original as an exception for future use.
 On disk Pim keeps only how often it showed a word and how often you answered Right or Wrong, by the name of the app.
 The first time you press Wrong, Pim asks whether it may keep those words. Only if you agree does it write the day, the app, the word you typed and the suggested word to a file on this Mac.
 You can open or delete that file in Settings → Labs, and change your answer there. Pim does not send it to anyone, and leaves it out of Time Machine backups.

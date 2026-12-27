@@ -3,6 +3,7 @@ import Foundation
 /// A single range substitution. The unchanged gaps between marked words come from the
 /// verified field snapshot, so a refusal cannot leave a partially corrected sentence.
 public struct SentenceEdit: Sendable {
+  public let id: UUID
   public let field: UUID
   public let epoch: Int
   public let revision: Int
@@ -11,8 +12,8 @@ public struct SentenceEdit: Sendable {
   public let start: Int
   public let caret: Int
   public let original: String
-  public let result: String
-  public let ranges: [NSRange]
+  public private(set) var result: String
+  public private(set) var ranges: [NSRange]
   public let suggestion: Suggestion
   public var range: NSRange { NSUnionRange(ranges[0], ranges[ranges.count - 1]) }
   public var replacement: String {
@@ -34,7 +35,6 @@ public struct SentenceEdit: Sendable {
     let sentence = answer.sentence
     let protected = exceptions.protectedRanges(in: source)
     var accepted: [LayoutCorrection] = []
-    let output = NSMutableString(string: source)
     for correction in answer.corrections {
       let r = correction.range
       guard r.location >= 0, r.length > 0, r.location <= end, r.length <= end - r.location,
@@ -53,10 +53,17 @@ public struct SentenceEdit: Sendable {
             replacement: correction.replacement))
       else { continue }
       accepted.append(correction)
-      output.replaceCharacters(in: r, with: correction.replacement)
     }
-    guard let first = accepted.first, let last = accepted.last,
-      NSMaxRange(last.range) - first.range.location <= 256,
+    guard let last = accepted.last else { return nil }
+    let earliest = NSMaxRange(last.range) - 256
+    if question.mode == .suggest {
+      accepted.removeAll { $0.range.location < earliest }
+    }
+    let output = NSMutableString(string: source)
+    for correction in accepted {
+      output.replaceCharacters(in: correction.range, with: correction.replacement)
+    }
+    guard let first = accepted.first, first.range.location >= earliest,
       layouts[first.range.location..<NSMaxRange(last.range)].allSatisfy({ $0 != nil }),
       accepted.allSatisfy({ Range($0.range, in: output as String) != nil }),
       let suggestion = Suggestion(
@@ -66,6 +73,7 @@ public struct SentenceEdit: Sendable {
           nextLayout: answer.nextLayout, sentence: sentence, activeSentence: sentence),
         except: excluding)
     else { return nil }
+    id = UUID()
     self.field = field
     self.epoch = epoch
     self.revision = revision
@@ -81,11 +89,32 @@ public struct SentenceEdit: Sendable {
     self.suggestion = suggestion
   }
 
+  public var words: [Suggestion.Word] {
+    ranges.map { range in
+      let relative = NSRange(location: range.location - start, length: range.length)
+      return .init(
+        typed: (original as NSString).substring(with: relative),
+        replacement: (result as NSString).substring(with: relative))
+    }
+  }
+
+  /// Right accepts the visible suffix. The keyboard shortcut still accepts every mark.
+  public func visibleSuffix(_ count: Int) -> Self? {
+    guard count > 0, count <= ranges.count else { return nil }
+    if count == ranges.count { return self }
+    var edit = self
+    edit.ranges = Array(ranges.suffix(count))
+    let relative = NSRange(location: edit.range.location - start, length: edit.range.length)
+    edit.result = (original as NSString).replacingCharacters(in: relative, with: edit.replacement)
+    return edit
+  }
+
   public func reversed(revision: Int, layout: KeyboardLayout) -> Self {
     Self(reversing: self, revision: revision, layout: layout)
   }
 
   private init(reversing edit: Self, revision: Int, layout: KeyboardLayout) {
+    id = edit.id
     field = edit.field
     epoch = edit.epoch
     self.revision = revision

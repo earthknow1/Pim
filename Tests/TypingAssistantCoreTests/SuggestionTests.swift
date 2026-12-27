@@ -43,7 +43,11 @@ private func answer(_ corrections: LayoutCorrection...) -> LayoutAnswer {
   let asked = question("gik l;ylfu", "eeeeeeeeee")
   let both = answer(correction(0, 3, "เรา"), correction(4, 6, "สวัสดี"))
   let last = try #require(Suggestion(asked, both, except: []))
-  #expect(last.word.typed == "l;ylfu" && last.forms.count == 1)
+  #expect(last.word.typed == "l;ylfu")
+  #expect(
+    last.forms.first == [
+      .init("เรา", isNew: true), .init(" "), .init("สวัสดี", isNew: true),
+    ])
   // The next one after an answer. The word before it was wrong as well, or it was not.
   let first = try #require(Suggestion(asked, both, except: [last.word]))
   #expect(first.word.typed == "gik" && first.forms == [[.init("เรา", isNew: true)]])
