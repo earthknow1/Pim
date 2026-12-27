@@ -171,6 +171,42 @@ func oneSpecialSpellingAmongPlainExceptions(word: String) {
 }
 
 @Test(arguments: [
+  ("ก\u{0E38}\u{0E48}", "ก\u{0E48}\u{0E38}"),
+  ("\u{0E38}\u{0E48}", "\u{0E48}\u{0E38}"),
+  ("café", "cafe\u{301}"),
+])
+@MainActor func wrappedExceptionsKeepTheTypedCanonicalSpelling(first: String, second: String) async
+{
+  for (saved, typed) in [(first, second), (second, first)] {
+    let exceptions = LayoutExceptions(words: [saved + "l;ylfu!"])
+    let prefix = "🙂 l;ylfu "
+    let token = "(\(typed)l;ylfu!)"
+    let input = prefix + token + " l;ylfu"
+    let protection = exceptions.protection(in: input)
+    let start = prefix.utf16.count
+    let end = start + token.utf16.count
+    #expect(protection.ranges == IndexSet(integersIn: start..<end))
+    #expect(protection.punctuation == IndexSet([start, end - 1]))
+    let result = await LayoutDetection.smartConversion(input, exceptions: exceptions)
+    let expected = "🙂 สวัสดี " + token + " สวัสดี"
+    #expect(result?.text.utf16.elementsEqual(expected.utf16) == true)
+  }
+}
+
+@Test(arguments: [
+  ("café!", "(cafe\u{301}?)"),
+  ("café!", "(cafe\u{301}!}"),
+  ("café!", "(xcafe\u{301}!)"),
+  ("café!", "(cafe!)"),
+  ("\u{0E38}\u{0E48}!", "(\u{0E48}\u{0E38}!}"),
+  ("ก\u{0E48}\u{0E49}!", "(ก\u{0E49}\u{0E48}!)"),
+  ("file!", "(\u{FB01}le!)"),
+])
+func wrappedExceptionsRejectDifferentSpellingsAndWrappers(saved: String, token: String) {
+  #expect(LayoutExceptions(words: [saved]).protectedRanges(in: token).isEmpty)
+}
+
+@Test(arguments: [
   (#"df -h "./path l;ylfu""#, "df -h \"./path l;ylfu\" สวัสดี"),
   (#"df -h "../path l;ylfu""#, "df -h \"../path l;ylfu\" สวัสดี"),
   (#"df -h "~/path l;ylfu""#, "df -h \"~/path l;ylfu\" สวัสดี"),

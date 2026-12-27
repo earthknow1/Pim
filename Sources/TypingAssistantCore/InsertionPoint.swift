@@ -29,6 +29,7 @@ public enum InsertionPointText {
     switch scalar.value {
     case 0x300...0x36F, 0x1E00...0x1EFF: true
     case 0xAA...0x3FF: scalar.properties.isAlphabetic
+    case 0x2126, 0x212B: true  // Canonical equivalents of Ω and Å.
     default: false
     }
   }

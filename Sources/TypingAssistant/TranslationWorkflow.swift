@@ -96,6 +96,7 @@ struct TranslationRewrite {
     >
   ) async -> Result<CommandController.AIResponse, CommandStatus> {
     guard Command.rewrite.acceptsSourceLength(text) else { return .failure(.modelInputTooLong) }
+    guard !Task.isCancelled else { return .failure(.cancelled) }
     let trace = CommandTrace.current
     trace?.event.source = language.identifier
     trace?.event.target = language.identifier
@@ -193,7 +194,7 @@ enum TranslationReview {
           negations: text.matches(of: negations).count,
           waits: text.matches(of: waits).count,
           verification: contains("จนกว่า", before: "ตรวจ", in: text, breakingAt: \.isNewline)
-            || contains("ตรวจ", before: "เสร็จ", in: text) { ".!?\n".contains($0) },
+            || contains("ตรวจ", before: "เสร็จ", in: text) { $0.isNewline || ".!?".contains($0) },
           conditions: text.matches(of: conditions).count)
       }
     }

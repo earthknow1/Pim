@@ -987,10 +987,13 @@ func cancellingTheNextScreenshotReturnsTheEarlierAnswer(stillTranslating: Bool) 
   draft.options.target = .thai
   draft.run(.translation)
   try await waitForQuickInput { draft.phase == .ready }
+  draft.toggleComparison()
+  let displayed = try #require(draft.display?.content)
   draft.rewriteTranslation(tone: .concise)
   try await waitForQuickInput { reply != nil }
-  #expect(draft.phase == .generating && draft.answer == nil)
+  #expect(draft.phase == .generating && draft.answer == nil && draft.display == nil)
   #expect(draft.cancelTranslationRewrite())
+  #expect(draft.display?.content === displayed)
   reply?.resume(returning: ("กรุณาอย่าส่ง 3 รายการ", "Rewrite"))
   reply = nil
   draft.rewriteTranslation(tone: .concise)
@@ -998,6 +1001,7 @@ func cancellingTheNextScreenshotReturnsTheEarlierAnswer(stillTranslating: Bool) 
   reply?.resume(returning: ("ส่ง 3 รายการ", "Invalid rewrite"))
   try await waitForQuickInput { draft.phase == .ready }
   #expect(draft.answer?.text == translated && draft.action == .translation)
+  #expect(draft.display?.content === displayed)
   #expect(draft.error != nil && draft.text == "Do not send 3 items.")
   #expect(events.map(\.status) == ["pasted", "resultReady", "cancelled", "translationMismatch"])
   #expect(Set(events.compactMap(\.traceID)).count == 1)

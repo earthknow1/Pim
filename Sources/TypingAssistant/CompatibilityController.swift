@@ -273,6 +273,7 @@ extension NSPasteboard: CompatibilityPasteboard {
     // Another owner may have made the only copy while the target ignored the shortcut.
     guard ordinaryCopy(copiedCount) else { return .clipboardProtected }
     ownedCount = copiedCount
+    guard !Task.isCancelled, generation == token else { return .stale }
     let source = pasteboard.copiedString()
     guard stillCurrent(source) else { return .stale }
     // A concealed or non-text copy does not prove that the selection is empty.

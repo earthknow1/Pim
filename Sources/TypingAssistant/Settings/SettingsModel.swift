@@ -1504,6 +1504,7 @@ extension ShortcutAction {
     do {
       guard let offeredFolder else { return }
       try await log.removeAll(in: offeredFolder)
+      failed = false
       self.offeredFolder = nil
     } catch {
       failed = true

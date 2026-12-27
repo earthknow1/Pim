@@ -82,16 +82,17 @@ class BundleTests(unittest.TestCase):
     def test_rejects_a_home_path(self):
         for path in ("/Users/example/Pim/source/a.cpp", "/home/example/Pim/a.cpp"):
             with self.subTest(path=path):
-                self.write(self.app, "Contents/Helpers/TypingAssistantModel", f"\0{path}\0ok\0{path}\0")
-                self.assert_only("Contents/Helpers/TypingAssistantModel: 2 local paths", path)
+                name = "Contents/MacOS/TypingAssistant"
+                (self.app / name).write_bytes(f"é{path}\nprivate text\0{path}\0".encode())
+                self.assertEqual(self.errors(), [f"{name}: 2 local paths, first at byte offset 2"])
 
     def test_rejects_the_checkout_outside_a_home_folder(self):
         self.write(self.app, "Contents/Helpers/PimOCR", f"\0{self.root}/a.swift\0")
-        self.assert_only("Contents/Helpers/PimOCR: 1 local paths")
+        self.assertEqual(self.errors(), ["Contents/Helpers/PimOCR: 1 local paths, first at byte offset 1"])
 
     def test_rejects_a_link_into_a_home_folder(self):
-        (self.app / "Contents/Frameworks/mlx.metallib").symlink_to("/Users/example/mlx.metallib")
-        self.assert_only("Contents/Frameworks/mlx.metallib")
+        (self.app / "Contents/Frameworks/mlx.metallib").symlink_to("/Users/example/target.metallib")
+        self.assertEqual(self.errors(), ["Contents/Frameworks/mlx.metallib: 1 local paths, first at byte offset 0"])
 
     def test_allows_the_mlx_build_path_only_in_mlx(self):
         self.write(self.app, "Contents/Helpers/PimLomasub", "/Users/runner/actions-runner/_work/mlx/mlx/x")
@@ -167,6 +168,40 @@ class BundleTests(unittest.TestCase):
     def test_rejects_a_version_the_notices_do_not_name(self):
         self.write(self.root, "scripts/build-voice.sh", "version=1.2.4\nhash=ccc222\n")
         self.assert_only("1.2.4", "read the licences")
+
+    def test_rejects_a_pin_inside_a_longer_token(self):
+        for wrong in (
+            "1.2.30", "11.2.3", "1.2.3-rc.2", "1.2.3+synthetic", "0.1.2.3", "1.2.3.4",
+            ">=1.2.3", "^1.2.3", "~1.2.3", "1.2.3..1.3.0", "file/1.2.3", "1.2.3/other",
+        ):
+            with self.subTest(wrong=wrong):
+                self.notices(PINS.replace("1.2.3", wrong) + PROMISES)
+                self.assert_only("1.2.3: pinned but not in")
+        for wrong in ("aaa111f", "foo_aaa111", "aaa111_foo", "_aaa111", "aaa111_"):
+            with self.subTest(wrong=wrong):
+                self.notices(PINS.replace("aaa111", wrong) + PROMISES)
+                self.assert_only("aaa111: pinned but not in")
+
+    def test_rejects_a_crate_pair_inside_a_longer_token(self):
+        self.write(
+            self.root, "Cargo.lock",
+            '[[package]]\nname = "widget"\nversion = "2.4.1"\nsource = "registry"\n')
+        for wrong in (
+            "other-widget 2.4.1", "_widget 2.4.1", "widget 2.4.11", "widget 2.4.1-rc.2",
+            "foo::widget 2.4.1", "foo/widget 2.4.1",
+        ):
+            with self.subTest(wrong=wrong):
+                self.notices(PINS + PROMISES + wrong + "\n")
+                self.assert_only("widget 2.4.1: pinned but not in")
+
+    def test_accepts_pins_between_markdown_and_sentence_punctuation(self):
+        self.notices(
+            "## Checked versions\n\n"
+            "`aaa111`, **aaa222**; *bbb111*! _bbb222_.\n"
+            "(`1.2.3`). __ccc222__.\n"
+            + PROMISES
+        )
+        self.assertEqual(self.errors(), [])
 
     def test_rejects_an_unlisted_crate(self):
         self.write(

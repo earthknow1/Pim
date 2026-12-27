@@ -191,7 +191,7 @@ import Testing
     steps.append(window?.hasKeyboard == false ? "returned" : "still inside")
     work()
   }
-  window.onReplace = { steps.append("replace") }
+  window.onReplace = { _ in steps.append("replace") }
   let anchor = try topCenterTestAnchor()
   window.show(
     .init(action: .rewrite, text: "Send the report.", anchor: anchor, canReplace: true))
@@ -210,12 +210,13 @@ import Testing
 
 @Test @MainActor func replaceBelongsToTheAnswerItWasPressedFor() async throws {
   launchTestApp()
-  let window = AIResultWindow(panel: makeTestPanel())
+  let panel = makeTestPanel()
+  let window = AIResultWindow(panel: panel)
   defer { window.hide() }
   var waiting: (() -> Void)?
-  var replaced = 0
+  var replaced: [UUID] = []
   window.whenKeyboardReturns = { waiting = $0 }
-  window.onReplace = { replaced += 1 }
+  window.onReplace = { replaced.append($0) }
   let anchor = try topCenterTestAnchor()
   func press() throws {
     let replace = try #require(
@@ -224,7 +225,16 @@ import Testing
     #expect(replace.pressInEventLoop() == .success)
   }
   for back in [true, false] {
-    window.show(.init(action: .rewrite, text: "Rewritten.", anchor: anchor, canReplace: true))
+    let answer = CommandSession.AIResult(
+      action: .rewrite, text: "Rewritten.", anchor: anchor, canReplace: true)
+    let previousText = viewWithID("ai.result.text", in: panel.contentView) as? NSTextView
+    window.show(answer)
+    try await waitForQuickInput {
+      guard let text = viewWithID("ai.result.text", in: panel.contentView) as? NSTextView else {
+        return false
+      }
+      return text !== previousText && text.window === panel && text.string == answer.text
+    }
     window.takeKeyboard()
     try await waitForQuickInput { window.hasKeyboard }
     try press()
@@ -235,7 +245,7 @@ import Testing
     }
     waiting?()
     waiting = nil
-    #expect(replaced == (back ? 0 : 1))
+    #expect(replaced == (back ? [] : [answer.id]))
   }
 }
 
@@ -338,6 +348,30 @@ import Testing
   #expect(!window.hasKeyboard && !draft.isKeyWindow && draft.isVisible)
 }
 
+@Test @MainActor func aReadyAnswerInterruptsOncePerClipboardError() async throws {
+  launchTestApp()
+  let model = QuickInputModel { _, _, _ in .success(("Send the report.", "Local")) }
+  let quick = QuickActionsWindow(model: model, panel: makeTestPanel())
+  defer { quick.hide() }
+  quick.show(preferred: .rewrite, selection: nil, anchor: try topCenterTestAnchor())
+  model.edit("send report")
+  model.run(.rewrite)
+  try await waitForQuickInput { model.phase == .ready }
+
+  var said: [(text: String, interrupts: Bool)] = []
+  quick.onAnnounce = { said.append(($0, $1)) }
+  model.report(.busy)
+  model.report(.busy)
+  model.report(.copyFailed)
+  model.changed()
+  #expect(
+    said.map(\.text) == [
+      QuickInput.Failure.busy.rawValue,
+      QuickInput.Failure.copyFailed.rawValue,
+    ])
+  #expect(said.allSatisfy { $0.interrupts })
+}
+
 @Test @MainActor func aFailedDraftInterruptsWithItsReasonOnce() async throws {
   launchTestApp()
   let model = QuickInputModel { _, _, _ in .failure(.modelFailed) }
@@ -353,6 +387,12 @@ import Testing
   model.changed()
   #expect(said.count == 2 && said.last?.interrupts == true)
   #expect(said.last?.text == model.error)
+
+  model.report(.busy)
+  model.report(.busy)
+  model.changed()
+  #expect(said.count == 3 && said.last?.interrupts == true)
+  #expect(said.last?.text == QuickInput.Failure.busy.rawValue)
 }
 
 @Test @MainActor func tabReachesToneAndLanguageAndReturnStillRunsTheSelection() async throws {

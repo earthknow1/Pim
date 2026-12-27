@@ -234,25 +234,34 @@ import TypingAssistantCore
 
   static func restoringBulletLines(_ text: String) -> String {
     guard text.contains("•") else { return text }
-    let protected = TranslationRules.protectedRanges(in: text)
-    let markers = text.matches(of: /•[ \t]+(?=\S)/).filter { match in
-      let range = NSRange(match.range, in: text)
-      return !protected.contains { NSIntersectionRange($0, range).length > 0 }
+    var protected = IndexSet()
+    for range in TranslationRules.protectedRanges(in: text) {
+      protected.insert(integersIn: range.location..<NSMaxRange(range))
     }
-    var result = text
-    for match in markers.reversed() {
-      let bullet = match.range.lowerBound
-      var start = bullet
-      while start > text.startIndex, text[text.index(before: start)].isWhitespace {
-        text.formIndex(before: &start)
+    var result = ""
+    var cursor = text.startIndex
+    for paragraph in text.split(separator: /\u{2029}|\R\h*\R/) {
+      let markers = paragraph.matches(of: /•[ \t]+(?=\S)/).filter { match in
+        let range = NSRange(match.range, in: text)
+        return !protected.intersects(integersIn: range.location..<NSMaxRange(range))
       }
-      guard start != text.startIndex, !text[start..<bullet].contains(where: \.isNewline) else {
-        continue
+      for match in markers {
+        let bullet = match.range.lowerBound
+        var start = bullet
+        while start > paragraph.startIndex, text[text.index(before: start)].isWhitespace {
+          text.formIndex(before: &start)
+        }
+        guard start != paragraph.startIndex, !text[start..<bullet].contains(where: \.isNewline)
+        else { continue }
+        // Chromium can join adjacent list items as "end.• Next" in accessibility text.
+        guard markers.count > 1 || start == bullet else { continue }
+        result += text[cursor..<start]
+        result += "\n"
+        cursor = bullet
       }
-      // Chromium can join adjacent list items as "end.• Next" in accessibility text.
-      guard markers.count > 1 || start == bullet else { continue }
-      result.replaceSubrange(start..<bullet, with: "\n")
     }
+    guard cursor != text.startIndex else { return text }
+    result += text[cursor...]
     return result
   }
 

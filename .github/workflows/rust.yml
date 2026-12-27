@@ -30,6 +30,9 @@ jobs:
           components: rustfmt, clippy
       - name: Rules
         run: sh scripts/lint.sh
+      - name: Synthetic Voice Lab metrics and reviewed readings
+        if: runner.os == 'Linux'
+        run: python3 -B scripts/voice-lab/test_voice.py Metrics ReviewedReadings
       - name: Rust tests and C ABI
         if: runner.os != 'macOS'
         env:
@@ -66,8 +69,18 @@ jobs:
       - name: Native picker, panel and scroll interactions
         if: runner.os == 'macOS'
         run: |
-          TA_QUICK_NATIVE=1 swift test --no-parallel --skip-build --filter nativePickersKeepTheSelection
-          TA_AI_RESULT_SMOKE=1 swift test --no-parallel --skip-build --filter nativeLongResultScrolls
+          picker_report=$(mktemp -d "$RUNNER_TEMP/pim-picker.XXXXXX")/report.jsonl
+          TA_QUICK_NATIVE=1 swift test --no-parallel --skip-build --filter nativePickersKeepTheSelection \
+            --event-stream-output-path "$picker_report" --event-stream-version 0
+          python3 scripts/check-diagnostics.py --require-swift-test \
+            "$picker_report" \
+            "Tests/TypingAssistantCoreTests/QuickActionsTests.swift#nativePickersKeepTheSelectionAndUseTheChosenOptions"
+          scroll_report=$(mktemp -d "$RUNNER_TEMP/pim-scroll.XXXXXX")/report.jsonl
+          TA_AI_RESULT_SMOKE=1 swift test --no-parallel --skip-build --filter nativeLongResultScrolls \
+            --event-stream-output-path "$scroll_report" --event-stream-version 0
+          python3 scripts/check-diagnostics.py --require-swift-test \
+            "$scroll_report" \
+            "Tests/TypingAssistantCoreTests/AIResultAppearanceTests.swift#nativeLongResultScrollsAndClosesWithoutActivatingSource"
       - name: Script typechecks
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |
@@ -111,4 +124,9 @@ jobs:
         run: |
           export TA_OCR_HELPER="$PWD/dist/Pim.app/Contents/Helpers/PimOCR"
           test -x "$TA_OCR_HELPER"
-          swift test --no-parallel --skip-build --filter ocrRecoveryRunsTheRealWorker
+          ocr_report=$(mktemp -d "$RUNNER_TEMP/pim-ocr.XXXXXX")/report.jsonl
+          swift test --no-parallel --skip-build --filter ocrRecoveryRunsTheRealWorker \
+            --event-stream-output-path "$ocr_report" --event-stream-version 0
+          python3 scripts/check-diagnostics.py --require-swift-test \
+            "$ocr_report" \
+            "Tests/TypingAssistantCoreTests/OCRRecoveryTests.swift#ocrRecoveryRunsTheRealWorkerAfterPrimaryFailure"

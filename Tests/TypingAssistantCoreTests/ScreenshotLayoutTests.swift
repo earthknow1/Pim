@@ -34,6 +34,32 @@ private func cell(_ text: String, _ x: CGFloat, _ y: CGFloat, width: CGFloat = 6
   )
 }
 
+@Test(arguments: [100, 101] as [CGFloat])
+func screenshotOrdersSplitRowLabelsFromLeftToRight(teaY: CGFloat) {
+  let cells = [
+    cell("Item", 0, 145), cell("Jan", 160, 145), cell("Feb", 260, 145),
+    cell("Green", 0, 100, width: 42), cell("Tea", 50, teaY, width: 30),
+    cell("12", 160, 100), cell("15", 260, 100),
+    cell("Coffee", 0, 60), cell("20", 160, 60), cell("25", 260, 60),
+  ]
+  let expected = "Item\tJan\tFeb\nGreen Tea\t12\t15\nCoffee\t20\t25"
+  #expect(QuickInput.screenshotText(cells) == expected)
+  #expect(QuickInput.screenshotText(Array(cells.reversed())) == expected)
+}
+
+@Test(arguments: [("مرحبا", "العالم"), ("שלום", "עולם")])
+func screenshotKeepsRightToLeftLabelOrder(first: String, second: String) {
+  let cells = [
+    cell("Item", 0, 145), cell("Jan", 160, 145), cell("Feb", 260, 145),
+    cell(first, 50, 100, width: 42), cell(second, 0, 100, width: 42),
+    cell("12", 160, 100), cell("15", 260, 100),
+    cell("Coffee", 0, 60), cell("20", 160, 60), cell("25", 260, 60),
+  ]
+  #expect(
+    QuickInput.screenshotText(cells) == "Item\tJan\tFeb\n\(first) \(second)\t12\t15\nCoffee\t20\t25"
+  )
+}
+
 @MainActor private func translateCrop(
   _ source: String, target: TranslationLanguage? = nil, perform: @escaping AppleTranslator.Translate
 ) async throws -> String {
@@ -206,6 +232,14 @@ private func cell(_ text: String, _ x: CGFloat, _ y: CGFloat, width: CGFloat = 6
   for label in ["Plan 12", "512 GB extra", "12 seats"] {
     #expect(reflow(label) == "Item\nTea\nAmount\n\(label)")
   }
+  for space in ["\u{00A0}", "\u{202F}", "\u{2009}"] {
+    for value in ["฿\(space)25", "๑๒\(space)€"] {
+      #expect(reflow(value).utf8.elementsEqual("Item\tAmount\nTea\t\(value)".utf8))
+    }
+    for label in ["฿\(space)25 each", "25\(space)\(space)€", "10\(space)am"] {
+      #expect(reflow(label) == "Item\nTea\nAmount\n\(label)")
+    }
+  }
 }
 
 @Test func screenshotHeaderOnlyJoinsVersionLinesByColumn() {
@@ -235,6 +269,18 @@ func screenshotHeaderKeepsAVersionThatLooksLikeAnAmount(version: String) {
   #expect(!QuickInput.screenshotText(missingCorner).contains("\t"))
 }
 
+@Test(arguments: [("₹25", "₹30"), ("25 ₩", "30 ₩")])
+func screenshotKeepsUnicodePricesOutOfWrappedHeaders(monthly: String, yearly: String) {
+  let missingCorner = [
+    cell("Team", 0, 20), cell("Monthly", 120, 50), cell(monthly, 135, 20, width: 30),
+    cell("Yearly", 240, 50), cell(yearly, 255, 20, width: 30),
+  ]
+  let complete = [cell("Plan", 0, 50)] + missingCorner
+  #expect(
+    QuickInput.screenshotText(complete) == "Plan\tMonthly\tYearly\nTeam\t\(monthly)\t\(yearly)")
+  #expect(!QuickInput.screenshotText(missingCorner).contains("\t"))
+}
+
 @Test(arguments: [30, 20] as [CGFloat])
 func screenshotNeverJoinsRowsUnderAnEmptyCorner(pitch: CGFloat) {
   let missingCorner = [
@@ -251,6 +297,12 @@ func screenshotNeverJoinsRowsUnderAnEmptyCorner(pitch: CGFloat) {
     cell("GPT", 260, 40), cell("3.2 Pro", 260, 20),
   ]
   #expect(QuickInput.screenshotText(header) == "Model name\tStarModel V3.1\tGPT 3.2 Pro")
+  for space in ["\u{00A0}", "\u{202F}", "\u{2009}"] {
+    for version in ["3.2\(space)PRO", "24.04\(space)LTS"] {
+      let wrapped = Array(header.dropLast()) + [cell(version, 260, 20)]
+      #expect(QuickInput.screenshotText(wrapped) == "Model name\tStarModel V3.1\tGPT \(version)")
+    }
+  }
 }
 
 @Test func screenshotKeepsTwoThaiColumnsAsText() {

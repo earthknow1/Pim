@@ -13,6 +13,7 @@ checker = runpy.run_path(Path(__file__).with_name("check-diagnostics.py"))
 check_change = checker["check_change"]
 history_errors = checker["history_errors"]
 execution_errors = checker["execution_errors"]
+required_test_errors = checker["required_test_errors"]
 PLAN = "docs/diagnostics/recognize-region.json"
 SOURCE = "Sources/TypingAssistant/QuickInput.swift"
 TEST = "Tests/TypingAssistantCoreTests/OCRRecoveryTests.swift"
@@ -210,6 +211,33 @@ class DiagnosticsExecutionTests(unittest.TestCase):
         duplicate.parent.mkdir()
         duplicate.touch()
         self.assertEqual(len(list(execution_errors([report]))), 1)
+
+    def test_requires_exact_case_to_complete_in_dedicated_report(self):
+        reference = f"{TEST}#cancelRegion"
+        complete = self.report("testStarted", "testEnded", name="complete")
+        self.assertEqual(list(required_test_errors(complete, reference)), [])
+        skipped = self.report("testSkipped", name="skipped")
+        self.assertEqual(
+            list(required_test_errors(skipped, reference)),
+            [f"{reference} did not complete in {skipped}"],
+        )
+        empty = self.root / "empty.jsonl"
+        empty.write_text(
+            json.dumps({"kind": "event", "payload": {"kind": "runEnded"}}) + "\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            list(required_test_errors(empty, reference)),
+            [f"{reference} did not complete in {empty}"],
+        )
+        for wrong in (f"{TEST}#otherCase", f"{TEST.replace('OCR', 'Other')}#cancelRegion"):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(
+                    list(required_test_errors(complete, wrong)),
+                    [f"{wrong} did not complete in {complete}"],
+                )
+        with self.assertRaises(FileNotFoundError):
+            list(required_test_errors(self.root / "absent.jsonl", reference))
 
     def test_rejects_incomplete_and_missing_reports(self):
         report = self.report("testStarted", "testEnded", finished=False)

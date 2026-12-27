@@ -1,6 +1,8 @@
 """Exercise the real Cargo script and SwiftPM manifest without changing app sources."""
 
+import os
 from pathlib import Path
+import json
 import runpy
 import shutil
 import subprocess
@@ -96,6 +98,55 @@ pub extern "C" fn ta_engine_available(_: *const ()) -> u32 {{
         errors = list(path_errors(app, root))
         assert not errors, errors
 
+    write("sysroot-tools/fake rustc", """#!/bin/sh
+printf '%s\\n' "$*" >> rustc-calls
+echo /private/compiler-diagnostic >&2
+printf '%s' "$SYSROOT_OUTPUT"
+exit "$SYSROOT_STATUS"
+""")
+    write("sysroot-tools/cargo", """#!/bin/sh
+printf '%s\\n' "$@" > cargo-args
+exit 97
+""")
+    compiler = root / "sysroot-tools/fake rustc"
+    compiler.chmod(0o755)
+    (root / "sysroot-tools/cargo").chmod(0o755)
+
+    def probe_sysroot(status, output):
+        write("rustc-calls", "")
+        result = subprocess.run(
+            ["sh", "scripts/build-rust.sh"], cwd=root, capture_output=True, text=True,
+            env={
+                "PATH": f"{root}/sysroot-tools:/usr/bin:/bin",
+                "RUSTC": str(compiler),
+                "SYSROOT_STATUS": str(status),
+                "SYSROOT_OUTPUT": output,
+            },
+        )
+        assert (root / "rustc-calls").read_text().splitlines() == ["--print sysroot"]
+        return result
+
+    sysroot = "/private/toolchain with spaces"
+    cargo_args = root / "cargo-args"
+    for status, output in [
+        (17, ""), (17, sysroot + "\n"), (0, ""), (0, "relative/path\n"),
+        (0, sysroot + "\n/second\n"), (0, sysroot + "\n\n"), (0, sysroot + "\r/second"),
+    ]:
+        result = probe_sysroot(status, output)
+        assert not cargo_args.exists(), f"Cargo ran for invalid sysroot response {status, output!r}"
+        assert result.returncode != 0 and "sysroot" in result.stderr
+        assert "/private/" not in result.stdout + result.stderr
+        assert "relative/path" not in result.stdout + result.stderr
+    for path in [sysroot, "/private/O'Brien", "/private/O'Brien \"nightly\"\\bin"]:
+        result = probe_sysroot(0, path + "\n")
+        assert result.returncode == 97
+        assert "/private/" not in result.stdout + result.stderr
+        args = cargo_args.read_text().splitlines()
+        assert args.count("--config") == 1
+        key, _, value = args[args.index("--config") + 1].partition("=")
+        assert key == "build.rustflags"
+        assert json.loads(value) == [f"--remap-path-prefix={path}=/rust"]
+
     rust(1)
     run("cargo", "generate-lockfile", "--offline")
     build("debug", 1)
@@ -104,6 +155,21 @@ pub extern "C" fn ta_engine_available(_: *const ()) -> u32 {{
     run("sh", "scripts/build-rust.sh")
     assert header.stat().st_mtime_ns == modified, "An unchanged Rust build invalidated SwiftPM"
     rust(2)
+    library = header.with_name("libtyping_assistant_core.a")
+    previous_library = library.read_bytes()
+    previous_header = header.read_bytes()
+    stub = root / "fake tools/shasum"
+    for output, status in [("a" * 64 + "  -", 7), ("", 0), ("a" * 63, 0), ("g" * 64, 0)]:
+        write(stub, f"#!/bin/sh\necho '{output}'\nexit {status}\n")
+        stub.chmod(0o755)
+        result = subprocess.run(
+            ["sh", "scripts/build-rust.sh"], cwd=root, capture_output=True,
+            env={**os.environ, "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}"},
+        )
+        assert result.returncode != 0, f"Build accepted shasum output {output!r} with status {status}"
+        assert library.read_bytes() == previous_library, "Failed hash replaced the active Rust library"
+        assert header.read_bytes() == previous_header, "Failed hash changed the Rust build identity"
+        assert header.stat().st_mtime_ns == modified, "Failed hash invalidated SwiftPM"
     build("debug", 2)
     build("release", 12)
     build("debug", 2)
@@ -115,4 +181,29 @@ pub extern "C" fn ta_engine_available(_: *const ()) -> u32 {{
         assert run(str(binary)) == str(expected), f"Default {profile} build linked the wrong Rust profile"
         if profile == "release":
             check_app(binary, expected)
+
+    write("bin/xcrun", """#!/bin/sh
+if [ "$1" = otool ] && [ "$2" = -l ]; then
+  echo "$TEST_LOAD_COMMANDS"
+  echo 'synthetic otool' >&2
+  exit "$TEST_OTOOL_STATUS"
+fi
+exec /usr/bin/xcrun "$@"
+""")
+    (root / "bin/xcrun").chmod(0o755)
+    for commands, status, allowed in [
+        ("minos 14.0", 1, False),
+        ("", 0, False),
+        ("minos unknown", 0, False),
+        ("minos 14.0\nminos 14.0.1", 0, False),
+        ("cmd LC_VERSION_MIN_MACOSX\nversion 10.12", 0, True),
+        ("minos 14.0.0", 0, True),
+    ]:
+        result = subprocess.run(
+            ["sh", "scripts/build-rust.sh"], cwd=root, capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                 "TEST_LOAD_COMMANDS": commands, "TEST_OTOOL_STATUS": str(status)},
+        )
+        assert "synthetic otool" in result.stderr, result.stderr
+        assert (result.returncode == 0) == allowed, (commands, status, result.stderr)
     print("Rust-only incremental rebuild, profile switching and packaged resources passed")

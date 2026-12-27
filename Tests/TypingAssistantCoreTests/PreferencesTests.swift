@@ -200,6 +200,55 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
   #expect(Preferences.layoutSettings().exceptions.words == LayoutExceptions.standard)
 }
 
+@Test @MainActor func intactExceptionAdditionsSurviveMalformedRecordsAndLaterEdits() throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let records: [[String: Any]] = [
+    ["added": ["mycli"], "removed": ["df", 31] as [Any]],
+    ["added": ["  MyCLI  "], "removed": ["df"], "unknown": 31],
+  ]
+  for record in records {
+    defaults.set(record, forKey: "layoutExceptions")
+    let words = Preferences.layoutSettings(defaults: defaults).exceptions.words
+    #expect(words == LayoutExceptions.standard.union(["mycli"]))
+    let stored = try #require(defaults.dictionary(forKey: "layoutExceptions"))
+    #expect((stored as NSDictionary).isEqual(record as NSDictionary))
+
+    Preferences.setExceptionWords(words.union(["othercli"]), defaults: defaults)
+    let reopened = try #require(UserDefaults(suiteName: name))
+    #expect(
+      Preferences.layoutSettings(defaults: reopened).exceptions.words
+        == LayoutExceptions.standard.union(["mycli", "othercli"]))
+  }
+}
+
+@Test @MainActor func malformedExceptionRecordsRejectInvalidAdditionsAndKeepAllDefaults() throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let records: [[String: Any]] = [
+    ["added": ["mycli", 31] as [Any], "removed": ["df"]],
+    ["added": ["mycli", "  "], "removed": ["df"], "unknown": 31],
+    ["added": ["mycli", "two words"], "removed": ["df"], "unknown": 31],
+  ]
+  for record in records {
+    defaults.set(record, forKey: "layoutExceptions")
+    let words = Preferences.layoutSettings(defaults: defaults).exceptions.words
+    #expect(words == LayoutExceptions.standard)
+  }
+}
+
+@Test @MainActor func validExceptionRecordsHonorIntentionalRemovals() throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  defaults.set(["added": ["mycli"], "removed": ["df"]], forKey: "layoutExceptions")
+  #expect(
+    Preferences.layoutSettings(defaults: defaults).exceptions.words
+      == LayoutExceptions.standard.subtracting(["df"]).union(["mycli"]))
+}
+
 @Test @MainActor func simplifiedModesMapLegacySuggestToManualAndGateAICommands() {
   let name = "TypingAssistantTests.\(UUID().uuidString)"
   let defaults = UserDefaults(suiteName: name)!
@@ -274,6 +323,23 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
     monitor.refreshState()
   }
   #expect(received == ["Auto", "Manual", "Auto"])
+}
+
+@Test @MainActor func updatingOneAppModeKeepsUnknownSiblingValues() throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  defaults.set(["test.auto": "Auto", "test.future": "Future"], forKey: "appModes")
+  Preferences.setAppMode(.manual, for: "test.auto", defaults: defaults)
+  #expect(
+    defaults.dictionary(forKey: "appModes") as? [String: String]
+      == ["test.auto": "Manual", "test.future": "Future"])
+  Preferences.setAppMode(.inherited, for: "test.auto", defaults: defaults)
+  #expect(
+    defaults.dictionary(forKey: "appModes") as? [String: String] == ["test.future": "Future"])
+  Preferences.setAppMode(.auto, for: Preferences.ownBundle, defaults: defaults)
+  #expect(
+    defaults.dictionary(forKey: "appModes") as? [String: String] == ["test.future": "Future"])
 }
 
 @Test @MainActor func inputMonitorQueuesTypingAndInvalidationInOrder() async throws {
@@ -1498,6 +1564,42 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
   #expect(ModelMode.allCases.map(\.title) == ["Apple", "Let Pim choose", "Custom"])
 }
 
+@Test @MainActor func appOverridesKeepExplicitOnAndOffWhenOneValueIsInvalid() throws {
+  let name = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let overrides: [String: Any] = ["test.on": true, "test.off": false, "test.invalid": "false"]
+  defaults.set(overrides, forKey: "appOverrides")
+
+  #expect(Preferences.appOverrides(defaults: defaults) == ["test.on": true, "test.off": false])
+  #expect(!Preferences.assistantEnabled(in: "test.off", defaults: defaults))
+  #expect(Preferences.assistantEnabled(in: "test.invalid", defaults: defaults))
+  #expect(Preferences.assistantEnabled(in: "test.missing", defaults: defaults))
+}
+
+@Test(arguments: [false, nil]) @MainActor
+func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
+  let name = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let overrides: [String: Any] = [
+    "test.on": true, "test.off": false, "test.invalid": "false", "test.edit": true,
+  ]
+  defaults.set(overrides, forKey: "appOverrides")
+
+  Preferences.setAssistantEnabled(value, for: "test.edit", defaults: defaults)
+
+  let stored = try #require(defaults.dictionary(forKey: "appOverrides"))
+  #expect(stored["test.on"] as? Bool == true)
+  #expect(stored["test.off"] as? Bool == false)
+  #expect(stored["test.invalid"] as? String == "false")
+  if let value {
+    #expect(stored["test.edit"] as? Bool == value)
+  } else {
+    #expect(stored["test.edit"] == nil)
+  }
+}
+
 @Test @MainActor func perAppKeyboardLanguageIsStoredPerBundleAndStopsWhilePaused() {
   let name = "TypingAssistantTests.\(UUID().uuidString)"
   let defaults = UserDefaults(suiteName: name)!
@@ -1522,6 +1624,129 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
   #expect(Preferences.perAppKeyboards(defaults: defaults) == ["com.example.Terminal": .english])
 }
 
+@Test @MainActor func removingAppWithOnlyRememberedKeyboardPreservesMixedSiblingRules() throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let selected = "test.selected"
+  let other = "test.other"
+  let malformed = "test.malformed"
+  Preferences.setAssistantEnabled(true, for: selected, defaults: defaults)
+  defaults.set([selected: "test.ime", other: "test.other.ime"], forKey: "lastUsedKeyboards")
+  let mixedModes: [String: Any] = [other: "Auto", malformed: 17]
+  let mixedKeyboards: [String: Any] = [other: KeyboardLayout.thai.rawValue, malformed: 23]
+  defaults.set(mixedModes, forKey: "appModes")
+  defaults.set(mixedKeyboards, forKey: "perAppKeyboards")
+
+  Preferences.setAssistantEnabled(nil, for: selected, defaults: defaults)
+
+  let modes = try #require(defaults.dictionary(forKey: "appModes"))
+  #expect(modes[other] as? String == "Auto")
+  #expect(modes[malformed] as? Int == 17)
+  let fixed = try #require(defaults.dictionary(forKey: "perAppKeyboards"))
+  #expect(fixed[other] as? String == KeyboardLayout.thai.rawValue)
+  #expect(fixed[malformed] as? Int == 23)
+  #expect(
+    defaults.dictionary(forKey: "lastUsedKeyboards") as? [String: String]
+      == [other: "test.other.ime"])
+}
+
+@Test(arguments: ["Manual", "Future"], [KeyboardLayout.english.rawValue, "test.future.ime"])
+@MainActor func removingAppClearsOnlyItsMixedTableRules(mode: String, keyboard: String) throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let selected = "test.selected"
+  let other = "test.other"
+  let malformed = "test.malformed"
+  Preferences.setAssistantEnabled(true, for: selected, defaults: defaults)
+  let mixedModes: [String: Any] = [selected: mode, other: "Auto", malformed: 17]
+  let mixedKeyboards: [String: Any] = [
+    selected: keyboard, other: KeyboardLayout.thai.rawValue, malformed: 23,
+  ]
+  defaults.set(mixedModes, forKey: "appModes")
+  defaults.set(mixedKeyboards, forKey: "perAppKeyboards")
+
+  Preferences.setAssistantEnabled(nil, for: selected, defaults: defaults)
+
+  let modes = try #require(defaults.dictionary(forKey: "appModes"))
+  #expect(modes[selected] == nil)
+  #expect(modes[other] as? String == "Auto")
+  #expect(modes[malformed] as? Int == 17)
+  let fixed = try #require(defaults.dictionary(forKey: "perAppKeyboards"))
+  #expect(fixed[selected] == nil)
+  #expect(fixed[other] as? String == KeyboardLayout.thai.rawValue)
+  #expect(fixed[malformed] as? Int == 23)
+  #expect(Preferences.appModes(defaults: defaults).isEmpty)
+  #expect(Preferences.perAppKeyboards(defaults: defaults).isEmpty)
+}
+
+@Test @MainActor func removingAppClearsItsModeAndFixedKeyboard() throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let selected = "test.selected"
+  let other = "test.other"
+  Preferences.setAssistantEnabled(true, for: selected, defaults: defaults)
+  defaults.set([selected: "Manual", other: "Auto"], forKey: "appModes")
+  defaults.set(
+    [selected: KeyboardLayout.english.rawValue, other: KeyboardLayout.thai.rawValue],
+    forKey: "perAppKeyboards")
+
+  Preferences.setAssistantEnabled(nil, for: selected, defaults: defaults)
+
+  #expect(defaults.dictionary(forKey: "appModes") as? [String: String] == [other: "Auto"])
+  #expect(
+    defaults.dictionary(forKey: "perAppKeyboards") as? [String: String]
+      == [other: KeyboardLayout.thai.rawValue])
+}
+
+@Test @MainActor func perAppKeyboardCleanupTouchesOnlySelectedStringInMixedTable() throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let selected = "test.selected"
+  let blank = "test.blank"
+  let malformed = "test.malformed"
+  let remembered: [String: Any] = [
+    selected: KeyboardLayout.thai.rawValue, blank: "", malformed: 17,
+  ]
+  defaults.set(remembered, forKey: "lastUsedKeyboards")
+  defaults.set([blank: KeyboardLayout.thai.rawValue], forKey: "perAppKeyboards")
+  Preferences.setPerAppKeyboard(.english, for: selected, defaults: defaults)
+  var stored = try #require(defaults.dictionary(forKey: "lastUsedKeyboards"))
+  #expect(stored[selected] == nil)
+  #expect(stored[blank] as? String == "")
+  #expect(stored[malformed] as? Int == 17)
+  #expect(
+    Preferences.perAppKeyboards(defaults: defaults) == [selected: .english, blank: .thai])
+  Preferences.setPerAppKeyboard(nil, for: blank, defaults: defaults)
+  stored = try #require(defaults.dictionary(forKey: "lastUsedKeyboards"))
+  #expect(stored[blank] == nil)
+  #expect(stored[malformed] as? Int == 17)
+  #expect(Preferences.perAppKeyboards(defaults: defaults) == [selected: .english])
+}
+
+@Test @MainActor func malformedRememberedEntryStaysAndDoesNotActivateHiddenChoices() throws {
+  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let malformed = "test.malformed"
+  let other = "test.other"
+  let remembered: [String: Any] = [
+    malformed: 17, other: KeyboardLayout.thai.rawValue,
+  ]
+  defaults.set(remembered, forKey: "lastUsedKeyboards")
+  defaults.set([other: KeyboardLayout.english.rawValue], forKey: "perAppKeyboards")
+  Preferences.setPerAppKeyboard(nil, for: malformed, defaults: defaults)
+  let stored = try #require(defaults.dictionary(forKey: "lastUsedKeyboards"))
+  #expect(stored[malformed] as? Int == 17)
+  #expect(stored[other] as? String == KeyboardLayout.thai.rawValue)
+  #expect(Preferences.lastUsedKeyboards(defaults: defaults)[other] == nil)
+  let fixed = Preferences.perAppKeyboards(defaults: defaults)
+  #expect(Preferences.keyboardOnActivation(of: other, table: fixed, paused: false) == .english)
+}
+
 @Test @MainActor func lateAppActivationsCannotSwitchOrLearnAnotherAppsKeyboard() throws {
   let name = "TypingAssistantTests.\(UUID())"
   let defaults = try #require(UserDefaults(suiteName: name))
@@ -1535,7 +1760,10 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
 
   Preferences.setPerAppKeyboard(.english, for: app, defaults: defaults)
   #expect(activate(frontmost: "test.editor") == nil)
-  #expect(activate(frontmost: app) == KeyboardLayout.english.rawValue)
+  let selected = try #require(activate(frontmost: app))
+  #expect(KeyboardLayout(sourceID: selected) == .english)
+  #expect(selected == Keyboard.sourceID(for: .english))
+  #expect(Preferences.perAppKeyboards(defaults: defaults)[app] == .english)
   Preferences.useLastKeyboard(for: app, defaults: defaults)
   #expect(activate(frontmost: "test.editor") == nil)
   #expect(activate(frontmost: nil) == nil)

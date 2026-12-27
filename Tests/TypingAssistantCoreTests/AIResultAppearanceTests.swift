@@ -251,7 +251,7 @@ import Testing
     result.hide()
   }
   result.onCopy = { copies += 1 }
-  result.onReplace = { replacements += 1 }
+  result.onReplace = { _ in replacements += 1 }
 
   for action in [ShortcutAction.translation, .rewrite] {
     let expectedDismissals = dismissed

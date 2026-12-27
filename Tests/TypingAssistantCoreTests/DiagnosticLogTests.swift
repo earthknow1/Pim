@@ -799,6 +799,36 @@ func deletingTheLogRefusesAChangedFolder(link: Bool) async throws {
   }
 }
 
+@Test @MainActor func retryingLogDeletionClearsTheFailureAfterTheFolderReturns() async throws {
+  let fm = FileManager.default
+  let root = try makeTemporaryDirectory()
+  let suite = "Log.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer {
+    defaults.removePersistentDomain(forName: suite)
+    try? fm.removeItem(at: root)
+  }
+  let folder = root.appending(path: "Pim")
+  let moved = root.appending(path: "moved")
+  let name = "events-2026-12-01.jsonl"
+  try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+  try Data("event".utf8).write(to: folder.appending(path: name))
+  try Data("keep".utf8).write(to: folder.appending(path: "notes.txt"))
+  let setting = DiagnosticLogSetting(log: DiagnosticLog(directory: folder), defaults: defaults)
+  await setting.set(false)
+  try #require(setting.offersRemoval)
+
+  try fm.moveItem(at: folder, to: moved)
+  await setting.removeFiles()
+  #expect(setting.failed && setting.offersRemoval)
+  #expect(fm.fileExists(atPath: moved.appending(path: name).path))
+
+  try fm.moveItem(at: moved, to: folder)
+  await setting.removeFiles()
+  #expect(!setting.failed && !setting.offersRemoval && !setting.enabled)
+  #expect(try fm.contentsOfDirectory(atPath: folder.path) == ["notes.txt"])
+}
+
 @Test(arguments: [false, true]) @MainActor
 func aLinkedLogFolderReportsWhyTheFilesStay(parent: Bool) async throws {
   let fm = FileManager.default

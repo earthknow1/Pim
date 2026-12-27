@@ -344,6 +344,34 @@ func unwrapInputTagsDropsAStrayTagAtEitherEnd(output: String, source: String, ex
   }
 }
 
+@Test(arguments: ["\n\n", "\n \t\n", "\n\u{00A0}\n", "\r\n\r\n", "\r\n \t\r\n", "\u{2029}"])
+@MainActor func browserBulletsOnlyCountWithinTheirParagraph(separator: String) {
+  let caption = "News • Today"
+  let list = "• First\n• Second"
+  for text in [
+    caption + separator + list,
+    list + separator + caption,
+    caption + separator + "Weather • Tomorrow",
+  ] {
+    #expect(AIService.restoringBulletLines(text) == text)
+  }
+}
+
+@Test(arguments: ["\n", "\r\n"]) @MainActor
+func wrappedBrowserListKeepsItsContinuation(newline: String) {
+  let text = "• A\(newline)  continuation • B"
+  #expect(AIService.restoringBulletLines(text) == "• A\(newline)  continuation\n• B")
+}
+
+@Test @MainActor func restoringBrowserBulletsPreservesTokensAndIsIdempotent() {
+  let caption = "📌 News • Today `a • b`"
+  let gap = "\r\n \t\r\n"
+  let text = "\(caption)\(gap)• T-42 `x• y`  • 12.5%\(gap)Done.• Next"
+  let restored = AIService.restoringBulletLines(text)
+  #expect(restored == "\(caption)\(gap)• T-42 `x• y`\n• 12.5%\(gap)Done.\n• Next")
+  #expect(AIService.restoringBulletLines(restored) == restored)
+}
+
 @Test @MainActor func translationSendsBrowserBulletsAsSeparateLines() async throws {
   let service = makeTestAIService(
     fmAvailable: { true },

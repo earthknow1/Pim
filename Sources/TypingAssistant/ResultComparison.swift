@@ -230,14 +230,14 @@ private struct RewriteChanges: Sendable {
     func compare(_ old: ArraySlice<String>, _ new: ArraySlice<String>) {
       guard !Task.isCancelled else { return }
       let common = zip(old, new).prefix(while: ==).count
-      if common > 0 { body.append(old.prefix(common).joined()) }
+      if common > 0 { body.append(new.prefix(common).joined()) }
       let left = old.dropFirst(common)
       let right = new.dropFirst(common)
       let trailing = zip(left.reversed(), right.reversed()).prefix(while: ==).count
       let before = left.dropLast(trailing)
       let after = right.dropLast(trailing)
       defer {
-        if trailing > 0 { body.append(left.suffix(trailing).joined()) }
+        if trailing > 0 { body.append(right.suffix(trailing).joined()) }
       }
       if before.isEmpty || after.isEmpty {
         if !before.isEmpty { body.mark(before.joined(), removed: true) }
