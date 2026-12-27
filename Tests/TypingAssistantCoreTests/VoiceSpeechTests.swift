@@ -10,15 +10,22 @@ import Testing
   let tokenizer = VoiceAsset(
     name: "tokenizer.json", bytes: 3,
     sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-  let assets = VoiceAssets(directory: root, files: [tokenizer]) { _ in
-    let temp = URL.temporaryDirectory.appending(path: UUID().uuidString)
-    try Data("bad".utf8).write(to: temp)
-    return temp
+  await confirmation("Fetched the wrong tokenizer") { fetched in
+    let assets = VoiceAssets(
+      directory: root, files: [tokenizer],
+      fetch: { _ in
+        let temp = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data("bad".utf8).write(to: temp)
+        fetched()
+        return temp
+      }, availableCapacity: { _ in .max })
+    #expect(assets.status == .notInstalled)
+    await assets.prepare().value
+    #expect(assets.status == .failed)
+    await #expect(throws: VoiceSpeechError.modelUnavailable) {
+      try await assets.verifiedDirectory()
+    }
   }
-  #expect(assets.status == .notInstalled)
-  await assets.prepare().value
-  #expect(assets.status == .failed)
-  await #expect(throws: VoiceSpeechError.modelUnavailable) { try await assets.verifiedDirectory() }
 }
 
 /// The signed worker is an external executable. This stand-in consumes the same

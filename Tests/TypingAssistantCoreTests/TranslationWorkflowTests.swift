@@ -90,6 +90,20 @@ import Testing
   try TranslationRewrite(text: "Thanks", language: .english).validate("Thank you")
 }
 
+@Test @MainActor func cancelledTranslationRewriteSkipsGeneration() async {
+  var calls = 0
+  let result = await Task { @MainActor in
+    let rewrite = TranslationRewrite(text: "Thanks", language: .english)
+    withUnsafeCurrentTask { $0?.cancel() }
+    return await rewrite.run(tone: .professional) { _, _, _ in
+      calls += 1
+      return .failure(.failed)
+    }
+  }.value
+  #expect(throws: CommandStatus.cancelled) { try result.get() }
+  #expect(calls == 0)
+}
+
 @Test @MainActor func reviewShowsMissingCuesEvenWhenComparisonIsOff() {
   for (source, answer) in [
     (
@@ -566,4 +580,20 @@ func thaiVerificationCueNeedsBothPartsInOneStretch(source: String, asksToVerify:
   #expect(
     TranslationReview.needsReview(source: source, answer: "Send it.", target: .english)
       == asksToVerify)
+}
+
+@Test(arguments: [
+  ("\n", false), ("\r", false), ("\r\n", false), ("\u{000B}", false), ("\u{000C}", false),
+  ("\u{0085}", false), ("\u{2028}", false), ("\u{2029}", false),
+  (".", false), ("!", false), ("?", false), (" ", true), ("\t", true),
+])
+func thaiVerificationCueRespectsBoundariesInTranslationAndRewrite(separator: String, hasCue: Bool) {
+  let text = "ตรวจงาน\(separator)เสร็จ"
+  #expect(
+    TranslationReview.needsReview(source: text, answer: "Send it.", target: .english) == hasCue)
+  #expect(
+    TranslationReview.losesRewriteCue(source: text, answer: "ส่งเลย", language: .thai) == hasCue)
+  #expect(
+    TranslationReview.losesRewriteCue(source: "ตรวจงานเสร็จ", answer: text, language: .thai)
+      == !hasCue)
 }

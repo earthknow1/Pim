@@ -791,7 +791,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
 @MainActor private struct AIResultPopoverView: View {
   let model: AIResultViewModel
   let onCopy: () -> Void
-  let onReplace: () -> Void
+  let onReplace: (UUID) -> Void
   let onCompare: () -> Void
   let onCompared: (UUID) -> Void
   let onToggleExpand: () -> Void
@@ -848,7 +848,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
             ? [
               AnswerAction(
                 id: "replace", title: "Replace", shortcut: shortcut(for: .replace),
-                perform: onReplace)
+                perform: { onReplace(id) })
             ] : [])
             + [
               AnswerAction(
@@ -888,7 +888,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
     (id: UUID, display: ResultComparison, reading: PanelReadingPosition?)?
   var onScrollTargetChange: ((frame: NSRect, id: UUID)?) -> Void = { _ in }
   var onCopy: () -> Void = {}
-  var onReplace: () -> Void = {}
+  var onReplace: (UUID) -> Void = { _ in }
   var onDismiss: () -> Void = {}
   var onEscape: (() -> Void)?
   var onMenuTracking: (Bool) -> Void = { _ in }
@@ -919,11 +919,11 @@ private struct ResultMoreMenu: NSViewRepresentable {
     let root = AIResultPopoverView(
       model: viewModel,
       onCopy: { [weak self] in self?.onCopy() },
-      onReplace: { [weak self] in
-        let answer = self?.displayedResultID
+      onReplace: { [weak self] answer in
+        guard self?.displayedResultID == answer else { return }
         self?.afterReturningKeyboard { [weak self] in
           // Back can show another answer meanwhile.
-          if self?.displayedResultID == answer { self?.onReplace() }
+          if self?.displayedResultID == answer { self?.onReplace(answer) }
         }
       },
       onCompare: { [weak self] in self?.updateComparison() },

@@ -10,6 +10,7 @@ mkdir -p "$dir" "$out"
 if [ ! -f "$dir/src.tar.gz" ]; then
   curl --fail --silent --show-error --location --retry 3 \
     "https://codeload.github.com/tanawat011/langslip/tar.gz/$revision" -o "$dir/src.tar.gz.part"
+  printf '%s  %s\n' "$sha256" "$dir/src.tar.gz.part" | shasum -a 256 -c -
   mv "$dir/src.tar.gz.part" "$dir/src.tar.gz"
 fi
 printf '%s  %s\n' "$sha256" "$dir/src.tar.gz" | shasum -a 256 -c -

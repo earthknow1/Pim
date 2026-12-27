@@ -74,16 +74,17 @@ private func blankRaster() throws -> CGImage {
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["TA_QUICK_OCR"] == "1"))
 @MainActor func ocrPreparationExercisesMultipleScriptsInVision() async throws {
+  let text = OSAllocatedUnfairLock<String?>(initialState: nil)
   let preparation = OCRPreparation { image in
-    let lines = try #require(
-      try? await RecognizedLine.readCancellable(using: .init(cgImage: image)))
-    let text = lines.map(\.text).joined()
-    #expect(text.contains("report"))
-    #expect(text.contains("สวัสดี"))
-    #expect(text.contains("العالم"))
+    let lines = try await RecognizedLine.readCancellable(using: .init(cgImage: image))
+    text.withLock { $0 = lines.map(\.text).joined() }
   }
   let work = try #require(preparation.start())
   await work.value
+  let recognized = try #require(text.withLock { $0 })
+  #expect(recognized.contains("report"))
+  #expect(recognized.contains("สวัสดี"))
+  #expect(recognized.contains("العالم"))
 }
 
 // Hold perform open until the task actually invokes Vision's cancellation API.

@@ -367,11 +367,9 @@ import AppKit
         {
           if chunk.count > 1 { chunks.append(String(chunk.dropLast())) }
           chunk = String(last) + separators
-        } else if index < text.endIndex,
+        } else if start == text.startIndex, index < text.endIndex,
           separators.utf16.count + String(text[index]).utf16.count <= 16
         {
-          // Only at the start of the text, or next to a grapheme that fills its own chunk.
-          if !chunk.isEmpty { chunks.append(chunk) }
           chunk = String(separators) + String(text[index])
           text.formIndex(after: &index)
         } else {

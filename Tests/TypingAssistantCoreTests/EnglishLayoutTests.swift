@@ -132,6 +132,21 @@ func aWordWithAnAccentIsNeverConverted(id: String, word: String) async {
   }
 }
 
+@Test(arguments: ["\u{212B}ngstrom", "\u{2126}mega"]) @MainActor
+func angstromAndOhmSignsProtectTheWholeWord(word: String) throws {
+  let converted = try #require(
+    LayoutDetection.manualConversion(
+      "wmp \(word)", activeKeyboardID: abc, preservingLiterals: true, isSelection: true))
+  #expect(converted.text.utf8.elementsEqual("ไทย \(word)".utf8))
+  #expect(LayoutDetection.conversionSpan(before: word, truncated: false) == nil)
+}
+
+@Test @MainActor func kAndTheKelvinSignStillAllowConversionAtTheCaret() {
+  #expect(LayoutDetection.conversionSpan(before: "Kelvin", truncated: false)?.range.location == 0)
+  #expect(
+    LayoutDetection.conversionSpan(before: "\u{212A}elvin", truncated: false)?.range.location == 1)
+}
+
 @Test @MainActor func autoAndManualWorkOnABCExtended() async throws {
   let (field, commands) = commandFixture("")
   field.keyboardID = extended

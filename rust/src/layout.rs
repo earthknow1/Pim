@@ -701,18 +701,24 @@ struct SelectionToken<'a> {
 }
 
 fn selection_parts(text: &str) -> impl Iterator<Item = (&str, bool)> {
+    let mut tildes = tilde_openings(text);
     let mut rest = text;
     std::iter::from_fn(move || {
         if rest.is_empty() {
             return None;
         }
-        let Some(offset) = rest.find('`') else {
+        let start = start_of(text, rest);
+        // A previous code span may have consumed several candidate openings.
+        while tildes.last().is_some_and(|&opening| opening < start) {
+            tildes.pop();
+        }
+        let limit = tildes.last().copied().unwrap_or(text.len());
+        let opening = text[start..limit].find('`').map_or(limit, |i| start + i);
+        let Some(&marker) = text.as_bytes().get(opening) else {
             return Some((std::mem::take(&mut rest), ""));
         };
-        let start = start_of(text, rest);
-        let opening = start + offset;
-        let length = backtick_run(&text[opening..]);
-        let end = fenced_code_end(text, opening, length)
+        let length = marker_run(&text[opening..], marker);
+        let end = fenced_code_end(text, opening, marker, length)
             .unwrap_or_else(|| inline_code_end(text, opening + length, length));
         let plain = &text[start..opening];
         let code = &text[opening..end];
@@ -726,32 +732,51 @@ fn selection_parts(text: &str) -> impl Iterator<Item = (&str, bool)> {
     })
 }
 
-fn backtick_run(text: &str) -> usize {
-    text.bytes().take_while(|&b| b == b'`').count()
+fn marker_run(text: &str, marker: u8) -> usize {
+    text.bytes().take_while(|&b| b == marker).count()
 }
 
-fn fenced_code_end(text: &str, opening: usize, length: usize) -> Option<usize> {
-    let fence_space = |c| is_inline_space(c) || c == '\t';
+fn tilde_openings(text: &str) -> Vec<usize> {
+    let mut openings = Vec::new();
+    if !text.contains("~~~") {
+        return openings;
+    }
+    // Check for a possible closer in reverse so unmatched openers never rescan the suffix.
+    let mut longest_close = 0;
+    for line in text.rsplit(['\n', '\r']) {
+        let fence = line.trim_matches(list_space);
+        let length = marker_run(fence, b'~');
+        if length >= 3 && length <= longest_close {
+            openings.push(start_of(text, fence));
+        }
+        if length == fence.len() {
+            longest_close = longest_close.max(length);
+        }
+    }
+    openings
+}
+
+fn fenced_code_end(text: &str, opening: usize, marker: u8, length: usize) -> Option<usize> {
     if length < 3
         || !text[..opening]
             .chars()
             .rev()
             .take_while(|&c| !matches!(c, '\n' | '\r'))
-            .all(fence_space)
+            .all(list_space)
     {
         return None;
     }
     let after = opening + length;
     let mut lines = text[after..].split_inclusive(['\n', '\r']);
     let opening_line = lines.next().unwrap_or("");
-    if opening_line.contains('`') {
+    if marker == b'`' && opening_line.contains('`') {
         return None;
     }
     let mut offset = after + opening_line.len();
     for line in lines {
         let contents = line.trim_end_matches(['\n', '\r']);
-        let fence = contents.trim_matches(fence_space);
-        if fence.len() >= length && backtick_run(fence) == fence.len() {
+        let fence = contents.trim_matches(list_space);
+        if fence.len() >= length && marker_run(fence, marker) == fence.len() {
             return Some(offset + contents.len());
         }
         offset += line.len();
@@ -762,7 +787,7 @@ fn fenced_code_end(text: &str, opening: usize, length: usize) -> Option<usize> {
 fn inline_code_end(text: &str, mut end: usize, length: usize) -> usize {
     while let Some(offset) = text[end..].find('`') {
         end += offset;
-        let close_length = backtick_run(&text[end..]);
+        let close_length = marker_run(&text[end..], b'`');
         end += close_length;
         if close_length == length {
             return end;
@@ -791,6 +816,15 @@ fn standalone_number(word: &str) -> bool {
 }
 
 fn after_number(text: &str) -> Option<&str> {
+    // Match YYYY-MM-DD by shape alone, before stripping any sign or currency prefix.
+    if let Some((date, rest)) = text.split_at_checked(10) {
+        if date.bytes().enumerate().all(|(i, byte)| match i {
+            4 | 7 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        }) {
+            return Some(rest);
+        }
+    }
     let digits = text.strip_prefix(['+', '-', '$']).unwrap_or(text);
     fn after_digits(text: &str) -> Option<&str> {
         let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());

@@ -37,6 +37,17 @@ MLX = Path("Contents/Frameworks/libmlx.dylib")
 MLX_BUILD = b"/Users/runner/actions-runner/_work/mlx/mlx/"
 
 
+def mentions_pin(notices, pin):
+    # Underscores can wrap a Markdown token but also belong to crate names.
+    # A period can end a sentence or introduce another version component.
+    pattern = (
+        r"""(?:^|[\s`*|(\[{"'“‘,;])(_{0,2})"""
+        + re.escape(pin)
+        + r"""\1(?=\.?(?:$|[\s`*|)\]}"'”’,;:!?]))"""
+    )
+    return re.search(pattern, notices) is not None
+
+
 def pin_errors(root=ROOT):
     try:
         notices = (root / "Resources" / NOTICES).read_text(encoding="utf-8")
@@ -50,7 +61,7 @@ def pin_errors(root=ROOT):
             yield f"scripts/{script}: no pinned version found; update scripts/check-bundle.py"
         pins += found
     for pin in pins:
-        if pin not in notices:
+        if not mentions_pin(notices, pin):
             yield (
                 f"{pin}: pinned but not in Resources/{NOTICES};"
                 " read the licences of that version, then update the notices"
@@ -121,13 +132,17 @@ def path_errors(app, root=ROOT):
         else:
             continue
         name = file.relative_to(app)
-        found = [
-            data[match.start() : match.start() + 200].split(b"\0")[0]
-            for match in pattern.finditer(data)
-            if not (name == MLX and data.startswith(MLX_BUILD, match.start()))
-        ]
-        if found:
-            yield f"{name}: {len(found)} local paths, such as {found[0].decode(errors='replace')}"
+        count = 0
+        first_offset = None
+        for match in pattern.finditer(data):
+            offset = match.start()
+            if name == MLX and data.startswith(MLX_BUILD, offset):
+                continue
+            if first_offset is None:
+                first_offset = offset
+            count += 1
+        if count:
+            yield f"{name}: {count} local paths, first at byte offset {first_offset}"
 
 
 def main(arguments):

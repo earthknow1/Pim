@@ -66,6 +66,9 @@ public struct LayoutExceptions: Sendable {
   ]
 
   private static func matchesLiteral(_ token: String, _ word: String, canClose: Bool) -> Bool {
+    // Match Set<String> equality without using normalized offsets in the original text.
+    let token = token.decomposedStringWithCanonicalMapping
+    let word = word.decomposedStringWithCanonicalMapping
     var search = token.startIndex
     while search < token.endIndex,
       let range = token.range(of: word, options: .literal, range: search..<token.endIndex)
@@ -75,7 +78,8 @@ public struct LayoutExceptions: Sendable {
       {
         return true
       }
-      search = token.index(after: range.lowerBound)
+      // A leading Thai mark can share the opening wrapper's grapheme.
+      search = token.unicodeScalars.index(after: range.lowerBound)
     }
     return false
   }

@@ -88,9 +88,11 @@ fn synthetic_models() -> (Vec<u8>, Vec<u8>) {
     )
 }
 
+const SYNTHETIC_WORDS: &str = "hello\nhelp\nworld\n";
+
 fn synthetic_engine() -> Engine {
     let (english, thai) = synthetic_models();
-    Engine::new(&english, &thai, "hello\nhelp\nworld\n")
+    Engine::new(&english, &thai, SYNTHETIC_WORDS)
 }
 
 fn options() -> DetectionOptions {
@@ -149,6 +151,48 @@ fn literal_preference_preserves_standalone_values_only() {
         Some("สวัสดี 12")
     );
     assert_ne!(convert("12.", &english, true).as_deref(), Some("12."));
+}
+
+#[test]
+fn literal_preference_preserves_only_standalone_ascii_date_shapes() {
+    let (english, _) = maps();
+    let input = "l;ylfu 2026-12-26 8iy[";
+    assert_eq!(
+        convert(input, &english, true).as_deref(),
+        Some("สวัสดี 2026-12-26 ครับ")
+    );
+    assert_eq!(
+        convert(input, &english, false).as_deref(),
+        Some("สวัสดี /จ/ุขๅ/ข/ุ ครับ")
+    );
+    assert_eq!(
+        convert("2026-12-26\u{a0}l;ylfu\u{200b}0000-99-99", &english, true).as_deref(),
+        Some("2026-12-26\u{a0}สวัสดี\u{200b}0000-99-99")
+    );
+    for token in [
+        "12.",
+        "57'",
+        "2026/12/26",
+        "080-123-4567",
+        "+2026-12-26",
+        "-2026-12-26",
+        "$2026-12-26",
+        "2026-12-26%",
+        "x2026-12-26",
+        "2026-12-26x",
+        "2026-12-26.",
+        "026-12-26",
+        "2026-1-26",
+        "2026-12-6",
+        "2026-12-260",
+        "2026-12-๒๖",
+    ] {
+        assert_eq!(
+            convert(token, &english, true),
+            convert(token, &english, false),
+            "{token}"
+        );
+    }
 }
 
 #[test]
@@ -478,6 +522,133 @@ fn view(data: &[u8]) -> ffi::View {
     }
 }
 
+fn ffi_options() -> ffi::Options {
+    ffi::Options {
+        suggest: 0,
+        truncated: 0,
+        on_space: 1,
+        active_layout: 0,
+        auto_margin: 3.0,
+        suggest_margin: 2.0,
+        cut_penalty: 1.0,
+    }
+}
+
+fn ffi_keys(mapping: Mapping) -> Vec<ffi::KeyMapping> {
+    mapping
+        .into_iter()
+        .map(|(source, value)| {
+            let mut target = [0; 8];
+            target[0] = value.parse::<char>().unwrap() as u32;
+            ffi::KeyMapping {
+                source: source as u32,
+                target,
+                length: 1,
+            }
+        })
+        .collect()
+}
+
+enum LayoutQuery {
+    Detect,
+    RepairMixed,
+}
+
+impl LayoutQuery {
+    fn run(self, input: &str, options: ffi::Options) -> Option<(TextRange, u32, String)> {
+        let query = match self {
+            Self::Detect => ffi::ta_detect,
+            Self::RepairMixed => ffi::ta_repair_mixed,
+        };
+        let (english, thai) = synthetic_models();
+        let (forward, reverse) = maps();
+        let (forward, reverse) = (ffi_keys(forward), ffi_keys(reverse));
+        // SAFETY: all views and initialized key arrays outlive the query. Copy the returned
+        // bytes while live, then free the original buffer and handle once, even on failure.
+        let (result, bytes) = unsafe {
+            let engine = ffi::ta_engine_new(
+                view(&english),
+                view(&thai),
+                view(SYNTHETIC_WORDS.as_bytes()),
+            );
+            let result = query(
+                engine,
+                view(input.as_bytes()),
+                forward.as_ptr(),
+                forward.len(),
+                reverse.as_ptr(),
+                reverse.len(),
+                options,
+            );
+            let bytes = if result.text.data.is_null() {
+                None
+            } else {
+                Some(std::slice::from_raw_parts(result.text.data, result.text.length).to_vec())
+            };
+            ffi::ta_bytes_free(result.text);
+            ffi::ta_engine_free(engine);
+            (result, bytes)
+        };
+        if result.flags == 0 {
+            assert_eq!((bytes, result.text.length), (None, 0));
+            return None;
+        }
+        assert_eq!(result.flags, 1);
+        Some((
+            utf16_range(result.location, result.length),
+            result.layout,
+            String::from_utf8(bytes.unwrap()).unwrap(),
+        ))
+    }
+}
+
+#[test]
+fn ffi_detect_returns_utf16_range_and_respects_completion_options() {
+    use LayoutQuery::Detect;
+    let options = ffi_options();
+    assert_eq!(
+        Detect.run("🙂 hello l;ylfu 8iy[ ", options),
+        Some((utf16_range(9, 12), 1, "สวัสดี ครับ ".into()))
+    );
+    assert_eq!(Detect.run("l;ylfu", options), None);
+    let idle = ffi::Options {
+        on_space: 0,
+        ..options
+    };
+    assert_eq!(
+        Detect.run("l;ylfu", idle),
+        Some((utf16_range(0, 6), 1, "สวัสดี".into()))
+    );
+    assert_eq!(
+        Detect.run("l;ylfu", ffi::Options { suggest: 1, ..idle }),
+        None
+    );
+}
+
+#[test]
+fn ffi_repair_mixed_reports_only_a_unanimous_source_layout() {
+    use LayoutQuery::RepairMixed;
+    let options = ffi_options();
+    assert_eq!(
+        RepairMixed.run("l;ylfu กกีหำพ", options),
+        Some((utf16_range(0, 0), 0, "สวัสดี กกuser".into()))
+    );
+    assert_eq!(
+        RepairMixed.run("l;ylfu ครับ", options),
+        Some((utf16_range(0, 0), 1, "สวัสดี ครับ".into()))
+    );
+    assert_eq!(
+        RepairMixed.run("hello กกีหำพ", options),
+        Some((utf16_range(0, 0), 2, "hello กกuser".into()))
+    );
+    assert_eq!(RepairMixed.run("l;ylfu 8iy[", options), None);
+    let strict = ffi::Options {
+        suggest_margin: 100.0,
+        ..options
+    };
+    assert_eq!(RepairMixed.run("l;ylfu กกีหำพ", strict), None);
+}
+
 #[test]
 fn unreadable_resources_stop_auto_but_not_manual_conversion() {
     let (english, thai) = synthetic_models();
@@ -493,21 +664,14 @@ fn unreadable_resources_stop_auto_but_not_manual_conversion() {
         // SAFETY: readable views, a live handle freed once; the ABI refuses the long view unread.
         unsafe {
             let engine = ffi::ta_engine_new(english, view(&thai), view(words));
-            assert_eq!(ffi::ta_engine_available(engine), 0);
-            let options = ffi::Options {
-                suggest: 0,
-                truncated: 0,
-                on_space: 1,
-                active_layout: 0,
-                auto_margin: 3.0,
-                suggest_margin: 2.0,
-                cut_penalty: 1.0,
-            };
+            let available = ffi::ta_engine_available(engine);
             let none = std::ptr::null();
             let text = view(b"prefix l;ylfu");
-            let span = ffi::ta_conversion_span(engine, text, none, 0, none, 0, options);
-            assert_eq!((span.flags, span.location, span.length), (1, 7, 6));
+            let span = ffi::ta_conversion_span(engine, text, none, 0, none, 0, ffi_options());
+            ffi::ta_bytes_free(span.text);
             ffi::ta_engine_free(engine);
+            assert_eq!(available, 0);
+            assert_eq!((span.flags, span.location, span.length), (1, 7, 6));
         }
     }
 }
@@ -588,7 +752,7 @@ fn manual_bridges_one_short_word_between_confirmed_anchors() {
     let fixture = LayoutFixture::new(synthetic_engine());
     for middle in [
         "me", "ok", "a", "I", "in", "to", "is", "on", "of", "at", "no", "so", "do", "go", "we",
-        "it", "my", "lo", "mo", "]'", "=,",
+        "it", "my", "lo", "mo", "]'", "=,", "1-2",
     ] {
         let input = format!("l;ylfu {middle}\u{a0}8iy[");
         let result = fixture.span(&input, false, None).unwrap();
@@ -599,6 +763,7 @@ fn manual_bridges_one_short_word_between_confirmed_anchors() {
         "hello",
         "me ok",
         "12:30",
+        "2026-12-26",
         "/goal",
         "$scrutinize",
         "@file",
@@ -696,7 +861,15 @@ fn manual_neutral_span_uses_active_layout_and_respects_literals() {
     assert!(extended.extended);
     assert!(span("/-", false, None).is_none());
     assert!(span("/-", true, Some(Layout::Thai)).is_none());
-    for literal in ["123", "12:30", "- ", "* ", "+ "] {
+    for literal in [
+        "123",
+        "12:30",
+        "2026-12-26",
+        "l;ylfu 2026-12-26 ",
+        "- ",
+        "* ",
+        "+ ",
+    ] {
         assert!(
             span(literal, false, Some(Layout::English)).is_none(),
             "{literal}"
@@ -885,6 +1058,9 @@ fn mixed_repair_requires_two_inline_witnesses_and_protects_code_and_literals() {
         ("///", "///"),
         ("?", "?"),
         ("57'", "ถึง"),
+        ("12.", "ๅ/ใ"),
+        ("2026-12-26", "2026-12-26"),
+        ("2026/12/26", "2026/12/26"),
         ("-12.50", "-12.50"),
         ("+42", "+42"),
         ("12%", "12%"),
@@ -923,6 +1099,49 @@ fn mixed_repair_protects_complete_fenced_blocks_and_inline_code_spans() {
         fixture.repair("```js\nl;ylfu\n``` invalid\nl;ylfu ครับ"),
         None
     );
+}
+
+#[test]
+fn mixed_repair_protects_only_complete_tilde_fences() {
+    let fixture = LayoutFixture::new(synthetic_engine());
+    for code in [
+        "~~~js\nl;ylfu\n~~~\n",
+        "\t\u{a0}~~~~js\r\n`\r\n~~~\r\n~~~~ invalid\r\nl;ylfu\r\n\t~~~~~ \r\n",
+        "~~~\r```\rl;ylfu\r~~~\r",
+        "```\n~~~\n```\n~~~\nl;ylfu\n~~~\n",
+    ] {
+        assert_eq!(
+            fixture.repair(&format!("{code}l;ylfu ครับ")),
+            Some((format!("{code}สวัสดี ครับ"), Some(Layout::English))),
+            "{code:?}"
+        );
+    }
+    assert_eq!(
+        fixture.repair("~~~~js\nl;ylfu ครับ\n~~~\nl;ylfu\n~~~"),
+        Some((
+            "~~~~js\nสวัสดี ครับ\n~~~\nl;ylfu\n~~~".into(),
+            Some(Layout::English)
+        ))
+    );
+    for (before, after) in [
+        ("~~~js", ""),
+        ("~~~~js", "~~~"),
+        ("~~~js", "~~~ invalid"),
+        ("~~~js", "word~~~"),
+        ("~~js", "~~~"),
+        ("inline ~~~js", "~~~"),
+        ("l;ylfu~~~js", "~~~"),
+        ("~~ ~ ~~~", "~~~"),
+    ] {
+        assert_eq!(
+            fixture.repair(&format!("{before}\nl;ylfu\n{after}\nl;ylfu ครับ")),
+            Some((
+                format!("{before}\nสวัสดี\n{after}\nสวัสดี ครับ"),
+                Some(Layout::English)
+            )),
+            "{before:?} {after:?}"
+        );
+    }
 }
 
 #[test]

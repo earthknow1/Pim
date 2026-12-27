@@ -157,16 +157,7 @@ enum QuickInput {
   private(set) var hasTypedText = false
   private(set) var image: CGImage?
   private(set) var isScreenshot = false
-  private(set) var answer: CommandController.AIResponse? {
-    didSet {
-      display = answer.map {
-        ResultComparison(
-          action: action, original: translationBeforeRewrite?.answer.text ?? text,
-          answer: $0.text, mode: Preferences.comparison(action),
-          target: progress.translationTarget)
-      }
-    }
-  }
+  private(set) var answer: CommandController.AIResponse?
   private(set) var display: ResultComparison?
   private(set) var retry: TranslationRetry?
   private(set) var translationTone = RewriteTone.standard
@@ -226,12 +217,17 @@ enum QuickInput {
     isUserInput = false
     image = nil
     isScreenshot = false
-    answer = nil
+    clearAnswer()
     error = nil
     action = preferred == .rewrite ? .rewrite : .translation
     sourceBundle = bundle
     options = Preferences.aiOptions(in: sourceBundle)
     needsTranslationTarget = false
+  }
+
+  private func clearAnswer() {
+    answer = nil
+    display = nil
   }
 
   private func cancelPendingWork(reset: Bool = false) {
@@ -256,7 +252,7 @@ enum QuickInput {
     options.translationModelID = nil
     text = value
     phase = .editing
-    answer = nil
+    clearAnswer()
     error =
       Command.translation.acceptsSourceLength(value) ? nil : QuickInput.Failure.tooLong.rawValue
     changed()
@@ -305,7 +301,7 @@ enum QuickInput {
     translationBeforeRewrite = nil
     let trace = diagnostics.readImage(screenshot: translate)
     error = nil
-    answer = nil
+    clearAnswer()
     slowRead = false
     phase = .reading
     changed()
@@ -396,7 +392,7 @@ enum QuickInput {
     action = choice
     phase = .generating
     error = nil
-    answer = nil
+    clearAnswer()
     changed()
     task = Task { [weak self, generate, text, progress] in
       guard translation != nil || !Task.isCancelled else { return }
@@ -422,6 +418,10 @@ enum QuickInput {
               text: text, preferredTarget: request.preferredTarget))?.target
         }
         answer = response
+        display = ResultComparison(
+          action: action, original: translation?.text ?? text,
+          answer: response.text, mode: Preferences.comparison(action),
+          target: progress.translationTarget)
         if command == .translation {
           retry = TranslationRetry(models: models, source: text, options: request) {
             [weak self, weak progress] next in

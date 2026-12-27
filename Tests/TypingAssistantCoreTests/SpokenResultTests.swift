@@ -144,6 +144,47 @@ import Testing
   #expect(voice.said.count == 1)
 }
 
+/// Closing a gate while Core Audio is being asked drops the sentence, as an advance would.
+@Test(arguments: [false, true]) @MainActor
+func aSentenceWhoseGateClosesWhileAskingIsDropped(maySpeakCloses: Bool) async throws {
+  let voice = QuietVoice()
+  let (delay, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  let start = ContinuousClock.now
+  var time = start
+  var voiceOverIsOn = true
+  var allowed = true
+  let spoken = SpokenResult(
+    isOn: { voiceOverIsOn },
+    isReading: {
+      for await _ in delay {}
+      return false
+    }, voice: voice, now: { time })
+  spoken.maySpeak = { allowed }
+  #expect(spoken.say("Replaced"))
+  time = start + .milliseconds(500)
+  spoken.advance()
+  let blocked = try #require(spoken.question)
+  if maySpeakCloses { allowed = false } else { voiceOverIsOn = false }
+  // The answer arrives while the gate is closed.
+  release.finish()
+  await blocked.value
+  #expect(voice.said.isEmpty && spoken.question == nil)
+  // The gate opens again before the next pause. The old message is gone.
+  if maySpeakCloses { allowed = true } else { voiceOverIsOn = true }
+  time = start + .milliseconds(1_200)
+  spoken.advance()
+  if let question = spoken.question { await question.value }
+  #expect(voice.said.isEmpty)
+  // A fresh message at the next pause is still said.
+  #expect(spoken.say("Fresh"))
+  time += .milliseconds(500)
+  spoken.advance()
+  let fresh = try #require(spoken.question)
+  await fresh.value
+  #expect(voice.said == ["Fresh"])
+}
+
 /// macOS took 0.1 s to begin a sentence, ignored a stop before that and said all of it.
 @Test @MainActor func aSentenceThatBeginsLateIsStoppedUntilItHasEnded() async {
   let room = SpokenRoom()

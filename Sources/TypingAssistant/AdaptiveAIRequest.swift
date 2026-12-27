@@ -90,7 +90,8 @@ import TypingAssistantCore
     do {
       let layout = screenshot ? ScreenshotTranslation(text) : nil
       if screenshot, let translationTarget,
-        layout != nil || shortListItems(text, screenshot: true) != nil
+        layout != nil
+          || (text.contains(where: { $0 == "\n" }) && shortListItems(text, screenshot: true) != nil)
       {
         try Task.checkCancellation()
         let cells = text.split { $0.isNewline || $0 == "\t" }
@@ -120,8 +121,10 @@ import TypingAssistantCore
         // in isolation. Accept it only if every item also passes independently.
         let items = translationTarget == nil ? nil : shortListItems(input, screenshot: screenshot)
         let list = items != nil
-        // Validate framed lists item by item, but let surrounding paragraphs stream separately.
-        let batch = items?.dropFirst().allSatisfy { listMarker($0) != nil } == true
+        // Only LF lists bypass passage splitting. Other lists still need validation when grouped.
+        let batch =
+          items?.dropFirst().allSatisfy { listMarker($0) != nil } == true
+          && input.contains(where: { $0 == "\n" })
         if screenshot, let translationTarget, input != text || listMarker(input) != nil,
           ScreenshotTranslation.isIdentifier(
             contentWithoutListMarker(input), target: translationTarget)
@@ -197,10 +200,14 @@ import TypingAssistantCore
     return String(line.dropFirst(marker.count))
   }
 
+  private static func listLines(_ text: String) -> [Substring] {
+    text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+  }
+
   private static func shortListItems(_ text: String, screenshot: Bool) -> [String]? {
-    guard text.utf16.count <= 512, text.contains("\n") else { return nil }
+    guard text.utf16.count <= 512, text.contains(where: \.isNewline) else { return nil }
     // Vision can leave a blank line between widely spaced bullets.
-    let items = text.components(separatedBy: "\n").filter { !screenshot || !$0.isEmpty }
+    let items = listLines(text).filter { !screenshot || !$0.isEmpty }.map(String.init)
     guard items.count > 1 else { return nil }
     // Keep checking each marked row even when OCR includes headings or captions.
     if screenshot { return items.contains { listMarker($0) != nil } ? items : nil }
@@ -212,11 +219,13 @@ import TypingAssistantCore
   private static func validatedList(
     _ input: String, output: String, target: TranslationLanguage, screenshot: Bool
   ) throws -> String {
-    let sources = input.components(separatedBy: "\n")
-    let results = output.components(separatedBy: "\n")
+    let sources = listLines(input)
+    let results = listLines(output).map(String.init)
     guard sources.count == results.count else { throw CommandStatus.translationMismatch }
-    return try zip(sources, results).map { source, result in
-      if source.isEmpty && result.isEmpty { return "" }
+    return try zip(sources, results).map { row, result in
+      let separator = String(input[row.endIndex...].prefix(1))
+      let source = String(row)
+      if source.isEmpty && result.isEmpty { return separator }
       guard !source.isEmpty else { throw CommandStatus.translationMismatch }
       let marker = listMarker(source) ?? ""
       let content = result.dropFirst(listMarker(result)?.count ?? 0)
@@ -224,13 +233,13 @@ import TypingAssistantCore
       let sourceContent = source.dropFirst(marker.count)
       if screenshot, ScreenshotTranslation.isIdentifier(String(sourceContent), target: target) {
         guard content == sourceContent else { throw CommandStatus.translationMismatch }
-        return line
+        return line + separator
       }
       do {
         try PersonalGlossary.validateJoined(source: source, output: line, target: target)
       } catch { throw CommandStatus.translationMismatch }
-      return line
-    }.joined(separator: "\n")
+      return line + separator
+    }.joined()
   }
 
   private typealias Split = (left: String, separator: String, right: String)

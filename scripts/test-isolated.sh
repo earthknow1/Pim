@@ -8,5 +8,13 @@ export TA_SWIFT_TEST_RESULTS
 sh scripts/test.sh
 python3 scripts/check-diagnostics.py --swift-results \
     "$TA_SWIFT_TEST_RESULTS/swift.jsonl" "$TA_SWIFT_TEST_RESULTS/settings.jsonl"
-TA_QUICK_NATIVE=1 swift test --no-parallel --skip-build --filter nativePickersKeepTheSelection
-TA_AI_RESULT_SMOKE=1 swift test --no-parallel --skip-build --filter nativeLongResultScrolls
+TA_QUICK_NATIVE=1 swift test --no-parallel --skip-build --filter nativePickersKeepTheSelection \
+    --event-stream-output-path "$TA_SWIFT_TEST_RESULTS/picker.jsonl" --event-stream-version 0
+python3 scripts/check-diagnostics.py --require-swift-test \
+    "$TA_SWIFT_TEST_RESULTS/picker.jsonl" \
+    "Tests/TypingAssistantCoreTests/QuickActionsTests.swift#nativePickersKeepTheSelectionAndUseTheChosenOptions"
+TA_AI_RESULT_SMOKE=1 swift test --no-parallel --skip-build --filter nativeLongResultScrolls \
+    --event-stream-output-path "$TA_SWIFT_TEST_RESULTS/scroll.jsonl" --event-stream-version 0
+python3 scripts/check-diagnostics.py --require-swift-test \
+    "$TA_SWIFT_TEST_RESULTS/scroll.jsonl" \
+    "Tests/TypingAssistantCoreTests/AIResultAppearanceTests.swift#nativeLongResultScrollsAndClosesWithoutActivatingSource"

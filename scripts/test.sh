@@ -30,6 +30,11 @@ if [ "$#" -eq 0 ]; then
     settings=settingsNativeWindowPreservesLayoutAndInteraction
     run_swift_tests swift --skip "$settings"
     run_swift_tests settings --skip-build --filter "$settings"
+    if [ -n "${TA_SWIFT_TEST_RESULTS:-}" ]; then
+        python3 scripts/check-diagnostics.py --require-swift-test \
+            "$TA_SWIFT_TEST_RESULTS/settings.jsonl" \
+            "Tests/TypingAssistantCoreTests/SettingsLayoutTests.swift#$settings"
+    fi
 else
     run_swift_tests swift "$@"
 fi

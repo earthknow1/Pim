@@ -78,6 +78,11 @@ import Testing
     old + "\ncafé 👩🏽‍💻 red café end", new + " cafe\u{301} 👩🏽‍💻 blue cafe\u{301} done",
     display: old + "\n " + new + " cafe\u{301} 👩🏽‍💻 red blue cafe\u{301} end done",
     removed: [old + "\n", "red", "end"], added: [new + " ", "blue", "done"])
+
+  check(
+    "café glace\u{301} sucre\u{301}", "cafe\u{301} chaud sucré",
+    display: "cafe\u{301} glace\u{301} chaud sucré",
+    removed: ["glace\u{301}"], added: ["chaud"])
 }
 
 @Test @MainActor func settingsControlOriginalAndChangesSeparatelyForQuickActions() async throws {

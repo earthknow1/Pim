@@ -1155,38 +1155,41 @@ func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool, closes: Bool) async
   let initial = try #require(field.context)
   let source = TextSnapshot(
     context: initial, range: NSRange(location: 7, length: 6), text: "l;ylfu")
+  let replacement = "สวัสดี"
+  let evidence = ReplacementEvidence()
+  let count = field.view.string.utf16.count
   var away = false
   var counted = false
   var writes = 0
+  func confirmedCount() -> Int {
+    away = true
+    counted = true
+    return count
+  }
+  func keyboardStays() -> Bool {
+    defer { if closes { away = false } }
+    return !away
+  }
+  let direct: WriteResult
   if rangeWriter {
-    _ = await AccessibilityText.replaceRange(
-      source, with: "สวัสดี", caret: .endOfResult, window: { nil }, matches: { field.matches($0) },
-      matchesCount: {
-        away = true
-        counted = true
-        return true
-      }, maySubmit: { !away },
+    var length = try #require(evidence.measure(count, replacing: source, with: replacement))
+    direct = await AccessibilityText.replaceRange(
+      source, with: replacement, caret: .endOfResult, window: { nil }, matches: field.matches,
+      matchesCount: { length.stillMatches(confirmedCount()) },
+      maySubmit: { evidence.mayWrite(ifKeyboardStays: keyboardStays()) },
       write: { _, _ in
         writes += 1
         return (.success, true)
       }, readback: { _, _, _ in nil })
   } else {
-    _ = await AccessibilityText.replaceSelectedText(
-      source, with: "สวัสดี", caret: .endOfResult,
+    direct = await AccessibilityText.replaceSelectedText(
+      source, with: replacement, caret: .endOfResult, evidence: evidence,
       context: { field.context }, read: { field.read($0, in: $1) },
       select: {
         field.view.setSelectedRange($0)
         return true
-      }, characterCount: { 13 },
-      confirmedCount: { _ in
-        away = true
-        counted = true
-        return 13
-      },
-      keyboardStays: {
-        defer { if closes { away = false } }
-        return !away
-      },
+      }, characterCount: { count },
+      confirmedCount: { _ in confirmedCount() }, keyboardStays: keyboardStays,
       write: { _ in
         writes += 1
         return .success
@@ -1195,6 +1198,18 @@ func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool, closes: Bool) async
   #expect(counted && writes == 0)
   #expect(field.view.string == "I said l;ylfu")
   #expect(field.view.selectedRange() == initial.selection)
+  #expect(away == !closes)
+  guard case .notStarted = direct else {
+    Issue.record("Expected .notStarted after the panel took the keyboard")
+    return
+  }
+  _ = await AccessibilityText.replaceWithKeyboardFallback(
+    direct, canFallback: { evidence.mayPrepare && field.matches(source) },
+    keyboardWrite: {
+      Issue.record("A panel interruption must rule out keyboard fallback")
+      return .unverified
+    })
+  #expect(!evidence.mayWrite(ifKeyboardStays: !away))
 }
 
 /// The panel can close right after it hid the field. The next answer is healthy again.

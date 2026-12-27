@@ -148,6 +148,25 @@ private func installed(_ root: URL) -> Data? {
   #expect(files(root) == ["Partial-fixture.gguf"])
 }
 
+@Test(arguments: [false, true]) @MainActor
+func quittingAsTheCheckFinishesKeepsTheWholeDownload(wrongContent: Bool) async throws {
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let download = partialFile(root)
+  try body.write(to: download)
+  let destination = root.appending(path: "fixture.gguf")
+  let work = Task { @MainActor in
+    try await ModelFileStamp.installDownload(download, to: destination, preserving: nil) { _, _ in
+      withUnsafeCurrentTask { $0?.cancel() }
+      if wrongContent { throw ModelFileStamp.WrongContent() }
+    }
+  }
+  await #expect(throws: (any Error).self) { try await work.value }
+  #expect(work.isCancelled)
+  #expect(files(root) == ["Partial-fixture.gguf"])
+  #expect((try? Data(contentsOf: download)) == body)
+}
+
 /// Only content that was read and is wrong makes a finished download worthless.
 @Test @MainActor func onlyWrongContentRemovesAFinishedDownload() async throws {
   struct Unknown: Error {}
@@ -856,17 +875,22 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
     let root = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let asset = VoiceAsset(name: "tokenizer.json", bytes: 3, sha256: hexDigest(Data("abc".utf8)))
-    let assets = VoiceAssets(directory: root, files: [asset]) { download in
-      try Data((content ?? "abc").utf8).write(to: download.partial)
-      if content == nil {
-        try FileManager.default.setAttributes(
-          [.posixPermissions: 0], ofItemAtPath: download.partial.path)
-      }
-      return download.partial
+    await confirmation("Fetched the partial voice file") { fetched in
+      let assets = VoiceAssets(
+        directory: root, files: [asset],
+        fetch: { download in
+          try Data((content ?? "abc").utf8).write(to: download.partial)
+          if content == nil {
+            try FileManager.default.setAttributes(
+              [.posixPermissions: 0], ofItemAtPath: download.partial.path)
+          }
+          fetched()
+          return download.partial
+        }, availableCapacity: { _ in .max })
+      await assets.prepare().value
+      #expect(assets.status == .failed)
+      #expect(files(root) == (content == nil ? ["Partial-tokenizer.json"] : []))
     }
-    await assets.prepare().value
-    #expect(assets.status == .failed)
-    #expect(files(root) == (content == nil ? ["Partial-tokenizer.json"] : []))
   }
 
   @Test @MainActor func oneClickRemovesFinishedAndUnfinishedVoiceFiles() async throws {

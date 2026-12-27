@@ -91,53 +91,87 @@ import Testing
   #expect(capsDetail() == S.capsLockSummary.s)
 }
 
+@MainActor private final class HeldCapsWrite {
+  private var held: CheckedContinuation<Bool, Never>?
+
+  func suspend() async -> Bool {
+    guard !Task.isCancelled else { return false }
+    return await withCheckedContinuation { held = $0 }
+  }
+
+  private func release() {
+    let continuation = held
+    held = nil
+    continuation?.resume(returning: false)
+  }
+
+  func reapply(
+    _ setting: CapsLockSetting, beforeWake: () -> Void = {},
+    afterDebounce: (Task<Void, Never>) -> Void
+  ) async throws {
+    let pending = setting.pending
+    var wake: Task<Void, Never>?
+    do {
+      try await waitForQuickInput { self.held != nil }
+      beforeWake()
+      var debounced = false
+      let task = Task {
+        await CapsLockDelay.reapply(
+          setting: setting, keyboardPresent: { true }, wait: { _ in debounced = true })
+      }
+      wake = task
+      try await waitForQuickInput { debounced }
+      afterDebounce(task)
+    } catch {
+      // Drain both tasks before the test restores preferences.
+      wake?.cancel()
+      pending?.cancel()
+      release()
+      await pending?.value
+      await wake?.value
+      throw error
+    }
+    release()
+    await pending?.value
+    await wake?.value
+  }
+}
+
 @MainActor private func reapplyWakeWhileChangeHeld(
   deferChoice: Bool
-) async -> (CapsLockSetting, [Bool], Bool) {
+) async throws -> (CapsLockSetting, [Bool], Bool) {
   let setting = CapsLockSetting()
   var writes: [Bool] = []
   var applied = false
-  var held: CheckedContinuation<Bool, Never>?
+  let write = HeldCapsWrite()
   setting.apply = { enabled in
     writes.append(enabled)
-    if writes.count == 1 {
-      return await withCheckedContinuation { held = $0 }
-    }
+    if writes.count == 1 { return await write.suspend() }
     applied = enabled
     return true
   }
   setting.set(true)
-  while held == nil { await Task.yield() }
-  var debounced = false
-  let wake = Task {
-    await CapsLockDelay.reapply(
-      setting: setting, keyboardPresent: { true }, wait: { _ in debounced = true })
+  try await write.reapply(setting) { _ in
+    if deferChoice { setting.set(false) }
   }
-  while !debounced { await Task.yield() }
-  if deferChoice { setting.set(false) }
-  let pending = setting.pending
-  held?.resume(returning: false)
-  held = nil
-  await pending?.value
-  await wake.value
   return (setting, writes, applied)
 }
 
-@Test @MainActor func settingsCapsWakeReapplyDefersToPendingChoice() async {
+@Test @MainActor func settingsCapsWakeReapplyDefersToPendingChoice() async throws {
   let restore = preserveDefaults(["capsNoDelay"])
   defer { restore() }
   Preferences.setCapsLockNoDelay(false)
-  let (setting, writes, applied) = await reapplyWakeWhileChangeHeld(deferChoice: true)
+  let (setting, writes, applied) = try await reapplyWakeWhileChangeHeld(deferChoice: true)
   #expect(writes == [true])
   #expect(!setting.enabled && !Preferences.capsLockNoDelay)
   #expect(!setting.failed && !applied)
 }
 
-@Test @MainActor func settingsCapsWakeReapplyDoesNotOverrideFailedChange() async {
+@Test @MainActor func settingsCapsWakeReapplyDoesNotOverrideFailedChange() async throws {
   let restore = preserveDefaults(["capsNoDelay"])
   defer { restore() }
   Preferences.setCapsLockNoDelay(false)
-  let (setting, writes, applied) = await reapplyWakeWhileChangeHeld(deferChoice: false)
+  let (setting, writes, applied) = try await reapplyWakeWhileChangeHeld(deferChoice: false)
   #expect(writes == [true])
   #expect(!setting.enabled && !Preferences.capsLockNoDelay)
   #expect(setting.failed && !applied)
@@ -170,32 +204,23 @@ import Testing
 }
 
 @Test(arguments: [false, true], [false, true]) @MainActor
-func settingsCapsReconnectDuringDisable(reenable: Bool, cancelled: Bool) async {
+func settingsCapsReconnectDuringDisable(reenable: Bool, cancelled: Bool) async throws {
   let restore = preserveDefaults(["capsNoDelay"])
   defer { restore() }
   Preferences.setCapsLockNoDelay(true)
   let setting = CapsLockSetting()
   var writes: [Bool] = []
-  var held: CheckedContinuation<Bool, Never>?
+  let write = HeldCapsWrite()
   setting.apply = { enabled in
     writes.append(enabled)
-    if !enabled { return await withCheckedContinuation { held = $0 } }
+    if !enabled { return await write.suspend() }
     return true
   }
   setting.set(false)
-  while held == nil { await Task.yield() }
-  if reenable { setting.set(true) }
-  var debounced = false
-  let wake = Task {
-    await CapsLockDelay.reapply(
-      setting: setting, keyboardPresent: { true }, wait: { _ in debounced = true })
-  }
-  while !debounced { await Task.yield() }
-  let pending = setting.pending
-  if cancelled { wake.cancel() }
-  held?.resume(returning: false)
-  await pending?.value
-  await wake.value
+  try await write.reapply(
+    setting,
+    beforeWake: { if reenable { setting.set(true) } },
+    afterDebounce: { wake in if cancelled { wake.cancel() } })
   #expect(writes == (cancelled ? [false] : [false, true]))
   #expect(setting.enabled && Preferences.capsLockNoDelay)
   #expect(setting.failed == !reenable)

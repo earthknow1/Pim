@@ -633,6 +633,21 @@ func keyboardChunksKeepSeparatorsWithGraphemes(text: String) throws {
   #expect(KeyboardReplacement.unicodeChunks("a" + String(repeating: "\n", count: 16) + "b") == nil)
 }
 
+@Test @MainActor func keyboardChunksRefuseInteriorSeparatorsThatCannotFitBehindTheirGrapheme() {
+  let cluster = "a" + String(repeating: "\u{0301}", count: 15)
+  #expect(KeyboardReplacement.unicodeChunks(cluster + "\nx") == nil)
+  #expect(KeyboardReplacement.unicodeChunks(cluster + "\tx") == nil)
+  #expect(KeyboardReplacement.unicodeChunks("👨‍👩‍👧‍👦\r\n\r\n\r\nx") == nil)
+}
+
+@Test @MainActor func keyboardChunksKeepExactFitsAndLeadingSeparators() {
+  let exact = "👨‍👩‍👧‍👦\r\n\r\n\t"
+  #expect(KeyboardReplacement.unicodeChunks("a" + exact + "x") == ["a", exact, "x"])
+  let leading = "\r\n\r\n\t👨‍👩‍👧‍👦"
+  #expect(KeyboardReplacement.unicodeChunks(leading + "x") == [leading, "x"])
+  #expect(KeyboardReplacement.unicodeChunks(leading + "\nx") == nil)
+}
+
 @Test(arguments: [true, false]) @MainActor
 func invalidatedLayoutDoesNotWriteAfterWaitingForModifiers(automatic: Bool) async throws {
   let (field, commands) = commandFixture("")

@@ -567,10 +567,10 @@ extension View {
       case .editing: model.error.map { ("error \($0)", $0, true) }
       case .reading: ("reading", Announcement.reading, false)
       case .generating: ("progress \(id)", Announcement.progress(model.action), false)
-      case .failed: ("failed \(id)", model.error ?? "", true)
+      case .failed: ("failed \(id) \(model.error ?? "")", model.error ?? "", true)
       case .ready:
         if let error = model.error {
-          ("error \(id)", error, true)
+          ("error \(id) \(error)", error, true)
         } else {
           (
             "answer \(id)",
