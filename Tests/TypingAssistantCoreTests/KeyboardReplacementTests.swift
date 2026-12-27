@@ -633,6 +633,21 @@ func keyboardChunksKeepSeparatorsWithGraphemes(text: String) throws {
   #expect(KeyboardReplacement.unicodeChunks("a" + String(repeating: "\n", count: 16) + "b") == nil)
 }
 
+@Test @MainActor func keyboardChunksRefuseInteriorSeparatorsThatCannotFitBehindTheirGrapheme() {
+  let cluster = "a" + String(repeating: "\u{0301}", count: 15)
+  #expect(KeyboardReplacement.unicodeChunks(cluster + "\nx") == nil)
+  #expect(KeyboardReplacement.unicodeChunks(cluster + "\tx") == nil)
+  #expect(KeyboardReplacement.unicodeChunks("👨‍👩‍👧‍👦\r\n\r\n\r\nx") == nil)
+}
+
+@Test @MainActor func keyboardChunksKeepExactFitsAndLeadingSeparators() {
+  let exact = "👨‍👩‍👧‍👦\r\n\r\n\t"
+  #expect(KeyboardReplacement.unicodeChunks("a" + exact + "x") == ["a", exact, "x"])
+  let leading = "\r\n\r\n\t👨‍👩‍👧‍👦"
+  #expect(KeyboardReplacement.unicodeChunks(leading + "x") == [leading, "x"])
+  #expect(KeyboardReplacement.unicodeChunks(leading + "\nx") == nil)
+}
+
 @Test(arguments: [true, false]) @MainActor
 func invalidatedLayoutDoesNotWriteAfterWaitingForModifiers(automatic: Bool) async throws {
   let (field, commands) = commandFixture("")
@@ -686,6 +701,22 @@ func keyboardReplacementWaitsForAcceptedAXSelection(commit: Bool) async {
   #expect(field.view.string == (commit ? "prefix ไทย" : "prefix wmp"))
 }
 
+/// Selects after Pim gave up its wait of 100 ms, however slow the Mac is. The first read behind
+/// that time can still belong to the wait.
+@MainActor private func selectTooLate(_ range: NSRange, in field: TestField) {
+  let late = ContinuousClock.now.advanced(by: .milliseconds(150))
+  var waited = false
+  field.onContextRead = { [unowned field] in
+    guard ContinuousClock.now >= late else { return }
+    guard waited else {
+      waited = true
+      return
+    }
+    field.onContextRead = {}
+    field.view.setSelectedRange(range)
+  }
+}
+
 @Test(arguments: [true, false]) @MainActor
 func keyboardAbortedSelectionWaitRestoresLateAXPublication(cancel: Bool) async throws {
   let field = TestField("prefix wmp")
@@ -705,10 +736,11 @@ func keyboardAbortedSelectionWaitRestoresLateAXPublication(cancel: Bool) async t
   // Every accepted setter publishes asynchronously, including any restoration.
   var publications: [Task<Void, Never>] = []
   field.setSelection = { [unowned field] range in
+    if !cancel && range == source.range { return selectTooLate(range, in: field) }
     publications.append(
       Task { @MainActor in
         if cancel && range == source.range { writer.cancel() }
-        try? await Task.sleep(for: .milliseconds(cancel ? 50 : 150))
+        try? await Task.sleep(for: .milliseconds(50))
         field.view.setSelectedRange(range)
       })
   }
@@ -1104,11 +1136,13 @@ private func keyboardAwaitsRestorationOfAbortedAXSelection(_ reason: AXSelection
       return
     }
     if selecting && reason == .cancelledExpansion { withUnsafeCurrentTask { $0?.cancel() } }
+    if expanded && selecting {
+      return selectTooLate(NSRange(location: 0, length: moved ? 2 : 3), in: field)
+    }
     publications.append(
       Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(expanded && selecting ? 150 : 50))
-        field.view.setSelectedRange(
-          expanded && selecting ? NSRange(location: 0, length: moved ? 2 : 3) : range)
+        try? await Task.sleep(for: .milliseconds(50))
+        field.view.setSelectedRange(range)
       })
   }
   let writer = Task { @MainActor in

@@ -323,8 +323,13 @@ import TypingAssistantCore
   var list: [@MainActor (VoiceSpeechEvent) -> Void] = []
 }
 
+@MainActor private final class TutorialVoiceTrace {
+  var blockedCaptures = 0
+}
+
 @MainActor private final class TutorialVoiceFixture {
   let live: TutorialLive
+  let trace = TutorialVoiceTrace()
   let decoder = TutorialSyntheticDecoder()
   let feed = TutorialVoiceFeed()
   let callbacks = TutorialVoiceCallbacks()
@@ -332,6 +337,7 @@ import TypingAssistantCore
   init() {
     let feed = self.feed
     let callbacks = self.callbacks
+    let trace = self.trace
     let speech = VoiceSpeechSession(
       capture: { _ in
         let recording = VoiceSpeechSession.Audio.makeStream()
@@ -344,7 +350,13 @@ import TypingAssistantCore
         return decoder
       })
     live = TutorialLive(
-      speech: speech, record: { _ in }, translate: { _ in throw CancellationError() })
+      speech: speech,
+      record: { event in
+        guard event.stage == .capture, event.action == "voice", event.status == "blocked"
+        else { return }
+        trace.blockedCaptures += 1
+      },
+      translate: { _ in throw CancellationError() })
   }
 
   func listen(count: Int) async throws {
@@ -410,20 +422,27 @@ import TypingAssistantCore
 }
 
 @MainActor private func sendDisabledVoiceRepeats(
-  hold: Bool, editor: TutorialTextView, in window: NSWindow
+  hold: Bool, editor: TutorialTextView, in window: NSWindow, fixture: TutorialVoiceFixture
 ) async throws {
-  for _ in 0..<2 {
+  for iteration in 1...2 {
+    let before = fixture.trace.blockedCaptures
+    try sendTutorialShortcut(.option, editor: editor, in: window)
     if hold {
-      try sendTutorialShortcut(.option, editor: editor, in: window)
-      try await Task.sleep(for: .milliseconds(300))
-      try sendTutorialShortcut([], editor: editor, in: window)
+      // Wait for this press, not a failure left on screen by the previous one.
+      let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+      while fixture.trace.blockedCaptures == before && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
     } else {
-      try sendTutorialShortcut(.option, editor: editor, in: window)
       try sendTutorialShortcut([], editor: editor, in: window)
       try sendTutorialShortcut(.option, editor: editor, in: window)
-      try sendTutorialShortcut([], editor: editor, in: window)
     }
+    let activatedInTime = !hold || fixture.trace.blockedCaptures == before + 1
+    try sendTutorialShortcut([], editor: editor, in: window)
     try await Task.sleep(for: .milliseconds(50))
+    try #require(
+      activatedInTime && fixture.trace.blockedCaptures == before + 1,
+      "Expected one blocked Voice capture for hold \(hold), iteration \(iteration)")
   }
 }
 
@@ -520,9 +539,10 @@ import TypingAssistantCore
     let (window, editor, _) = try await makeTutorialShortcutWindow(live: fixture.live)
     defer { window.close() }
 
-    try await sendDisabledVoiceRepeats(hold: hold, editor: editor, in: window)
+    try await sendDisabledVoiceRepeats(
+      hold: hold, editor: editor, in: window, fixture: fixture)
     guard case .failed = fixture.live.phase else {
-      Issue.record("Expected disabled Voice failure")
+      Issue.record("Expected disabled Voice failure for hold \(hold)")
       continue
     }
     #expect(fixture.callbacks.list.isEmpty)
@@ -557,16 +577,17 @@ import TypingAssistantCore
     let (window, editor, _) = try await makeTutorialShortcutWindow(live: fixture.live)
     defer { window.close() }
 
-    try await sendDisabledVoiceRepeats(hold: hold, editor: editor, in: window)
+    try await sendDisabledVoiceRepeats(
+      hold: hold, editor: editor, in: window, fixture: fixture)
     guard case .failed = fixture.live.phase else {
-      Issue.record("Expected disabled Voice failure")
+      Issue.record("Expected disabled Voice failure for hold \(hold)")
       continue
     }
     try sendTutorialReturn(in: window, editor: editor)
     try await Task.sleep(for: .milliseconds(30))
     if case .failed = fixture.live.phase {
     } else {
-      Issue.record("Return cancelled the disabled Voice failure state")
+      Issue.record("Return cancelled the disabled Voice failure state for hold \(hold)")
     }
     #expect(editor.string.isEmpty)
   }

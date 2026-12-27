@@ -113,6 +113,27 @@ func voiceKeepsListeningWhenTheAppAnswersTooLate(afterEdit: Bool) async throws {
   #expect(events.compactMap(\.status) == ["ready", "inserted", "replaced"])
 }
 
+@Test @MainActor func voiceRevisesFromTheLastExactCharacterBoundary() async throws {
+  let prefix = "ลอง 👋 "
+  for (old, new) in [
+    ("", "ดี"), ("ก", "กิ"), ("กิ", "กิ้"), ("👨", "👨‍💻"), ("\r", "\r\n"),
+    ("é", "e\u{301}!"), ("e\u{301}", "é"), ("cat", "dog"), ("ท้าย", ""),
+  ] {
+    let field = TestField("draft ")
+    let voice = VoiceSession(field: field)
+    let id = try #require(voice.begin(engine: .apple))
+    await voice.receive(.partial(prefix + old), for: id)
+    var writes: [NSRange] = []
+    field.axWrite = { [unowned field] range, text in
+      writes.append(range)
+      field.view.insertText(text, replacementRange: range)
+    }
+    await voice.receive(.final(prefix + new), for: id)
+    #expect(writes == [NSRange(location: ("draft " + prefix).utf16.count, length: old.utf16.count)])
+    #expect(field.view.string.utf16.elementsEqual(("draft " + prefix + new).utf16))
+  }
+}
+
 @Test @MainActor func voiceRejectsUnsafeTargetsAndUnverifiedWrites() async throws {
   for problem in ["secure", "selection", "unreadable", "changed", "unverified", "moved"] {
     let field = TestField("draft ")

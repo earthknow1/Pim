@@ -261,6 +261,11 @@ private enum FixtureError: Error {
   }
 }
 
+@Test @MainActor func typedQuotesPreservesQuotesWithCombiningMarks() {
+  let text = "‘\u{301} ’\u{0E48} ‘งาน’"
+  #expect(LayoutDetection.typedQuotes(text) == "‘\u{301} ’\u{0E48} 'งาน'")
+}
+
 @Test(arguments: [
   ("‘ko ", "งาน "),
   ("l’lyp ", "สงสัย "),

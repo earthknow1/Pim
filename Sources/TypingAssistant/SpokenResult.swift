@@ -86,7 +86,11 @@ import CoreAudio
   private func answer(_ reading: Bool) {
     question = nil
     if !reading { sawSilence = true }
-    guard needsAnswer, let waiting, isOn(), maySpeak() else { return }
+    guard needsAnswer, let waiting else { return }
+    guard isOn(), maySpeak() else {
+      stop()
+      return
+    }
     let age = now() - waiting.asked
     // An open output can be silent for good. It counts for long only once it was seen closed.
     if age >= .seconds(10) || reading && (sawSilence || age < .seconds(3)) { return }

@@ -3,6 +3,44 @@ import Testing
 
 @testable import TypingAssistantCore
 
+@Test func plainExceptionsMatchOnlyWholeWords() {
+  let words: Set<String> = ["a0", "z9"]
+  for saved in [words, words.union([""]), words.union(["A0"]), ["a0", "\tz9\n"]] {
+    let exceptions = LayoutExceptions(words: saved)
+    #expect(exceptions.words == words)
+    #expect(exceptions.protectedRanges(in: "(A0) z9x") == IndexSet(integersIn: 0..<4))
+    #expect(exceptions.protectedRanges(in: "Z9") == IndexSet(integersIn: 0..<2))
+  }
+}
+
+@Test(arguments: ["8iy[", "wmp🙂8iy", "wmp\u{200B}8iy", "e\u{301}"])
+func oneSpecialSpellingAmongPlainExceptions(word: String) {
+  let exceptions = LayoutExceptions(words: LayoutExceptions.standard.union([word]))
+  let token = "(\(word))"
+  #expect(exceptions.protectedRanges(in: token) == IndexSet(integersIn: 0..<token.utf16.count))
+}
+
+@Test @MainActor func autoLoadsExceptionsOnlyForACandidate() {
+  let (field, commands) = commandFixture("l;ylf")
+  var loads = 0
+  func exceptions() -> LayoutExceptions {
+    loads += 1
+    return LayoutExceptions(words: ["l;ylfu"])
+  }
+
+  commands.typed("u", layout: .english)
+  field.insert("u")
+  #expect(commands.detect(.auto, exceptions: exceptions()) == nil)
+  #expect(loads == 0)
+
+  commands.typed(" ", layout: .english)
+  field.insert(" ")
+  #expect(commands.detect(.auto)?.converted == "สวัสดี ")
+  #expect(commands.detect(.auto, exceptions: exceptions()) == nil)
+  #expect(loads == 1)
+  #expect(!commands.hasCandidate)
+}
+
 @Test(arguments: [
   ("dfx6j,!", "DFX6J,"),
   (#"df -h "/tmp/path l;ylfu""#, "df"),
@@ -130,6 +168,42 @@ import Testing
 ) async {
   let result = await LayoutDetection.smartConversion(input, exceptions: exceptions)
   #expect((result?.text ?? input) == expected)
+}
+
+@Test(arguments: [
+  ("ก\u{0E38}\u{0E48}", "ก\u{0E48}\u{0E38}"),
+  ("\u{0E38}\u{0E48}", "\u{0E48}\u{0E38}"),
+  ("café", "cafe\u{301}"),
+])
+@MainActor func wrappedExceptionsKeepTheTypedCanonicalSpelling(first: String, second: String) async
+{
+  for (saved, typed) in [(first, second), (second, first)] {
+    let exceptions = LayoutExceptions(words: [saved + "l;ylfu!"])
+    let prefix = "🙂 l;ylfu "
+    let token = "(\(typed)l;ylfu!)"
+    let input = prefix + token + " l;ylfu"
+    let protection = exceptions.protection(in: input)
+    let start = prefix.utf16.count
+    let end = start + token.utf16.count
+    #expect(protection.ranges == IndexSet(integersIn: start..<end))
+    #expect(protection.punctuation == IndexSet([start, end - 1]))
+    let result = await LayoutDetection.smartConversion(input, exceptions: exceptions)
+    let expected = "🙂 สวัสดี " + token + " สวัสดี"
+    #expect(result?.text.utf16.elementsEqual(expected.utf16) == true)
+  }
+}
+
+@Test(arguments: [
+  ("café!", "(cafe\u{301}?)"),
+  ("café!", "(cafe\u{301}!}"),
+  ("café!", "(xcafe\u{301}!)"),
+  ("café!", "(cafe!)"),
+  ("\u{0E38}\u{0E48}!", "(\u{0E48}\u{0E38}!}"),
+  ("ก\u{0E48}\u{0E49}!", "(ก\u{0E49}\u{0E48}!)"),
+  ("file!", "(\u{FB01}le!)"),
+])
+func wrappedExceptionsRejectDifferentSpellingsAndWrappers(saved: String, token: String) {
+  #expect(LayoutExceptions(words: [saved]).protectedRanges(in: token).isEmpty)
 }
 
 @Test(arguments: [
@@ -351,6 +425,19 @@ func explicitExceptionsKeepAnInternalEditorBoundary(marker: String) async {
     await checkSmartSelection(command, command)
     await checkSmartSelection(command + " l;ylfu", command + " สวัสดี")
   }
+}
+
+@Test func repeatedKeyNamesUseEachDfStartAndBoundary() {
+  let prefix = "👩‍💻 df Entered "
+  let wrapped = "(DF\t\u{2009}eSc)! 📌df ปุ่ม🙂 "
+  let input = prefix + wrapped + "df Enter\u{301} df\u{3000}TAB"
+  let protection = LayoutExceptions().protection(in: input)
+  let first = "👩‍💻 ".utf16.count
+  let second = (prefix + wrapped).utf16.count
+  var commands = IndexSet(integersIn: first..<(first + 2))
+  commands.insert(integersIn: second..<(second + 2))
+  #expect(protection.ranges == commands)
+  #expect(protection.punctuation == IndexSet(integer: prefix.utf16.count))
 }
 
 @Test(arguments: [

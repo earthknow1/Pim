@@ -18,6 +18,8 @@ import Testing
   #expect(harness.fallbackSelection == "สวัสดี")
   #expect(harness.keyboardID == KeyboardLayout.thai.rawValue)
   #expect(harness.pasteboard.data(forType: custom) == savedBytes)
+  #expect(harness.pasteboard.reads == 2)  // One read for conversion and one for Paste.
+  #expect(!controller.clipboardCaptureInFlight)
   #expect(harness.pasteboard.copiedString() == nil)
   #expect(harness.pasteboard.restores == 1)
   #expect(controller.hasSelectionUndo)
@@ -367,6 +369,39 @@ func aSlowAppNeverPastesTheClipboardFromBeforeTheFix(copyDelay: Duration?) async
   #expect(harness.pasteboard.copiedString() == "original clipboard")
 }
 
+private enum CopyInterruption: CaseIterable {
+  case cancelled, invalidated, selectionChanged, invalidatedDuringRead
+}
+
+@Test(arguments: CopyInterruption.allCases) @MainActor
+private func selectionClipboardSkipsStaleReadsAndRestoresTheCopy(_ reason: CopyInterruption) async {
+  let h = CompatibilityHarness()
+  let board = h.pasteboard
+  board.setString("saved", forType: .string)
+  h.fallbackSelection = "wmp"
+  let controller = h.controller()
+  switch reason {
+  case .cancelled: h.onCopy = { withUnsafeCurrentTask { $0?.cancel() } }
+  case .invalidated: h.onCopy = { controller.invalidate() }
+  case .selectionChanged: h.onCopy = { controller.selectionDidChange() }
+  case .invalidatedDuringRead:
+    // Without the post-read check an empty string would return .unavailable.
+    h.fallbackSelection = ""
+    board.onRead = { [unowned controller] in controller.invalidate() }
+  }
+
+  var committed = false
+  let task = Task {
+    await controller.performSelectionFallback(
+      .layout, settings: .init(), onCommitted: { committed = true })
+  }
+  #expect(await task.value == .stale)
+  #expect(board.reads == (reason == .invalidatedDuringRead ? 1 : 0))
+  #expect(board.restores == 1 && board.string(forType: .string) == "saved")
+  #expect(h.copies == 1 && h.postedFlags.count == 2 && h.pastedText.isEmpty)
+  #expect(!committed && !controller.hasSelectionUndo && !controller.clipboardCaptureInFlight)
+}
+
 @Test(arguments: [false, true]) @MainActor
 func selectionClipboardFallbackRestoresOwnedSnapshotAfterCancellation(committed: Bool) async {
   let harness = CompatibilityHarness()
@@ -534,6 +569,7 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
   private var items: [Item] = []
 
   var onSnapshot: () -> Void = {}
+  var onRead: () -> Void = {}
   var onWrite: () -> Void = {}
 
   func snapshot() -> [Item] {
@@ -544,6 +580,7 @@ final class MemoryCompatibilityPasteboard: CompatibilityPasteboard {
   private(set) var reads = 0
   func copiedString() -> String? {
     reads += 1
+    defer { onRead() }
     return string(forType: .string)
   }
 

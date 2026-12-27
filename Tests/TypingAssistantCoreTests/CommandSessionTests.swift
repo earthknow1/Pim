@@ -26,6 +26,7 @@ import Testing
   var cardEvents: [String] = []
   var resultMode = AIResultMode.replaceWhenPossible
   var copiedResult: String?
+  var onCopyResult: () -> Bool = { true }
   var hiddenNotices: Set<ShortcutAction> = []
   var seenNotices: [String] = []
   var announced: [String] = []
@@ -89,6 +90,7 @@ import Testing
       resultMode: { [unowned self] _ in resultMode },
       showsNotice: { [unowned self] action in !hiddenNotices.contains(action) },
       copyResult: { [unowned self] text in
+        guard onCopyResult() else { return false }
         copiedResult = text
         return true
       },
@@ -2395,6 +2397,131 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
   #expect(result.commands == [.quickActions: 1, .other: 2, .layout: 1, .undo: 1])
   #expect(result.apps == ["old.editor": 4, "test.chat": 1] && result.failures == 1)
   #expect(result.apps.values.reduce(0, +) == result.commands.values.reduce(0, +))
+}
+
+@Test func usageRecordPreservesCurrentAndLegacyCountsWhenOneValueIsMalformed() throws {
+  let name = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let stored: [String: Any] = [
+    "rewrite|keyboard|test.editor|replaced": 2,
+    "translation|keyboard|test.editor|failed": 3,
+    "createPrompt|standard|old.editor|resultReady": 4,
+    "removed|keyboard|old.editor|cancelled": 5,
+    "layout|keyboard|test.editor|replaced": "invalid",
+    "auto|keyboard|test.editor|replaced": -1,
+  ]
+  defaults.set(stored, forKey: UsageCount.countsKey)
+  defaults.set("2025-02-01", forKey: UsageCount.sinceKey)
+
+  UsageCount.record(
+    action: .rewrite, method: .keyboard, bundle: "test.editor", status: .replaced,
+    defaults: defaults)
+
+  let counts = defaults.dictionary(forKey: UsageCount.countsKey) as? [String: Int]
+  #expect(
+    counts == [
+      "rewrite|keyboard|test.editor|replaced": 3,
+      "translation|keyboard|test.editor|failed": 3,
+      "createPrompt|standard|old.editor|resultReady": 4,
+      "removed|keyboard|old.editor|cancelled": 5,
+    ])
+  #expect(defaults.string(forKey: UsageCount.sinceKey) == "2025-02-01")
+}
+
+@Test func usageRecordMovesOnePreviewWhenAnUnrelatedValueIsMalformed() throws {
+  let name = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let preview = "rewrite|keyboard|test.editor|resultReady"
+  let replaced = "rewrite|keyboard|test.editor|replaced"
+  let stored: [String: Any] = [preview: 2, replaced: 3, "broken": "invalid"]
+  defaults.set(stored, forKey: UsageCount.countsKey)
+
+  UsageCount.record(
+    action: .rewrite, method: .keyboard, bundle: "test.editor", status: .replaced,
+    defaults: defaults, applyingPreview: true)
+
+  let counts = defaults.dictionary(forKey: UsageCount.countsKey) as? [String: Int]
+  #expect(counts == [preview: 1, replaced: 4])
+}
+
+@Test func usageRecordRecoversAMalformedOutcomeButRequiresAValidPreview() throws {
+  let name = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let preview = "rewrite|keyboard|test.editor|resultReady"
+  let replaced = "rewrite|keyboard|test.editor|replaced"
+  func apply() {
+    UsageCount.record(
+      action: .rewrite, method: .keyboard, bundle: "test.editor", status: .replaced,
+      defaults: defaults, applyingPreview: true)
+  }
+
+  let invalid: [String: Any] = [preview: "invalid", replaced: 3]
+  defaults.set(invalid, forKey: UsageCount.countsKey)
+  apply()
+  let unchanged = defaults.dictionary(forKey: UsageCount.countsKey)
+  #expect(unchanged?[preview] as? String == "invalid")
+  #expect(unchanged?[replaced] as? Int == 3)
+  #expect(defaults.object(forKey: UsageCount.sinceKey) == nil)
+
+  for value: Any in ["invalid", 0, -2] {
+    defaults.set([preview: 2, replaced: value], forKey: UsageCount.countsKey)
+    apply()
+    let counts = defaults.dictionary(forKey: UsageCount.countsKey) as? [String: Int]
+    #expect(counts == [preview: 1, replaced: 1])
+  }
+}
+
+@Test func usageRecordStartsNegativeCountsAtZeroAndCapsAtIntMax() throws {
+  let name = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let replaced = "rewrite|keyboard|test.editor|replaced"
+
+  for (initial, expected) in [(-2, 1), (Int.max, Int.max)] {
+    defaults.set([replaced: initial], forKey: UsageCount.countsKey)
+    UsageCount.record(
+      action: .rewrite, method: .keyboard, bundle: "test.editor", status: .replaced,
+      defaults: defaults)
+    let counts = defaults.dictionary(forKey: UsageCount.countsKey) as? [String: Int]
+    #expect(counts == [replaced: expected])
+  }
+
+  let full = [replaced: Int.max, "rewrite|keyboard|test.editor|resultReady": 1]
+  defaults.set(full, forKey: UsageCount.countsKey)
+  UsageCount.record(
+    action: .rewrite, method: .keyboard, bundle: "test.editor", status: .replaced,
+    defaults: defaults, applyingPreview: true)
+  #expect(defaults.dictionary(forKey: UsageCount.countsKey) as? [String: Int] == full)
+
+  defaults.set(
+    [
+      "rewrite|keyboard|test.editor|failed": Int.max,
+      "rewrite|standard|test.editor|failed": 1,
+      "translation|standard|test.chat|replaced": 2,
+    ], forKey: UsageCount.countsKey)
+  let totals = UsageCount.summary(defaults: defaults)
+  #expect(totals.commands == [.rewrite: Int.max, .translation: 2])
+  #expect(totals.apps == ["test.editor": Int.max, "test.chat": 2])
+  #expect(totals.failures == Int.max && totals.canReset)
+}
+
+@Test func usageRecordLeavesMalformedStorageUntouchedOnCancellationOrMissingPreview() throws {
+  let name = "TypingAssistantTests.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let original = ["broken": "invalid"]
+  defaults.set(original, forKey: UsageCount.countsKey)
+
+  for status in [CommandStatus.cancelled, .replaced] {
+    UsageCount.record(
+      action: .rewrite, method: .keyboard, bundle: "test.editor", status: status,
+      defaults: defaults, applyingPreview: status == .replaced)
+    #expect(defaults.dictionary(forKey: UsageCount.countsKey) as? [String: String] == original)
+    #expect(defaults.object(forKey: UsageCount.sinceKey) == nil)
+  }
 }
 
 @Test @MainActor func usageCountsPreviewThenReplaceOnceAndResetPreservesSettings() async throws {
@@ -5286,6 +5413,36 @@ func repeatingTheShortcutTooSoonLeavesTheNewAnswerToBeRead(readOnly: Bool) async
   #expect(h.text == "Send the report")
 }
 
+@Test(arguments: [false, true]) @MainActor
+func pendingTranslateShortcutStopsOnBackOrCancellation(goBack: Bool) async throws {
+  let h = SessionHarness("Send the report") { command, _, _ in
+    command == .translation ? "ส่งรายงาน" : "กรุณาส่งรายงาน"
+  }
+  defer { h.close() }
+  h.resultMode = .suggestFirst
+  h.field.selectText(h.text)
+  let options = Settings(ai: .init(target: .thai))
+  await h.session.handle(.translation, settings: options, invocation: .shortcut).value
+  let translation = try #require(h.aiResult)
+  await h.session.rewriteTranslation(tone: .formal)
+  let rewrite = try #require(h.aiResult)
+  try #require(rewrite.rewriteOfTranslation && rewrite.repeatUses == .replace)
+
+  let pending = h.session.handle(.translation, invocation: .shortcut)
+  if goBack {
+    h.session.backToTranslation()
+  } else {
+    pending.cancel()
+  }
+  await pending.value
+
+  let expected = goBack ? translation : rewrite
+  #expect(h.text == "Send the report" && !h.field.replacementStarted)
+  #expect(h.aiResult?.id == expected.id && h.aiResult?.repeatUses == .replace)
+  await h.session.handle(.translation, invocation: .shortcut).value
+  #expect(h.text == expected.text && h.aiResult == nil)
+}
+
 @Test @MainActor func onlyTheRepeatedShortcutActsOnAnOpenAnswer() async throws {
   let restore = preserveDefaults(["shortcut.translation", "aiEnabled"])
   defer { restore() }
@@ -6403,6 +6560,58 @@ func aTypedAnswerLeavesOutTheLineBreakItsSelectionStartsWith(
   #expect(h.statuses.last == CommandStatus.replaced.message && h.commands.hasUndo)
 }
 
+@Test(arguments: [false, true]) @MainActor
+func keyboardUndoVerifiesTheLeadingLineBreakAfterATypedRewrite(webInput: Bool) async throws {
+  let original = "first\nsource"
+  let selection = "\nsource"
+  let h = SessionHarness(original, method: .keyboard) { _, _, _ in "better" }
+  defer { h.close() }
+  h.field.selectText(selection)
+  var payloads: [String] = []
+  h.field.keyboardEvents = { [unowned h] event in
+    guard event.type == .keyDown else { return true }
+    #expect(event.getIntegerValueField(.keyboardEventKeycode) == 0)
+    guard let text = NSEvent(cgEvent: event)?.characters else {
+      Issue.record("Missing Unicode payload")
+      return false
+    }
+    payloads.append(text)
+    // A web input treats a leading line break as Return and drops the rest of the chunk.
+    h.field.insert(webInput && text.first?.isNewline == true ? "\n" : text)
+    return true
+  }
+
+  await h.perform(.rewrite)
+  try #require(h.text == "firstbetter" && h.commands.hasUndo)
+  try #require(h.statuses == [CommandStatus.replaced.message] && payloads == ["better"])
+  let caret = h.range
+  await h.perform(.undo)
+  #expect(h.clipboard.postedFlags.isEmpty)
+  if webInput && payloads.count == 1 {
+    // Refusing before dispatch leaves the verified rewrite untouched and retryable.
+    #expect(h.statuses == [CommandStatus.replaced.message, CommandStatus.failed.message])
+    #expect(h.text == "firstbetter" && h.range == caret && h.commands.hasUndo)
+    return
+  }
+
+  #expect(payloads.count == 2)
+  #expect(!h.commands.hasUndo)
+  if webInput && payloads.last == selection {
+    #expect(h.text == "first\n")
+    #expect(h.statuses == [CommandStatus.replaced.message, CommandStatus.unverified.message])
+    #expect(h.seenNotices.last == CommandStatus.unverified.message)
+  } else {
+    #expect(h.text.utf16.elementsEqual(original.utf16))
+    #expect(h.statuses == [CommandStatus.replaced.message, CommandStatus.undone.message])
+  }
+
+  let afterUndo = h.text
+  await h.perform(.undo)
+  #expect(h.statuses.last == CommandStatus.noUndo.message)
+  #expect(payloads.count == 2 && h.clipboard.postedFlags.isEmpty)
+  #expect(h.text.utf16.elementsEqual(afterUndo.utf16))
+}
+
 @Test(arguments: [AIResultMode.replaceWhenPossible, .suggestFirst]) @MainActor
 func unverifiedAIWriteLeavesOnlyOneCopyableAnswer(mode: AIResultMode) async {
   let h = SessionHarness("source") { _, _, _ in "answer" }
@@ -6895,7 +7104,35 @@ func repeatingAnAIShortcutLeavesProtectedCopiesAlone(mark: String) async {
   #expect(board.holdsProtectedCopy)
   #expect(h.notice == S.protectedCopy.s && h.events.last?.status == "blocked")
   h.session.copyAIResult()
-  #expect(h.copiedResult == "คำแปล")
+  #expect(h.copiedResult == "คำแปล" && h.aiResult == nil)
+  #expect(h.notice == nil && h.events.last?.status == "copied")
+}
+
+private enum CopyNoticeTiming: CaseIterable { case none, beforeRetry, duringRetry, nestedFailure }
+
+@Test(arguments: CopyNoticeTiming.allCases) @MainActor
+private func retryingCopyDismissesOnlyItsOwnFailure(newer: CopyNoticeTiming) async {
+  let h = SessionHarness("original") { _, _, _ in "answer" }
+  defer { h.close() }
+  h.field.selectText("original")
+  await h.perform(.translation)
+  h.onCopyResult = { false }
+  h.session.copyAIResult()
+  #expect(h.notice == CommandStatus.failed.message && h.aiResult?.text == "answer")
+
+  // Another command can report the same failure.
+  if newer == .beforeRetry { h.session.showNotice(CommandStatus.failed.message) }
+  h.onCopyResult = { [unowned h] in
+    if newer == .duringRetry { h.session.showNotice(CommandStatus.failed.message) }
+    if newer == .nestedFailure {
+      h.onCopyResult = { false }
+      h.session.copyAIResult()
+    }
+    return true
+  }
+  h.session.copyAIResult()
+  #expect(h.copiedResult == "answer" && h.aiResult == nil)
+  #expect(h.notice == (newer == .none ? nil : CommandStatus.failed.message))
 }
 
 @Test @MainActor func aTerminalDoesNotOfferAnUndoItCannotPerform() async {

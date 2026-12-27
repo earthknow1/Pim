@@ -393,8 +393,8 @@ import notify
     }
     input.onScrollAfterDrag = { [weak self] in self?.dismissSelectionButton() }
     resultWindow.onCopy = { [weak self] in self?.session.copyAIResult() }
-    resultWindow.onReplace = { [weak self] in
-      Task { [weak self] in await self?.session.replaceAIResult() }
+    resultWindow.onReplace = { [weak self] id in
+      _ = self?.session.scheduleAIReplacement(for: id)
     }
     resultWindow.onDismiss = { [weak self] in self?.session.dismissAIResult() }
     resultWindow.onEscape = { [weak self] in

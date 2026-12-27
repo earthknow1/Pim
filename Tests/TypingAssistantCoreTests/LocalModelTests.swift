@@ -55,6 +55,43 @@ import os
   #expect(try Data(contentsOf: file) == unrelated)
 }
 
+@Test func listenerStartupWaitsForTheFirstPort() async throws {
+  let port = try await waitForListenerPort { update in
+    update(.setup, nil)
+    update(.waiting(.posix(.EAGAIN)), nil)
+    update(.ready, 8080)
+    update(.ready, 8081)
+    update(.cancelled, nil)
+  }
+  #expect(port == 8080)
+}
+
+@Test func listenerStartupReportsFailures() async {
+  let error = NWError.posix(.EADDRINUSE)
+  await #expect(throws: error) {
+    try await waitForListenerPort { $0(.failed(error), nil) }
+  }
+  await #expect(throws: ListenerStartupError.missingPort) {
+    try await waitForListenerPort { $0(.ready, nil) }
+  }
+  await #expect(throws: CancellationError.self) {
+    try await waitForListenerPort { $0(.cancelled, nil) }
+  }
+  await #expect(throws: ListenerStartupError.timedOut) {
+    try await waitForListenerPort(timeout: .zero) { _ in }
+  }
+}
+
+@Test func cancellingListenerStartupDiscardsABufferedPort() async {
+  let task = Task {
+    try await waitForListenerPort { update in
+      update(.ready, 8080)
+      withUnsafeCurrentTask { $0?.cancel() }
+    }
+  }
+  await #expect(throws: CancellationError.self) { try await task.value }
+}
+
 /// Sends the first half of a file at once and the rest when the test asks for it.
 private func serveInTwoHalves(_ body: Data) async throws
   -> (url: URL, finish: @Sendable () -> Void, listener: NWListener)
@@ -73,12 +110,7 @@ private func serveInTwoHalves(_ body: Data) async throws
       client.send(content: head + body.prefix(half), completion: .idempotent)
     }
   }
-  let port = await withCheckedContinuation { ready in
-    listener.stateUpdateHandler = {
-      if case .ready = $0 { ready.resume(returning: listener.port!.rawValue) }
-    }
-    listener.start(queue: .global())
-  }
+  let port = try await startTestListener(listener)
   return (
     URL(string: "http://127.0.0.1:\(port)/model.gguf")!,
     { connection.withLock { $0?.send(content: body.suffix(from: half), completion: .idempotent) } },
@@ -221,21 +253,28 @@ private func serveInTwoHalves(_ body: Data) async throws
   let model = LocalModel(
     id: "test", title: "Test Model", url: URL(string: "https://example.invalid/model")!,
     bytes: Int64(bytes.count), sha256: digest)
-  let store = LocalModelStore(directory: location) { _, _ in
-    let temp = root.appendingPathComponent(UUID().uuidString)
-    try Data("GGUFincorrect".utf8).write(to: temp)
-    return temp
+  let wrongBytes = Data("GGUFincorrect".utf8)
+  try #require(wrongBytes.count == bytes.count)
+  try #require(wrongBytes.prefix(4) == bytes.prefix(4))
+  let wrongDownload = root.appendingPathComponent("wrong.gguf")
+  await confirmation("Wrote the download with incorrect content") { wroteWrongBytes in
+    let store = LocalModelStore(directory: location) { _, _ in
+      try wrongBytes.write(to: wrongDownload)
+      wroteWrongBytes()
+      return wrongDownload
+    }
+    await store.install(model, availableCapacity: { _ in model.bytes }).value
+    #expect(store.state(of: model) == .failed)
+    #expect(store.installedURL(for: model) == nil)
+    #expect(!FileManager.default.fileExists(atPath: wrongDownload.path))
   }
-  await store.install(model).value
-  #expect(store.state(of: model) == .failed)
-  #expect(store.installedURL(for: model) == nil)
 
   let ready = LocalModelStore(directory: location) { _, _ in
     let temp = root.appendingPathComponent(UUID().uuidString)
     try bytes.write(to: temp)
     return temp
   }
-  await ready.install(model).value
+  await ready.install(model, availableCapacity: { _ in model.bytes }).value
   #expect(ready.state(of: model) == .installed)
   let reopened = LocalModelStore(directory: location)
   let installedURL = try #require(reopened.installedURL(for: model))

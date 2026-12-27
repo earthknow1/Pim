@@ -40,6 +40,12 @@ enum UsageCount {
     let canReset: Bool
   }
 
+  // A damaged counter must not prevent opening Statistics to reset it.
+  private static func add(_ count: Int, to total: inout Int) {
+    let (sum, overflow) = total.addingReportingOverflow(count)
+    total = overflow ? .max : sum
+  }
+
   static func summary(defaults: UserDefaults = .standard) -> Summary {
     let counts = defaults.dictionary(forKey: countsKey) ?? [:]
     let since = defaults.string(forKey: sinceKey)
@@ -51,9 +57,11 @@ enum UsageCount {
         let status = CommandStatus(rawValue: parts[3]), status != .cancelled
       else { continue }
       let command = Category(command: parts[0], status: status)
-      result.commands[command, default: 0] += n
-      result.apps[parts[2], default: 0] += n
-      if ![.resultReady, .replaced, .undone, .noSmartFix].contains(status) { result.failures += n }
+      add(n, to: &result.commands[command, default: 0])
+      add(n, to: &result.apps[parts[2], default: 0])
+      if ![.resultReady, .replaced, .undone, .noSmartFix].contains(status) {
+        add(n, to: &result.failures)
+      }
     }
     return result
   }
@@ -111,14 +119,25 @@ enum UsageCount {
     defaults: UserDefaults = .standard, today: Date = Date(), applyingPreview: Bool = false
   ) {
     guard status != .cancelled else { return }
-    var counts = defaults.dictionary(forKey: countsKey) as? [String: Int] ?? [:]
+    let stored = defaults.dictionary(forKey: countsKey) ?? [:]
+    var counts =
+      stored as? [String: Int]
+      ?? stored.compactMapValues { value -> Int? in
+        guard let count = value as? Int, count > 0 else { return nil }
+        return count
+      }
+    let outcome = key(action: action, method: method, bundle: bundle, status: status)
     if applyingPreview {
       // Move the preview's count to its final outcome. A reset must not resurrect a result.
       let preview = key(action: action, method: method, bundle: bundle, status: .resultReady)
       guard let n = counts[preview], n > 0 else { return }
+      // A full destination cannot accept a preview, so leave both counts intact.
+      guard preview == outcome || counts[outcome] != Int.max else { return }
       counts[preview] = n == 1 ? nil : n - 1
     }
-    counts[key(action: action, method: method, bundle: bundle, status: status), default: 0] += 1
+    var current = max(0, counts[outcome] ?? 0)
+    add(1, to: &current)
+    counts[outcome] = current
     defaults.set(counts, forKey: countsKey)
     if defaults.string(forKey: sinceKey) == nil {
       // The day counting started, not a time of use.

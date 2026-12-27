@@ -1539,6 +1539,48 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   return (field, CommandController(field: field))
 }
 
+@MainActor private func waitUntil(
+  _ description: String,
+  timeout: Duration = .seconds(3),
+  sourceLocation: SourceLocation = #_sourceLocation,
+  _ condition: () -> Bool
+) async throws {
+  let deadline = ContinuousClock.now.advanced(by: timeout)
+  while !condition() {
+    guard ContinuousClock.now < deadline else {
+      try #require(
+        condition(), "Timed out after \(timeout) waiting for \(description)",
+        sourceLocation: sourceLocation)
+      return
+    }
+    try Task.checkCancellation()
+    await Task.yield()
+  }
+}
+
+/// A mock callback's reply can arrive before or after the test starts waiting.
+@MainActor private final class PendingReply {
+  private var continuation: CheckedContinuation<String, Never>?
+  private var reply: String?
+
+  var isWaiting: Bool { continuation != nil }
+
+  func wait() async -> String {
+    if let reply { return reply }
+    return await withCheckedContinuation { continuation in
+      self.continuation = continuation
+    }
+  }
+
+  /// The first reply wins so cleanup can finish a late waiter without a double resume.
+  func resume(with reply: String) {
+    guard self.reply == nil else { return }
+    self.reply = reply
+    continuation?.resume(returning: reply)
+    continuation = nil
+  }
+}
+
 @MainActor final class TestField: TextAccess {
   let view = NSTextView()
   var readObserver: TextReadObserver?
@@ -2190,7 +2232,7 @@ func abortedKeyboardUndoRecognizesOnlyItsOwnReturnToTheEntryCaret(interrupted: B
   #expect(await commands.undo() == .noUndo)
 }
 
-@Test @MainActor func invalidationDuringReadbackCannotRetainUndo() async {
+@Test @MainActor func invalidationDuringReadbackCannotRetainUndo() async throws {
   let field = TestField("original")
   field.replacementDelay = .milliseconds(20)
   field.view.setSelectedRange(NSRange(location: 0, length: 8))
@@ -2198,7 +2240,8 @@ func abortedKeyboardUndoRecognizesOnlyItsOwnReturnToTheEntryCaret(interrupted: B
   let task = Task {
     await commands.perform(.translation, settings: .init())
   }
-  while !field.replacementStarted { await Task.yield() }
+  defer { task.cancel() }
+  try await waitUntil("replacement to start") { field.replacementStarted }
   commands.invalidate()
   #expect(await task.value == .stale)
   #expect(await commands.undo() == .noUndo)
@@ -2330,27 +2373,31 @@ func layoutWriteOutcomeDecidesWhetherEarlierUndoSurvives(written: Bool) async {
   #expect(field.view.string == "สวัสดี ")
 }
 
-@Test @MainActor func newerCommandWinsAndUndoPreservesUnicodeExactly() async {
+@Test @MainActor func newerCommandWinsAndUndoPreservesUnicodeExactly() async throws {
   let field = TestField("ต้นทาง 👩🏽‍💻 สวัสดี จบ")
   let selection = (field.view.string as NSString).range(of: "👩🏽‍💻 สวัสดี")
   field.view.setSelectedRange(selection)
-  var oldReply: CheckedContinuation<String, Never>?
+  let oldReply = PendingReply()
   var calls = 0
   let commands = CommandController(field: field) { _, _, _ in
     calls += 1
-    if calls == 1 { return await withCheckedContinuation { oldReply = $0 } }
+    if calls == 1 { return await oldReply.wait() }
     return "Hello 🎉"
   }
   let old = Task {
     await commands.perform(
       .translation, settings: .init())
   }
-  while oldReply == nil { await Task.yield() }
+  defer {
+    old.cancel()
+    oldReply.resume(with: "obsolete")
+  }
+  try await waitUntil("first translation to await its reply") { oldReply.isWaiting }
   #expect(
     await commands.perform(
       .translation, settings: .init()) == .replaced
   )
-  oldReply?.resume(returning: "obsolete")
+  oldReply.resume(with: "obsolete")
   #expect(await old.value == .stale)
   #expect(field.view.string == "ต้นทาง Hello 🎉 จบ")
   #expect(await commands.undo() == .undone)
@@ -2409,18 +2456,22 @@ func layoutWriteOutcomeDecidesWhetherEarlierUndoSurvives(written: Bool) async {
   #expect(await controller.undo() == .noUndo)
 }
 
-@Test @MainActor func lateTranslationCannotReplaceAfterAnOriginRangeOrTextChange() async {
+@Test @MainActor func lateTranslationCannotReplaceAfterAnOriginRangeOrTextChange() async throws {
   for change in 0..<5 {
     let field = TestField("original")
     field.view.setSelectedRange(NSRange(location: 0, length: 8))
-    var reply: CheckedContinuation<String, Never>?
+    let reply = PendingReply()
     let controller = CommandController(field: field) { _, _, _ in
-      await withCheckedContinuation { reply = $0 }
+      await reply.wait()
     }
     let operation = Task {
       await controller.perform(.translation, settings: .init())
     }
-    while reply == nil { await Task.yield() }
+    defer {
+      operation.cancel()
+      reply.resume(with: "late output")
+    }
+    try await waitUntil("translation to await its reply") { reply.isWaiting }
     switch change {
     case 0: field.origin = UUID()
     case 1: field.view.setSelectedRange(NSRange(location: 0, length: 0))
@@ -2428,7 +2479,7 @@ func layoutWriteOutcomeDecidesWhetherEarlierUndoSurvives(written: Bool) async {
     case 3: controller.invalidate()  // Includes moving away and back before the answer arrives.
     default: field.protected = true
     }
-    reply?.resume(returning: "late output")
+    reply.resume(with: "late output")
     #expect(await operation.value == .stale)
     #expect(field.view.string == (change == 2 ? "modified" : "original"))
   }
@@ -2489,13 +2540,14 @@ func layoutWriteOutcomeDecidesWhetherEarlierUndoSurvives(written: Bool) async {
   #expect(sentence.keyboardID == KeyboardLayout.thai.rawValue)
 }
 
-@Test @MainActor func undoIsCancelledSafelyWhileItWaitsForTheReadback() async {
+@Test @MainActor func undoIsCancelledSafelyWhileItWaitsForTheReadback() async throws {
   let (field, commands) = commandFixture("ก่อน wmp")
   #expect(await commands.perform(.layout, settings: .init()) == .replaced)
   field.replacementDelay = .milliseconds(20)
   field.replacementStarted = false
   let task = Task { await commands.undo() }
-  while !field.replacementStarted { await Task.yield() }
+  defer { task.cancel() }
+  try await waitUntil("undo readback to start") { field.replacementStarted }
   commands.invalidate()
   #expect(await task.value == .stale)
   #expect(await commands.undo() == .noUndo)
@@ -3693,7 +3745,41 @@ func autoClearsEditedResultUndoStatusAfterWrite(expire: Bool) async throws {
     storage.attribute(.attachment, at: 6, effectiveRange: nil) as? NSTextAttachment === attachment)
 }
 
+@Test func sourceAndReadbackCheckByteLengthsIncludingEmptyText() {
+  #expect(matchesSourceText("", expected: ""))
+  #expect(matchesReplacementText("", expected: ""))
+  #expect(!matchesSourceText("a", expected: "a\0"))
+  #expect(!matchesReplacementText("a", expected: "a\0"))
+}
+
+@Test func sourceAndReadbackCompareExactTextPastEmbeddedNulls() {
+  let prefix = String(repeating: "กิ 👨‍💻\0", count: 1_000)
+  let source = prefix + "e\u{0301}"
+  let copy = String(decoding: Array(source.utf8), as: UTF8.self)
+  #expect(matchesSourceText(copy, expected: source))
+  #expect(matchesReplacementText(copy, expected: source))
+
+  // The two acute accents are canonically equivalent and have the same byte length.
+  let changed = prefix + "e\u{0341}"
+  #expect(!matchesSourceText(changed, expected: source))
+  #expect(!matchesReplacementText(changed, expected: source))
+}
+
+@Test func sourceAndReadbackPreserveBridgedUTF16Comparisons() {
+  let units = Array(repeating: UInt16(0x0E01), count: 32) + [0xD800]
+  let bridged = NSString(characters: units, length: units.count) as String
+  let repaired = String(decoding: units, as: UTF16.self)
+  // Foundation may repair the unpaired surrogate when bridging.
+  let exact = bridged.utf16.elementsEqual(repaired.utf16)
+  #expect(matchesSourceText(bridged, expected: repaired) == exact)
+  #expect(matchesReplacementText(bridged, expected: repaired) == exact)
+  #expect(matchesSourceText(repaired, expected: bridged) == exact)
+  #expect(matchesReplacementText(repaired, expected: bridged) == exact)
+}
+
 @Test func replacementReadbackOnlyAllowsNBSPInPlaceOfASCIISpace() {
+  #expect(!matchesSourceText("ก\u{00A0}👨‍💻", expected: "ก 👨‍💻"))
+  #expect(matchesReplacementText("ก\u{00A0}👨‍💻\u{00A0}", expected: "ก 👨‍💻 "))
   #expect(!matchesReplacementText("a b c", expected: "a\u{00A0}b c"))
   #expect(matchesReplacementText("a\u{00A0}b c", expected: "a b c"))
   #expect(!matchesReplacementText("a b\u{00A0}c", expected: "a\u{00A0}b c"))

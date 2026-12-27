@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from string import ascii_letters
 from urllib.parse import unquote
 
 
@@ -205,8 +206,7 @@ def anchors(text):
         yield re.sub(r"[^\w\- \u0e00-\u0e7f]", "", heading).replace(" ", "-")
 
 
-def link_errors(root, name, text, names):
-    folders = {str(parent) for other in names for parent in PurePosixPath(other).parents}
+def link_errors(root, name, text, link_targets):
     for number, line in enumerate(without_code(text).splitlines(), 1):
         for link in LINK.findall(line):
             if PRIVATE_REPOSITORY in link:
@@ -222,7 +222,7 @@ def link_errors(root, name, text, names):
                 for part in PurePosixPath(full).parts:
                     parts = parts[:-1] if part == ".." else [*parts, part]
                 target = "/".join(parts) or "."
-            if target not in names and target not in folders:
+            if target not in link_targets:
                 yield f"{name}:{number}: {link} is not in the repository; link a file that is, or drop the link"
             elif anchor and target.endswith(".md"):
                 if anchor not in anchors((root / target).read_text(encoding="utf-8")):
@@ -309,6 +309,7 @@ def label_errors(root, names):
     if not shown:
         return
     everything = "\n".join(shown)
+    menu_labels = [label.rstrip("…") for label in shown if len(label) > 2]
 
     def missing(name, number, label):
         return f"{name}:{number}: the app shows no '{label}'; write the name that users see now"
@@ -334,8 +335,8 @@ def label_errors(root, names):
                 for step in steps.split(" → ")[1:]:
                     # Text can follow the last step. Thai has no spaces to end it.
                     if not any(
-                        len(label) > 2 and re.match(re.escape(label.rstrip("…")) + r"(?![A-Za-z])", step)
-                        for label in shown
+                        step.startswith(label) and (len(step) == len(label) or step[len(label)] not in ascii_letters)
+                        for label in menu_labels
                     ):
                         yield missing(name, number, step.strip()[:40])
 
@@ -363,6 +364,7 @@ def errors(root=ROOT):
     yield from pair_errors(root, known)
     yield from field_errors(root, known)
     yield from label_errors(root, known)
+    link_targets = None
     for name in names:
         yield from private_errors(root, name)
         if name.startswith("docs/diagnostics/") and name.endswith(".json"):
@@ -382,7 +384,9 @@ def errors(root=ROOT):
         if workflow or script or name.endswith(".md"):
             yield from test_command_errors(name, text, tests)
         if name.endswith(".md"):
-            yield from link_errors(root, name, text, known)
+            if link_targets is None:
+                link_targets = known | {str(parent) for other in known for parent in PurePosixPath(other).parents}
+            yield from link_errors(root, name, text, link_targets)
             yield from decision_errors(name, text, known)
 
 

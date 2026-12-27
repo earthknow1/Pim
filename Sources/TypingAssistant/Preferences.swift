@@ -573,10 +573,17 @@ enum AppKeyboard: CaseIterable {
   static var ownBundle: String { "dev.earthknow.TypingAssistant" }
 
   static func layoutSettings(defaults: UserDefaults = .standard) -> Settings {
-    let changes = defaults.dictionary(forKey: "layoutExceptions") as? [String: [String]]
-    let words = LayoutExceptions.standard
-      .subtracting(changes?["removed"] ?? [])
-      .union(changes?["added"] ?? [])
+    let record = defaults.dictionary(forKey: "layoutExceptions")
+    var words = LayoutExceptions.standard
+    if let changes = record as? [String: [String]] {
+      words.subtract(changes["removed"] ?? [])
+      words.formUnion(changes["added"] ?? [])
+    } else if let added = record?["added"] as? [String] {
+      let normalized = added.map(LayoutExceptions.normalized)
+      if normalized.allSatisfy({ !$0.isEmpty && !$0.contains(where: \.isWhitespace) }) {
+        words.formUnion(normalized)
+      }
+    }
     return Settings(
       smartFix: defaults.bool(forKey: "smartFix"),
       exceptions: LayoutExceptions(words: words))
@@ -653,9 +660,25 @@ enum AppKeyboard: CaseIterable {
 
   static func setAppMode(_ mode: AppMode, for bundle: String, defaults: UserDefaults = .standard) {
     guard bundle != ownBundle else { return }
-    var rules = appModes(defaults: defaults)
-    rules[bundle] = mode == .inherited ? nil : mode
-    defaults.set(rules.mapValues(\.rawValue), forKey: "appModes")
+    setAppStringRule(
+      mode == .inherited ? nil : mode.rawValue, for: bundle, in: "appModes", defaults: defaults)
+  }
+
+  private static func setAppStringRule(
+    _ value: String?, for bundle: String, in key: String, defaults: UserDefaults
+  ) {
+    var stored = defaults.dictionary(forKey: key) ?? [:]
+    if value == nil {
+      guard let target = stored[bundle] else { return }
+      if target is String {
+        stored.removeValue(forKey: bundle)
+        defaults.set(stored, forKey: key)
+        return
+      }
+    }
+    var rules = stored as? [String: String] ?? [:]
+    rules[bundle] = value
+    defaults.set(rules, forKey: key)
   }
 
   // Per-app keyboard language: selected once when the app comes to the front. Prevention for
@@ -668,13 +691,12 @@ enum AppKeyboard: CaseIterable {
     _ layout: KeyboardLayout?, for bundle: String, defaults: UserDefaults = .standard
   ) {
     guard layout == nil || bundle != ownBundle else { return }
-    var remembered = lastUsedKeyboards(defaults: defaults)
-    if remembered.removeValue(forKey: bundle) != nil {
+    var remembered = defaults.dictionary(forKey: "lastUsedKeyboards") ?? [:]
+    if remembered[bundle] is String {
+      remembered.removeValue(forKey: bundle)
       defaults.set(remembered, forKey: "lastUsedKeyboards")
     }
-    var table = defaults.dictionary(forKey: "perAppKeyboards") as? [String: String] ?? [:]
-    table[bundle] = layout?.rawValue
-    defaults.set(table, forKey: "perAppKeyboards")
+    setAppStringRule(layout?.rawValue, for: bundle, in: "perAppKeyboards", defaults: defaults)
   }
 
   // A present, empty value opts an app in before its first activation.
@@ -717,7 +739,8 @@ enum AppKeyboard: CaseIterable {
 
   // Explicit On keeps a row visible even when its keyboard is set to Default.
   static func appOverrides(defaults: UserDefaults = .standard) -> [String: Bool] {
-    defaults.dictionary(forKey: "appOverrides") as? [String: Bool] ?? [:]
+    guard let overrides = defaults.dictionary(forKey: "appOverrides") else { return [:] }
+    return overrides as? [String: Bool] ?? overrides.compactMapValues { $0 as? Bool }
   }
 
   static func assistantEnabled(in bundle: String?, defaults: UserDefaults = .standard) -> Bool {
@@ -729,7 +752,7 @@ enum AppKeyboard: CaseIterable {
     _ value: Bool?, for bundle: String, defaults: UserDefaults = .standard
   ) {
     guard bundle != ownBundle else { return }
-    var overrides = appOverrides(defaults: defaults)
+    var overrides = defaults.dictionary(forKey: "appOverrides") ?? [:]
     overrides[bundle] = value
     defaults.set(overrides, forKey: "appOverrides")
     if value == nil {

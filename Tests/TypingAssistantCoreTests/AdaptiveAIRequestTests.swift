@@ -308,3 +308,62 @@ import Testing
   #expect(answer == "> วาดภาพ 384 ช่อง\n> ตรวจสอบรุ่น 6.3")
   #expect(calls == [source, "> Render 384 tiles", "> Check version 6.3"])
 }
+
+@Test @MainActor func batchedCRLFListRetriesReorderedRows() async throws {
+  let source = (1...33).map { "> item \($0)" }.joined(separator: "\r\n")
+  var calls = [String]()
+  let answer = try await AdaptiveAIRequest.run(
+    source, byPassage: true, translationTarget: .thai
+  ) { input in
+    calls.append(input)
+    let translated = input.replacingOccurrences(of: "item", with: "รายการ")
+    if calls.count == 1 {
+      let rows = translated.split(whereSeparator: \.isNewline)
+      #expect(rows.count > 1)
+      return rows.reversed().joined(separator: "\r\n")
+    }
+    return translated
+  }
+  #expect(calls.dropFirst().joined(separator: "\r\n") == source)
+  #expect(answer == source.replacingOccurrences(of: "item", with: "รายการ"))
+}
+
+@Test(arguments: [
+  (["\r\n"], 2),
+  (["\r", "\u{2028}", "\r\n", "\u{2029}"], 2),
+  (["\r", "\n", "\r\n"], 1),
+])
+@MainActor func batchedListsRestoreSourceMarkersAndSeparators(
+  separators: [String], expectedBatches: Int
+) async throws {
+  let source = (1...33).map { index in
+    let marker = index.isMultiple(of: 2) ? "- " : "> "
+    let separator = index == 33 ? "" : separators[(index - 1) % separators.count]
+    return "\(marker)item \(index)\(separator)"
+  }.joined()
+  var calls = [String]()
+  let answer = try await AdaptiveAIRequest.run(
+    source, byPassage: true, translationTarget: .thai
+  ) { input in
+    calls.append(input)
+    return input.split(whereSeparator: \.isNewline).map {
+      $0.dropFirst(2).replacingOccurrences(of: "item", with: "รายการ")
+    }.joined(separator: "\n")
+  }
+  #expect(calls.count == expectedBatches)
+  #expect(calls.allSatisfy { $0.contains(where: \.isNewline) })
+  #expect(answer == source.replacingOccurrences(of: "item", with: "รายการ"))
+}
+
+@Test @MainActor func shortCRLFListStillTranslatesOneRowPerPassage() async throws {
+  let rows = (1...32).map { "> item \($0)" }
+  var calls = [String]()
+  let answer = try await AdaptiveAIRequest.run(
+    rows.joined(separator: "\r\n"), byPassage: true, translationTarget: .thai
+  ) { input in
+    calls.append(input)
+    return input.replacingOccurrences(of: "> item", with: "รายการ")
+  }
+  #expect(calls == rows)
+  #expect(answer == (1...32).map { "> รายการ \($0)" }.joined(separator: "\r\n"))
+}

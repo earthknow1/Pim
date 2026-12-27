@@ -74,6 +74,19 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(list(errors(self.root)), [])
         self.assert_refused("a.md", "Open **Settings → Basics** first\n", "a.md:1", "'Basics first'")
 
+    def test_menu_labels_end_before_anything_except_ascii_letters(self):
+        self.write("Sources/App/Strings.swift", 'let labels = ["Go…", "OK"]\n')
+        self.write("a.md", "Settings → Go\nSettings → Goé\nSettings → Go_2\nSettings → Go3\n")
+        self.assertEqual(list(errors(self.root)), [])
+        for step in ("GoA", "Gone", "OK"):
+            self.assert_refused("a.md", f"Settings → {step}\n", f"'{step}'")
+
+    def test_menu_label_of_only_ellipses_matches_an_empty_prefix(self):
+        self.write("Sources/App/Strings.swift", 'let label = "………"\n')
+        self.write("a.md", "Settings → ทั่วไป\n")
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("a.md", "Settings → General\n", "'General'")
+
     def test_refuses_actions_that_can_change(self):
         for name in ("actions/checkout", "example/toolchain"):
             for version in ("v6", "main", PIN[:12]):
@@ -169,6 +182,13 @@ class RepositoryTests(unittest.TestCase):
         ):
             with self.subTest(link=link):
                 self.assert_refused("docs/guide.md", f"\n[a]({link})\n", "docs/guide.md:2", part)
+
+    def test_folder_links_follow_the_files_in_each_check(self):
+        self.write("README.md", "[root](/) [guides](docs/guides/)\n")
+        self.assert_refused("docs/guides/start.md", "[examples](../examples/)\n", "../examples/", "not in the repository")
+        self.write("docs/examples/nested/sample.txt", "")
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("docs/diagnostics/a.json", '{"source": "docs/examples"}', "docs/examples", "does not exist")
 
     def test_refuses_the_name_of_a_file_that_nobody_has(self):
         self.write("docs/guide.md", (

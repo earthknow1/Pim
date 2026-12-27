@@ -586,6 +586,31 @@ func writeChindaSessionFixture(to helper: URL) throws {
   #expect(fixture.store.installedURL(for: .chinda4) == nil)
 }
 
+@Test @MainActor func chinda4SessionKeepsWarmHelperWhenAnotherModelRequestIsAlreadyCancelled()
+  async throws
+{
+  let fixture = try GGUFSessionFixture()
+  defer { fixture.close() }
+  _ = try await fixture.run("Hello.")
+  #expect(fixture.store.chinda4.status == .ready)
+  var invocations = 0
+  let cancelled = Task { @MainActor in
+    try await fixture.store.withVerifiedModel(fixture.other) { _ in
+      invocations += 1
+      return "unexpected"
+    }
+  }
+  cancelled.cancel()
+  await #expect(throws: CancellationError.self) { try await cancelled.value }
+  #expect(invocations == 0)
+  #expect(fixture.store.chinda4.status == .ready)
+  #expect(fixture.events.count == 1)
+  _ = try await fixture.run("Hello.")
+  let requests = fixture.events
+  #expect(requests.map { $0.suffix(5) } == ["en-th", "en-th"])
+  #expect(Set(requests.map { $0.split(separator: " ")[0] }).count == 1)
+}
+
 @Test @MainActor func chinda4SessionCancellationInterruptsBlockedReadAndProtectsTheNextRequest()
   async throws
 {

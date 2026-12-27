@@ -160,6 +160,7 @@ import TypingAssistantCore
   private var noticeRevision = 0
   /// The field where Auto cannot fix the end of a line, and the reasons it has given there.
   private var autoExplained: (field: UUID?, reasons: Set<CommandStatus>) = (nil, [])
+  private var copyNoticeResultID: UUID?
   private var noticeKind = NoticeKind.problem
   private var noticeTask: Task<Void, Never>?
   private var noticeShown = ContinuousClock.now
@@ -769,22 +770,37 @@ import TypingAssistantCore
   func copyAIResult(repeatedShortcut: Bool = false) {
     guard !showsAIProgress, let presentedAI else { return }
     let trace = presentedAI.trace.next(.copy)
+    let result = presentedAI.result
+    let noticeAtStart = noticeRevision
+    @MainActor func showCopyProblem(_ text: String) {
+      presentNotice(text, .problem, anchor: result.anchor, copyFor: result.id)
+    }
     guard !compatibility.clipboardCaptureInFlight else {
       trace.end(.busy)
-      showNotice(S.copiedTextBusy.s, anchor: presentedAI.result.anchor)
+      showCopyProblem(S.copiedTextBusy.s)
       return
     }
     if repeatedShortcut && !compatibility.canReplaceClipboard {
       trace.end(.blocked)
-      showNotice(S.protectedCopy.s, anchor: presentedAI.result.anchor)
+      showCopyProblem(S.protectedCopy.s)
       return
     }
-    if copyResult(presentedAI.result.text) {
+    if copyResult(result.text) {
       trace.end(.copied)
       clearAIResult()
+      if copyNoticeResultID == result.id, noticeRevision == noticeAtStart, noticeTask != nil {
+        dismissNotice()
+      }
     } else {
       trace.end(.copyFailed)
-      showNotice(CommandStatus.failed.message, anchor: presentedAI.result.anchor)
+      showCopyProblem(CommandStatus.failed.message)
+    }
+  }
+
+  func scheduleAIReplacement(for id: UUID, unseen: Bool = false) -> Task<Void, Never> {
+    Task {
+      guard !Task.isCancelled, !unseen, isShowingResult(id) else { return }
+      await replaceAIResult()
     }
   }
 
@@ -901,7 +917,7 @@ import TypingAssistantCore
     let unseen = shown.shown.duration(to: .now) < timeToSeeResult
     validateAISelection(using: commands.recheckSelection)
     if presentedAI?.selection != nil {
-      return Task { if !unseen { await replaceAIResult() } }
+      return scheduleAIReplacement(for: shown.result.id, unseen: unseen)
     }
     guard let origin = shown.source.origin else { return nil }
     let reuse = Task { @MainActor [weak self] in
@@ -1271,9 +1287,19 @@ import TypingAssistantCore
   func showNotice(
     _ text: String, _ kind: NoticeKind = .problem, anchor: AIResultAnchor? = nil
   ) {
+    presentNotice(text, kind, anchor: anchor, copyFor: nil)
+  }
+
+  private func presentNotice(
+    _ text: String, _ kind: NoticeKind, anchor: AIResultAnchor?, copyFor resultID: UUID?
+  ) {
     noticeRevision += 1
+    copyNoticeResultID = resultID
     noticeKind = kind
+    // The effect handler can synchronously replace or dismiss this notice.
+    let revision = noticeRevision
     emit(.showNotice(text, kind, anchor: anchor))
+    guard noticeRevision == revision else { return }
     noticeShown = .now
     hideNotice(at: noticeShown + kind.readingTime(text))
   }

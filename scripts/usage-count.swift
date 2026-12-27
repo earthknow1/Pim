@@ -16,12 +16,8 @@ if CommandLine.arguments.dropFirst().first == "--reset" {
   print("Usage count cleared. Other preferences are untouched.")
   exit(0)
 }
-let counts = defaults.dictionary(forKey: "usageCounts") as? [String: Int] ?? [:]
+let counts = defaults.dictionary(forKey: "usageCounts") ?? [:]
 print("Usage count since \(defaults.string(forKey: "usageCountsSince") ?? "never")")
-guard !counts.isEmpty else {
-  print("No commands counted yet.")
-  exit(0)
-}
 struct Row {
   let cells: [String]
   let count: Int
@@ -29,7 +25,12 @@ struct Row {
 var rows: [Row] = []
 for (key, value) in counts {
   let parts = key.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-  if parts.count == 4 { rows.append(Row(cells: parts + [String(value)], count: value)) }
+  guard parts.count == 4, let count = value as? Int, count > 0 else { continue }
+  rows.append(Row(cells: parts + [String(count)], count: count))
+}
+guard !rows.isEmpty else {
+  print("No commands counted yet.")
+  exit(0)
 }
 rows.sort { $0.cells.joined(separator: "|") < $1.cells.joined(separator: "|") }
 let header = ["command", "method", "app", "result", "count"]
@@ -44,17 +45,23 @@ for cells in [header] + rows.map(\.cells) {
   }
   print(line)
 }
-// Create Prompt: every finished run is an invocation; Apply replaced text, Cancel closed the
-// preview, anything else failed.
+// Cap each total independently so a saturated invocation count cannot hide failures.
+func addCount(_ count: Int, to total: inout Int) {
+  let (sum, overflow) = total.addingReportingOverflow(count)
+  total = overflow ? Int.max : sum
+}
 var invoked = 0
 var applied = 0
 var cancelled = 0
+var failed = 0
 for row in rows where row.cells[0] == "createPrompt" {
-  invoked += row.count
-  if row.cells[3] == "replaced" { applied += row.count }
-  if row.cells[3] == "cancelled" { cancelled += row.count }
+  addCount(row.count, to: &invoked)
+  switch row.cells[3] {
+  case "replaced": addCount(row.count, to: &applied)
+  case "cancelled": addCount(row.count, to: &cancelled)
+  default: addCount(row.count, to: &failed)
+  }
 }
-let failed = invoked - applied - cancelled
 print(
   "\nCreate Prompt: \(invoked) invoked, \(applied) applied, \(cancelled) cancelled, \(failed) failed"
 )

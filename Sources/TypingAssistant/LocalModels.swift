@@ -361,6 +361,7 @@ struct LocalModel: Equatable, Sendable {
     else {
       throw CommandStatus.modelUnavailable
     }
+    try Task.checkCancellation()
     active[model.id, default: 0] += 1
     defer {
       active[model.id, default: 1] -= 1

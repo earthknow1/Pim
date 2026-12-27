@@ -222,6 +222,11 @@ def execution_errors(reports):
             yield f"{name}: {reference} did not complete in standard CI"
 
 
+def required_test_errors(report, reference):
+    if reference not in set(completed_swift_tests(report)):
+        yield f"{reference} did not complete in {report}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -231,13 +236,20 @@ def main():
         "--swift-results", nargs="+", type=Path, metavar="REPORT",
         help="Swift Testing JSONL reports from standard CI for the checked-out plans",
     )
+    mode.add_argument(
+        "--require-swift-test", nargs=2, metavar=("REPORT", "TEST"),
+        help="require one completed path#name case in a dedicated Swift Testing report",
+    )
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--pr-title", default="")
     args = parser.parse_args()
     if not args.base and (args.pr_title or args.head != "HEAD"):
         parser.error("--head and --pr-title require --base")
     try:
-        if args.swift_results:
+        if args.require_swift_test:
+            report, reference = args.require_swift_test
+            errors = list(required_test_errors(Path(report), reference))
+        elif args.swift_results:
             errors = list(execution_errors(args.swift_results))
         elif args.base:
             errors = list(history_errors(args.base, args.head, args.pr_title))

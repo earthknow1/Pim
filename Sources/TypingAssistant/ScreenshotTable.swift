@@ -5,6 +5,9 @@ import AppKit
 enum ScreenshotTable {
   typealias Line = (text: String, box: CGRect)
 
+  private static let rightToLeft = try? NSRegularExpression(
+    pattern: #"[\p{bc=R}\p{bc=AL}\p{bc=RLE}\p{bc=RLO}\p{bc=RLI}]"#)
+
   static func text(_ lines: [Line]) -> String? {
     guard lines.count >= 4,
       lines.allSatisfy({
@@ -15,6 +18,22 @@ enum ScreenshotTable {
     let ordered = lines.sorted { $0.box.midY > $1.box.midY }
     let rows = bands(ordered)
     guard let first = rows.first, rows.count >= 2 else { return nil }
+
+    // Reuse the patterns across cells. Only rectangular grids need prices and units.
+    let value = /[+-]?\d+(?:[.,:]\d+)*%?/
+    lazy var price = /[+-]?\p{Sc}[ \xA0\u{202F}\u{2009}]?\d\S*/
+    lazy var amount =
+      #/
+      [+-]?\d+(?:[.,:]\d+)*
+      (?:[\x20\xA0\u{202F}\u{2009}]?\p{Sc}|\x20?(?:[A-Z]{2,3}|[a-z]{2,3}|\p{Thai}{1,8}))
+      /#
+    func isValue(_ line: Line) -> Bool {
+      line.text.wholeMatch(of: value) != nil
+    }
+    func isQuantity(_ line: Line) -> Bool {
+      line.text.wholeMatch(of: price) != nil || line.text.wholeMatch(of: amount) != nil
+    }
+
     // Plain rectangular grids must agree on the columns in every row. Avoid
     // interleaving two unrelated columns of wrapped article text.
     if first.count >= 2,
@@ -54,7 +73,19 @@ enum ScreenshotTable {
     let top = heights[0] + (heights[0] - heights[1]) * 0.6
     let left = centers[0] - spacing * 0.5
     var grid = Array(repeating: Array(repeating: "", count: width + 1), count: data.count + 1)
-    for line in ordered {
+    // Preserve the previous OCR order for mixed directions or an unavailable direction check.
+    let fragments: [Line]
+    if let rightToLeft,
+      !ordered.contains(where: {
+        rightToLeft.firstMatch(
+          in: $0.text, range: NSRange(location: 0, length: $0.text.utf16.count)) != nil
+      })
+    {
+      fragments = Array(rows.joined())
+    } else {
+      fragments = ordered
+    }
+    for line in fragments {
       let row = line.box.midY > top ? 0 : nearest(heights, line.box.midY) + 1
       let col = line.box.midX < left ? 0 : nearest(centers, line.box.midX) + 1
       if row > 0 && col > 0 {
@@ -71,8 +102,9 @@ enum ScreenshotTable {
   // A crop can end above the first score. Join vertically stacked versions only
   // when several short headings share distinct, non-overlapping column centers.
   private static func wrappedHeader(_ lines: [Line]) -> String? {
+    let currency = /\p{Sc}/
     guard lines.count <= 64, lines.allSatisfy({ $0.text.count <= 24 }),
-      !lines.contains(where: { $0.text.contains(where: { "$€£¥฿".contains($0) }) })
+      !lines.contains(where: { $0.text.contains(currency) })
     else { return nil }
     var columns = [[Line]]()
     for line in lines.sorted(by: { $0.box.midX < $1.box.midX }) {
@@ -118,17 +150,6 @@ enum ScreenshotTable {
 
   private static func nearest(_ positions: [CGFloat], _ point: CGFloat) -> Int {
     positions.indices.min { abs(positions[$0] - point) < abs(positions[$1] - point) }!
-  }
-
-  private static func isValue(_ line: Line) -> Bool {
-    line.text.wholeMatch(of: /[+-]?\d+(?:[.,:]\d+)*%?/) != nil
-  }
-
-  /// A price or an amount with a short unit.
-  private static func isQuantity(_ line: Line) -> Bool {
-    let price = /[+-]?[$€£¥฿] ?\d\S*/
-    let amount = /[+-]?\d+(?:[.,:]\d+)* ?(?:[$€£¥฿]|[A-Z]{2,3}|[a-z]{2,3}|\p{Thai}{1,8})/
-    return line.text.wholeMatch(of: price) != nil || line.text.wholeMatch(of: amount) != nil
   }
 
   private static func render(_ rows: [[String]]) -> String {
