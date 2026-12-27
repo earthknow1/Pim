@@ -5,6 +5,26 @@ import Testing
 @testable import TypingAssistantCore
 
 @MainActor @Suite(.serialized) struct LiveCorrectionTests {
+  @Test(arguments: [false, true]) func t3ComposerShowsThaiGreeting(missingBounds: Bool) async {
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    desk.handlesLinks = true
+    desk.record.setWebEditors(true)
+    desk.field.edit {
+      $0.isWeb = true
+      $0.missingBounds = missingBounds
+    }
+    await desk.turnOn()
+    desk.type("ly;lfu8iy[")
+    #expect(await desk.wait { desk.display.word != nil })
+    if missingBounds {
+      #expect(desk.display.marks.isEmpty)
+      #expect(desk.monitor.editTicket.withLock { $0 == nil })
+      desk.field.edit { $0.isProtected = true }
+      #expect(await desk.wait { desk.display.content == nil })
+    }
+  }
+
   @Test func webEditorRequiresOptInAndKeepsShortcutWithoutWriter() async {
     let desk = PretendDesk()
     defer { desk.clear() }

@@ -525,15 +525,16 @@ import TypingAssistantCore
     guard let place, place.marks.allSatisfy({ $0.intersects(place.scene.field) }) else {
       return stepAside()
     }
+    let canApply = writable && !place.marks.isEmpty
     let content = SuggestionLineContent.suggestion(
       next, room: SuggestionPlacement.room(in: place.scene),
-      note: writable ? Preferences.shortcut(.layout).label(thai: false) : "Shows only")
+      note: canApply ? Preferences.shortcut(.layout).label(thai: false) : "Shows only")
     if content != shown?.content { placement.refresh() }
     shown = Shown(
       word: next.word, content: content, width: SuggestionLineView.width(of: content),
       target: target, letters: latest.letters, place: place, keys: keys)
     guard draw(isResting: true) else { return }
-    if writable, input.keyHistory.withLock({ $0?.revision == edit.revision }) {
+    if canApply, input.keyHistory.withLock({ $0?.revision == edit.revision }) {
       offer(edit, undo: false)
     }
     record.status = .shown
@@ -602,11 +603,12 @@ import TypingAssistantCore
 
   /// Is the text still the one that the line speaks about, and still at the same place?
   private func watch() {
-    guard let shown, let mark = shown.place.marks.first else { return }
+    guard let shown else { return }
     let (epoch, keys) = (epoch, keys)
     let target = shown.target.moved(to: caret(of: shown))
     busy { session in
-      let change = await session.reader.change(of: target, mark: mark)
+      let change = await session.reader.change(
+        of: target, mark: shown.place.marks.first, anchor: shown.place.scene.field)
       guard epoch == session.epoch, keys == session.keys, session.shown != nil else { return }
       switch change {
       case .none: break

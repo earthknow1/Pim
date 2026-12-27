@@ -43,6 +43,7 @@ final class PretendField: RangeWriter, Sendable {
     var hidesSubrole = false
     var isProtected = false
     var isWeb = false
+    var missingBounds = false
     var webNameIsMissing = false
     var names: [ReadOnlyAttribute: String] = [:]
     var scrolled: CGFloat = 0
@@ -161,6 +162,7 @@ final class PretendField: RangeWriter, Sendable {
       self.state.withLock { $0.texts.append(text) }
       return text as CFString
     case .bounds:
+      if state.missingBounds { return Self.value(.zero) }
       guard let range = AccessibilityText.range(argument) else { return nil }
       let (row, from) = range.location.quotientAndRemainder(dividingBy: Self.row)
       let to = min(from + range.length, Self.row)

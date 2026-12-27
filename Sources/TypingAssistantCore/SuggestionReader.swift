@@ -379,11 +379,18 @@ public actor SuggestionReader {
     _ target: Target, ranges: [NSRange] = [], screens: [(whole: CGRect, usable: CGRect)]
   ) -> Place? {
     guard let field = current(), isIn(field, target), let count = field.number(.count),
-      let scene = Self.scene(field, target, count: count, screens: screens)
+      var scene = Self.scene(field, target, count: count, screens: screens)
     else { return nil }
     var marks = field.rows(target.range)
-    guard !marks.isEmpty else { return nil }
-    for range in ranges where range != target.range {
+    if marks.isEmpty || scene.active.isEmpty {
+      guard coverage != .native, Self.hasWebAncestor(field) == true,
+        scene.field.intersects(scene.window), scene.screen.intersects(scene.field)
+      else { return nil }
+      scene.active = [scene.field]
+      scene.caret = nil
+      marks = []
+    }
+    for range in ranges where !marks.isEmpty && range != target.range {
       let rows = field.rows(range)
       guard !rows.isEmpty else { return nil }
       marks += rows
@@ -407,9 +414,13 @@ public actor SuggestionReader {
   }
 
   /// Is the text still the one that the line speaks about, and still at the same place?
-  public func change(of target: Target, mark: CGRect) -> Change {
+  public func change(of target: Target, mark: CGRect?, anchor: CGRect? = nil) -> Change {
     guard let field = current(), isIn(field, target)
     else { return .other }
+    guard let mark else {
+      guard let frames = field.frames, frames.field == anchor else { return .moved }
+      return field.rows(target.range).isEmpty ? .none : .moved
+    }
     guard let now = field.rows(target.range).first else { return .moved }
     let isSame = abs(now.minX - mark.minX) <= 0.6 && abs(now.minY - mark.minY) <= 0.6
     return isSame ? .none : .moved
@@ -430,7 +441,11 @@ public actor SuggestionReader {
     (scene.field, scene.window) = (visible, window)
     scene.isOneLine = field.ask(.role).value as? String != kAXTextAreaRole
     scene.active = field.rows(NSRange(location: start, length: caret - start))
-    guard let first = scene.active.first, let last = scene.active.last else { return nil }
+    guard let first = scene.active.first, let last = scene.active.last else {
+      guard let screen = screens.first(where: { $0.whole.intersects(visible) }) else { return nil }
+      scene.screen = screen.usable
+      return scene
+    }
     let middle = CGPoint(x: first.midX, y: first.midY)
     guard let screen = screens.first(where: { $0.whole.contains(middle) }) ?? screens.first
     else { return nil }
