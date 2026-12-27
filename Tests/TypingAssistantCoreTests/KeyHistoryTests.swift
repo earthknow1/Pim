@@ -231,6 +231,85 @@ private func layouts(_ question: LayoutQuestion?) -> String {
   #expect(layouts(typist.rest("it’s “on”\u{A0}").last) == "eeeeeeeeee")
 }
 
+@Test func keyHistoryDetectsBehindFieldForBoundedRetry() throws {
+  // One-key-late typed character after settled text.
+  var typist = Typist()
+  typist.type("l;ylf")
+  let initial = typist.rest("l;ylf")
+  #expect(initial.count == 5)
+  typist.type("u")
+  let pending = typist.history.batch(at: typist.now, live: true)
+  let batch = try #require(pending)
+  #expect(typist.history.isCurrent(batch))
+  let late = batch.replay(before: "l;ylf", mode: .auto)
+  #expect(late.isBehind)
+  let caughtUp = batch.replay(before: "l;ylfu", mode: .auto)
+  #expect(!caughtUp.isBehind)
+  let settledCaughtUp = typist.history.settle(batch, caughtUp)
+  #expect(settledCaughtUp)
+  #expect(caughtUp.questions.last?.text == "l;ylfu")
+
+  // One-key-late Backspace.
+  typist.delete()
+  let pendingDelete = typist.history.batch(at: typist.now, live: true)
+  let deleteBatch = try #require(pendingDelete)
+  #expect(deleteBatch.replay(before: "l;ylfu", mode: .auto).isBehind)
+  let deleted = deleteBatch.replay(before: "l;ylf", mode: .auto)
+  let settledDeleted = typist.history.settle(deleteBatch, deleted)
+  #expect(!deleted.isBehind && settledDeleted)
+
+  // Two-key burst still behind settled text.
+  typist.type("u ")
+  let pendingBurst = typist.history.batch(at: typist.now, live: true)
+  let burst = try #require(pendingBurst)
+  #expect(burst.replay(before: "l;ylf", mode: .suggest).isBehind)
+  #expect(burst.replay(before: "l;ylfu", mode: .suggest).isBehind)
+  #expect(!burst.replay(before: "l;ylfu ", mode: .suggest).isBehind)
+
+  // First key in a field arriving one key late, and one-key-late repeated letter.
+  var firstKey = Typist()
+  firstKey.type("a")
+  let pendingFirst = firstKey.history.batch(at: firstKey.now, live: true)
+  let firstBatch = try #require(pendingFirst)
+  #expect(firstBatch.replay(before: "", mode: .suggest).isBehind)
+  #expect(firstBatch.replay(before: "pre", mode: .suggest).isBehind)
+
+  var repeated = Typist()
+  repeated.type("aa")
+  let pendingRepeated = repeated.history.batch(at: repeated.now, live: true)
+  let repeatedBatch = try #require(pendingRepeated)
+  #expect(repeatedBatch.replay(before: "a", mode: .suggest).isBehind)
+  #expect(!repeatedBatch.replay(before: "aa", mode: .suggest).isBehind)
+
+  // Genuine divergence (autocorrect or unrelated field) is not treated as behind.
+  var corrected = Typist()
+  corrected.type("teh cat")
+  let pendingCorrected = corrected.history.batch(at: corrected.now, live: true)
+  let correctedBatch = try #require(pendingCorrected)
+  #expect(!correctedBatch.replay(before: "the cat", mode: .suggest).isBehind)
+
+  var diverged = Typist()
+  diverged.type("xax")
+  let pendingDiverged = diverged.history.batch(at: diverged.now, live: true)
+  let divergedBatch = try #require(pendingDiverged)
+  #expect(!divergedBatch.replay(before: "ybx", mode: .suggest).isBehind)
+
+  var unrelated = Typist()
+  unrelated.type("abc")
+  let pendingUnrelated = unrelated.history.batch(at: unrelated.now, live: true)
+  let unrelatedBatch = try #require(pendingUnrelated)
+  #expect(!unrelatedBatch.replay(before: "xyz", mode: .suggest).isBehind)
+
+  // isCurrent rejects stale batches after further typing or an interruption.
+  unrelated.type("d")
+  #expect(!unrelated.history.isCurrent(unrelatedBatch))
+  let pendingNext = unrelated.history.batch(at: unrelated.now, live: true)
+  let nextBatch = try #require(pendingNext)
+  #expect(unrelated.history.isCurrent(nextBatch))
+  unrelated.history.note(.interruption, at: unrelated.now)
+  #expect(!unrelated.history.isCurrent(nextBatch))
+}
+
 @Test func keyHistoryKeepsKeysThatComeDuringARest() throws {
   // The key comes before the field is read, or after it. Nobody can tell, so nothing is asked.
   for shown in ["l;ylfu ", "l;ylfu"] {

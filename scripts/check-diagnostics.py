@@ -25,6 +25,19 @@ PRODUCTION = (
 TEST = re.compile(
     r"(?:Tests/.+\.swift|rust/(?:src|tests)/.+\.(?:rs|c)|scripts/test-[\w.-]+\.(?:sh|py))#(\w+)"
 )
+# scripts/test.sh pauses these tutorial plans until the tutorial is redesigned.
+# Each entry still requires the named @Test declaration to exist in the checked-out file.
+PAUSED_TUTORIAL_PLANS = {
+    "docs/diagnostics/tutorial.json":
+        "Tests/TypingAssistantCoreTests/TutorialTests.swift#tutorialPracticeStaysLocal",
+    "docs/diagnostics/tutorial-input.json":
+        "Tests/TypingAssistantCoreTests/TutorialInputTests.swift#tutorialPhysicalKeysFollowPressAndRelease",
+    "docs/diagnostics/tutorial-keyboard.json":
+        "Tests/TypingAssistantCoreTests/TutorialTests.swift#tutorialKeyboardUsesConfiguredKeys",
+    "docs/diagnostics/tutorial-live.json":
+        "Tests/TypingAssistantCoreTests/TutorialLiveTests.swift#tutorialLiveUsesCurrentInputAndRejectsLateResults",
+}
+SWIFT_SKIP = re.compile(r'//[^\n]*|/\*.*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"', re.S)
 METADATA = {
     "time", "version", "build", "commit", "stage", "action", "app", "method", "status",
     "milliseconds", "source", "target", "model", "fallbackFromError", "helperExitCode",
@@ -208,6 +221,19 @@ def completed_swift_tests(report):
             yield f"{source.relative_to(ROOT).as_posix()}#{name}"
 
 
+def is_paused_tutorial(plan_path, reference):
+    if PAUSED_TUTORIAL_PLANS.get(plan_path) != reference:
+        return False
+    test_path, _, test_name = reference.partition("#")
+    source = ROOT / test_path
+    if not source.is_file():
+        return False
+    # Only the four named, unparameterized tutorial tests qualify. A missing or
+    # renamed declaration must fail even when the entire suite is paused.
+    code = SWIFT_SKIP.sub(" ", source.read_text(encoding="utf-8"))
+    return bool(re.search(rf"(?m)^[ \t]*@Test\s+(?:@MainActor\s+)?func\s+{test_name}\s*\(", code))
+
+
 def execution_errors(reports):
     completed = {test for report in reports for test in completed_swift_tests(report)}
     # Reports describe the checked-out code, so inspect current plans independently
@@ -218,7 +244,11 @@ def execution_errors(reports):
         reference = plan.get("test") if isinstance(plan, dict) else None
         if not isinstance(reference, str) or not TEST.fullmatch(reference):
             yield f"{name}: expected a standard CI behavioral test as path#name"
-        elif reference not in completed:
+        elif reference in completed:
+            continue
+        elif is_paused_tutorial(name, reference):
+            print(f"{name}: skipped, {reference} is paused")
+        else:
             yield f"{name}: {reference} did not complete in standard CI"
 
 

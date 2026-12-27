@@ -286,19 +286,35 @@ public actor SuggestionReader {
   }
 
   /// An app can show a password as plain text and give the field an ordinary role. Its name is the
-  /// only hint then. A programmer's name such as "pinField" has two words.
+  /// only hint then. Programmer names such as "pinField", "PINField" and "PIN1" split on case and
+  /// digit boundaries while keeping "2FA" intact.
   static func isSecretName(_ name: String) -> Bool {
-    var spaced = ""
-    for letter in name {
-      if letter.isUppercase, spaced.last?.isLowercase == true { spaced.append(" ") }
-      spaced.append(letter)
-    }
-    let name = spaced.lowercased()
     let parts = [
       "password", "passcode", "passwd", "passphrase", "secret", "credential", "รหัส", "พาสเวิร์ด",
     ]
-    if parts.contains(where: name.contains) { return true }
-    let words = name.split { !$0.isLetter && !$0.isNumber }
+    let lower = name.lowercased()
+    if parts.contains(where: lower.contains) { return true }
+    let chars = Array(name)
+    var spaced = ""
+    spaced.reserveCapacity(chars.count + 4)
+    for i in chars.indices {
+      let current = chars[i]
+      if i > 0 {
+        let previous = chars[i - 1]
+        let next = i + 1 < chars.count ? chars[i + 1] : nil
+        let isCamel = previous.isLowercase && current.isUppercase
+        let isAcronymEnd =
+          previous.isUppercase && current.isUppercase && next?.isLowercase == true
+        let isLetterToDigit = previous.isLetter && current.isNumber
+        let starts2FA = previous == "2" && (current == "F" || current == "f")
+        let isDigitToLetter = previous.isNumber && current.isLetter && !starts2FA
+        if isCamel || isAcronymEnd || isLetterToDigit || isDigitToLetter {
+          spaced.append(" ")
+        }
+      }
+      spaced.append(current)
+    }
+    let words = spaced.lowercased().split { !$0.isLetter && !$0.isNumber }
     return words.contains {
       ["pwd", "pin", "otp", "cvv", "cvc", "2fa"].contains($0) || $0.hasSuffix("code")
     }
@@ -330,8 +346,13 @@ public actor SuggestionReader {
 
   public func apply(_ edit: SentenceEdit, currentInput: @Sendable () -> Bool) async -> Outcome {
     guard edit.field == identity, let writer = current() as? any RangeWriter,
-      canReplace, writer.hasKeyboard, edit.matches(paragraph(), after: false),
-      current() != nil, writer.hasKeyboard, currentInput()
+      canReplace, writer.hasKeyboard, currentInput(), edit.matches(paragraph(), after: false),
+      current() != nil, writer.hasKeyboard, currentInput(),
+      // Checking the field can take long enough for a remote edit to arrive.
+      // Read the paragraph again, including the gaps between corrected words.
+      edit.matches(paragraph(), after: false),
+      writer.selection == NSRange(location: edit.caret, length: 0),
+      writer.hasKeyboard, currentInput()
     else { return .stale }
     writer.replace(edit.range, with: edit.replacement)
     // Chromium can acknowledge a replacement before updating its accessibility tree.

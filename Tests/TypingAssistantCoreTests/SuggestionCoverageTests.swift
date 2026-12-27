@@ -69,17 +69,47 @@ import Testing
   }
 
   @Test func unsafeMetadataStopsReadsEvenWithoutAFocusChange() async {
-    for label in ["Address and search bar", "xterm-helper-textarea", "Terminal input", "PIN"] {
+    for label in [
+      "Address and search bar", "xterm-helper-textarea", "Terminal input", "PIN",
+      "PINField", "OTPInput", "CVVField", "PIN1", "PINNumber", "2FAInput", "2faField",
+    ] {
       let editor = Editor()
       let reader = editor.reader
       #expect(await reader.look(at: 1, coverage: .webOnly) == .open)
       editor.field.edit { $0.names[.label] = label }
       let target = SuggestionReader.Target(
         range: NSRange(location: 0, length: 5), typed: "hello", sentence: 0, caret: 5)
-      #expect(await reader.change(of: target, mark: .zero) == .other)
-      #expect(await reader.paragraph() == nil)
-      #expect(await reader.look(at: 1, coverage: .extended) == .closed)
-      #expect(editor.field.state.withLock { $0.texts.isEmpty })
+      #expect(await reader.change(of: target, mark: .zero) == .other, "\(label)")
+      #expect(await reader.paragraph() == nil, "\(label)")
+      #expect(await reader.look(at: 1, coverage: .extended) == .closed, "\(label)")
+      #expect(editor.field.state.withLock { $0.texts.isEmpty }, "\(label)")
+    }
+  }
+
+  @Test func webSecretFieldNameVariantsStayClosedWithoutBlockingOrdinaryWords() async {
+    for label in [
+      "PINField", "OTPInput", "OTPField", "CVVField", "CVCField", "PIN1", "PINNumber",
+      "2FA", "2FAField", "2FAInput", "2fa1", "user2FA",
+    ] {
+      let editor = Editor()
+      editor.field.edit {
+        $0.text = "123456"
+        $0.caret = 6
+        $0.names[.name] = label
+      }
+      let reader = editor.reader
+      for coverage in [SuggestionReader.Coverage.webOnly, .extended] {
+        #expect(await reader.look(at: 1, coverage: coverage) == .closed, "\(label) \(coverage)")
+        #expect(await reader.paragraph() == nil, "\(label) \(coverage)")
+      }
+      #expect(editor.field.state.withLock { $0.texts.isEmpty }, "\(label)")
+    }
+    for label in ["Pinned", "Pinned notes", "Spinner", "Optical", "Codec", "Name"] {
+      let editor = Editor()
+      editor.field.edit { $0.names[.name] = label }
+      let reader = editor.reader
+      #expect(await reader.look(at: 1, coverage: .webOnly) == .open, "\(label)")
+      #expect(await reader.paragraph()?.before == "hello", "\(label)")
     }
   }
 }

@@ -64,13 +64,136 @@ import Testing
 
   @Test func readerKnowsTheNamesOfSecretFields() {
     for name in [
-      "Password", "รหัสผ่าน", "New passcode", "Your PIN", "OTP", "Client secret",
+      "Password", "PASSWord", "PassPhrase", "รหัสผ่าน", "New passcode", "Your PIN", "OTP",
+      "Client secret",
       "Enter the 2FA code",
       "ใส่รหัส OTP", "CVV",
       "Verification code", "pinField", "smsCode", "Zugangscode",
+      "PINField", "PINInput", "PINNumber", "PIN1", "pin1", "PIN1Field", "box1PIN",
+      "OTPInput", "OTPField", "OTP1", "CVVField", "CVV2", "CVCField", "CVC2", "PWDField",
+      "2FA", "2fa", "2FAField", "2FAInput", "2FACode", "2faField", "2faInput", "2FA1",
+      "user2FA", "user2FAInput", "2fa-input", "2FA_FIELD",
     ] { #expect(SuggestionReader.isSecretName(name), "\(name)") }
-    for name in ["Name", "Codec", "codeword", "Spinner", "Pinned notes", "ชื่อเรื่อง", "Optical", ""] {
+    for name in [
+      "Name", "Codec", "CodecField", "CODEC", "codeword", "Spinner", "SpinnerInput", "SPINNER",
+      "Pinned", "Pinned notes", "PinnedNotes", "PINNED", "ชื่อเรื่อง", "Optical", "OpticalDrive",
+      "OPTICAL", "2fast", "2Fast", "12FA", "Opinion", "Spin1", "",
+    ] {
       #expect(!SuggestionReader.isSecretName(name), "\(name)")
     }
+  }
+
+  @Test func nativeReaderBlocksUppercaseAndDigitSecretFieldNames() async {
+    for label in [
+      "PINField", "OTPInput", "OTPField", "CVVField", "CVCField", "PIN1", "PINNumber",
+      "2FA", "2FAField", "2FAInput", "2fa1", "user2FA",
+    ] {
+      let (field, reader) = reader("123456")
+      field.edit { $0.names[.name] = label }
+      #expect(await reader.look(at: 1) == .closed, "\(label)")
+      #expect(await reader.paragraph() == nil, "\(label)")
+      #expect(field.state.withLock { $0.texts.isEmpty }, "\(label)")
+    }
+    for label in ["Pinned", "Spinner", "Optical", "Codec", "Name"] {
+      let (field, reader) = reader("hello")
+      field.edit { $0.names[.name] = label }
+      #expect(await reader.look(at: 1) == .open, "\(label)")
+      #expect(await reader.paragraph()?.before == "hello", "\(label)")
+    }
+  }
+
+  private func twoWordEdit(
+    paragraph: SuggestionReader.Paragraph, field: UUID
+  ) throws -> SentenceEdit {
+    let text = paragraph.before + paragraph.after
+    let first = (text as NSString).range(of: "l;ylfu")
+    let second = (text as NSString).range(of: "l;ylfu", options: .backwards)
+    let sentence = NSRange(location: 0, length: text.utf16.count)
+    let question = LayoutQuestion(
+      text: text, layouts: Array(repeating: .english, count: text.utf16.count),
+      activeLayout: .english, caret: paragraph.before.utf16.count, mode: .suggest)
+    let answer = LayoutAnswer(
+      corrections: [
+        LayoutCorrection(
+          range: first, replacement: "สวัสดี", typedIn: .english, confidence: 1, isCertain: true,
+          reason: "test", sentence: sentence),
+        LayoutCorrection(
+          range: second, replacement: "สวัสดี", typedIn: .english, confidence: 1, isCertain: true,
+          reason: "test", sentence: sentence),
+      ],
+      nextLayout: nil, sentence: sentence, activeSentence: sentence)
+    return try #require(
+      SentenceEdit(
+        question, answer, paragraph: paragraph, field: field, epoch: 1, revision: 1,
+        exceptions: LayoutExceptions(), excluding: []))
+  }
+
+  private static func armOnThirdHint(
+    _ field: PretendField, perform: @escaping @Sendable () -> Void
+  ) {
+    field.edit {
+      $0.beforeLastName = {
+        field.edit {
+          $0.beforeLastName = {
+            field.edit {
+              $0.beforeLastName = perform
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test func applyRevalidatesInterveningGapAfterFinalMetadataChecks() async throws {
+    let (field, reader) = reader("l;ylfu l;ylfu")
+    #expect(await reader.look(at: 1) == .open)
+    let paragraph = try #require(await reader.paragraph())
+    let forward = try twoWordEdit(paragraph: paragraph, field: await reader.identity)
+    #expect(await reader.apply(forward) { true } == .verified)
+    #expect(field.state.withLock { $0.text == "สวัสดี สวัสดี" && $0.writes.count == 1 })
+
+    let undo = forward.reversed(revision: 2, layout: .english)
+    // Reproduce the mid-validation change during the final metadata check before writing.
+    Self.armOnThirdHint(field) {
+      field.edit { $0.text = "สวัสดี/สวัสดี" }
+    }
+    #expect(await reader.apply(undo) { true } == .stale)
+    #expect(field.state.withLock { $0.text == "สวัสดี/สวัสดี" && $0.writes.count == 1 })
+  }
+
+  @Test func applyRejectsLateSelectionParagraphAndGuardChanges() async throws {
+    let cases: [@Sendable (PretendField) -> Void] = [
+      { $0.edit { $0.selected = 1 } },
+      { $0.edit { $0.caret = 6 } },
+      { $0.edit { $0.text = "x สวัสดี สวัสดี" } },
+      { $0.edit { $0.hasKeyboard = false } },
+      { $0.edit { $0.identity += 1 } },
+      { $0.edit { $0.names[.hint] = "PINField" } },
+      { $0.edit { $0.subrole = "AXSecureTextField" } },
+      { $0.edit { $0.isProtected = true } },
+    ]
+    for mutate in cases {
+      let (field, reader) = reader("a l;ylfu l;ylfu")
+      #expect(await reader.look(at: 1) == .open)
+      let paragraph = try #require(await reader.paragraph())
+      let forward = try twoWordEdit(paragraph: paragraph, field: await reader.identity)
+      #expect(await reader.apply(forward) { true } == .verified)
+      let undo = forward.reversed(revision: 2, layout: .english)
+      Self.armOnThirdHint(field) { mutate(field) }
+      #expect(await reader.apply(undo) { true } == .stale)
+      #expect(field.state.withLock { $0.writes.count == 1 })
+    }
+
+    // Normal undo still verifies cleanly when nothing changes.
+    let (field, reader) = reader("l;ylfu l;ylfu")
+    #expect(await reader.look(at: 1) == .open)
+    let paragraph = try #require(await reader.paragraph())
+    let forward = try twoWordEdit(paragraph: paragraph, field: await reader.identity)
+    #expect(await reader.apply(forward) { true } == .verified)
+    let undo = forward.reversed(revision: 2, layout: .english)
+    #expect(await reader.apply(undo) { false } == .stale)
+    #expect(field.state.withLock { $0.writes.count == 1 })
+    #expect(await reader.apply(undo) { true } == .verified)
+    #expect(field.state.withLock { $0.text == "l;ylfu l;ylfu" && $0.writes.count == 2 })
   }
 }

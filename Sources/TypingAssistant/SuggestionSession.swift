@@ -180,14 +180,16 @@ import TypingAssistantCore
   private var writing = false
   private var latest: Latest?
   private var shown: Shown?
+  private static let maxLagRetries = 4
   private var placement = SuggestionPlacement()
-  private var answered: Set<Suggestion.Word> = []
+  private var answered: Set<SentenceEdit.Occurrence> = []
   private var counted: Set<Suggestion.Word> = []
   /// The words that the line is asking about, until there is an answer.
   private var asksToKeep: Suggestion.Word?
   /// When the line comes back after a scroll.
   private var returnsAt: ContinuousClock.Instant?
   private var tries = 0
+  private var lagRetries = 0
   private var engineKnowsText = false
   private var isBusy = false
   private var isFollowing = false
@@ -308,6 +310,7 @@ import TypingAssistantCore
     defer { check.update() }
     if news.isInterrupted { return interrupted() }
     if news.keys > 0 {
+      lagRetries = 0
       if shown?.isAnswered == true { dismissLine() }
       clearOffer()
       returnsAt = nil
@@ -343,6 +346,7 @@ import TypingAssistantCore
     hide()
     latest = nil
     returnsAt = nil
+    lagRetries = 0
     answered = []
     counted = []
   }
@@ -447,10 +451,27 @@ import TypingAssistantCore
       guard epoch == session.epoch else { return }
       let paragraph = await session.reader.paragraph()
       guard epoch == session.epoch else { return }
+      guard !session.parts.secureInput(), session.parts.front()?.pid == session.app.pid else {
+        return session.input.note(.interruption)
+      }
       guard let paragraph else { return session.input.note(.interruption) }
       let field = await session.reader.identity
       let replay = await Self.replay(batch, in: paragraph, mode: mode, field: field)
-      guard epoch == session.epoch,
+      guard epoch == session.epoch else { return }
+      guard !session.parts.secureInput(), session.parts.front()?.pid == session.app.pid else {
+        return session.input.note(.interruption)
+      }
+      if replay.isBehind {
+        guard session.input.keyHistory.withLock({ $0?.isCurrent(batch) == true }) else { return }
+        // A late field can match part of a different word. Never apply that partial replay.
+        guard session.lagRetries < Self.maxLagRetries else {
+          return session.input.note(.interruption)
+        }
+        session.lagRetries += 1
+        return
+      }
+      session.lagRetries = 0
+      guard
         let revision = session.input.keyHistory.withLock({ history in
           history?.settle(batch, replay) == true ? history?.revision : nil
         })
@@ -461,7 +482,9 @@ import TypingAssistantCore
         // keys have come. Those wait for the next rest.
         guard epoch == session.epoch else { return }
         session.engineKnowsText = true
-        last = await session.engine.analyze(question, wholeWords: true).map { (question, $0) }
+        last = await session.engine.analyze(question, wholeWords: mode == .suggest).map {
+          (question, $0)
+        }
       }
       guard epoch == session.epoch else { return }
       // Replay deletions and switches, but never start a correction while a person is erasing it.
@@ -495,7 +518,7 @@ import TypingAssistantCore
       let edit = SentenceEdit(
         latest.question, latest.answer, paragraph: latest.paragraph,
         field: latest.field, epoch: epoch, revision: latest.revision,
-        exceptions: record.exceptions, excluding: answered)
+        exceptions: record.exceptions, excludingOccurrences: answered)
     else {
       hide()
       if historyIsEmpty == false { record.status = .nothingWrong }
@@ -721,7 +744,7 @@ import TypingAssistantCore
     } else {
       clearOffer()
       record.count(.wrong, in: app.name)
-      answered.insert(shown.word)
+      answered.insert(.init(range: shown.target.range, word: shown.word))
       guard record.keepsWords != nil else { return askToKeep(shown) }
       record.keep(shown.word, in: app.name)
     }

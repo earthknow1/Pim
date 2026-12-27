@@ -190,12 +190,16 @@ public struct KeyHistory: Sendable {
       settled: settled.map { $0 }, steps: steps.map { $0 }, generation: generation)
   }
 
+  package func isCurrent(_ batch: KeyBatch) -> Bool {
+    batch.generation == generation && steps.count == batch.steps.count
+  }
+
   /// Keeps the letters that the field confirmed.
   ///
   /// False means that the questions are worthless and nobody should ask them: the place has
   /// changed, or a new key may have reached the field before it was read. The next rest tries again.
   public mutating func settle(_ batch: KeyBatch, _ replay: KeyBatch.Replay) -> Bool {
-    guard batch.generation == generation, steps.count == batch.steps.count else { return false }
+    guard isCurrent(batch) else { return false }
     let time = last
     forget()
     settled.append(contentsOf: replay.kept.suffix(Self.capacity))
@@ -254,7 +258,11 @@ public struct KeyBatch: Sendable {
     /// One for each key, in the order of typing. The last one is about the field as it is.
     public let questions: [LayoutQuestion]
     let kept: [KeyHistory.Letter]
+    /// True when the field still matches the history from just before trailing unshown steps.
+    package let isBehind: Bool
   }
+
+  private static let maxLagSteps = 8
 
   /// Rebuilds the questions from what stands in the field in front of the caret and behind it.
   ///
@@ -285,7 +293,28 @@ public struct KeyBatch: Sendable {
           + Array(repeating: nil, count: behind.count),
         activeLayout: step.active, caret: typed.count, mode: mode, app: app, field: field)
     }
-    return Replay(questions: questions, kept: letters)
+    let isBehind = !fit.isWhole && isBehind(front: front, matched: fit.matched)
+    return Replay(questions: questions, kept: letters, isBehind: isBehind)
+  }
+
+  /// True when the field still matches the history from just before trailing unshown steps,
+  /// as happens when the event tap runs ahead of the app's accessibility value.
+  private func isBehind(front: [UInt16], matched currentMatched: Int) -> Bool {
+    var prefix = steps
+    var dropped = 0
+    while dropped < Self.maxLagSteps, let last = prefix.popLast() {
+      if case .switched = last.change { continue }
+      dropped += 1
+      let earlier = KeyBatch(settled: settled, steps: prefix, generation: generation)
+      let fit = Fit(earlier, front: front)
+      guard fit.isWhole else { continue }
+      if currentMatched == 0 {
+        if fit.matched > 0 || dropped == 1 || front.isEmpty { return true }
+      } else if fit.matched > currentMatched || (dropped == 1 && fit.matched == currentMatched) {
+        return true
+      }
+    }
+    return false
   }
 
   private func withoutRepeats() -> KeyBatch? {
@@ -308,6 +337,7 @@ public struct KeyBatch: Sendable {
     /// The letters before the first of `steps`.
     var start: [KeyHistory.Letter] = []
     var steps: [KeyHistory.Step] = []
+    var matched = 0
     var isWhole = false
 
     init(_ batch: KeyBatch, front: [UInt16]) {
@@ -329,7 +359,6 @@ public struct KeyBatch: Sendable {
         }
         heights.append(standing.count)
       }
-      var matched = 0
       for (origin, unit) in zip(standing.reversed(), front.reversed()) {
         if origin < start.count {
           guard KeyBatch.isSame(start[origin].unit, unit) else { break }
@@ -394,7 +423,7 @@ public struct KeyBatch: Sendable {
   }
 
   /// Fields turn straight quotes into curly ones and publish a Space as a no-break space.
-  private static func isSame(_ typed: UInt16, _ shown: UInt16) -> Bool {
+  static func isSame(_ typed: UInt16, _ shown: UInt16) -> Bool {
     switch typed {
     case 0x20: shown == typed || shown == 0xA0
     case 0x27: shown == typed || shown == 0x2018 || shown == 0x2019

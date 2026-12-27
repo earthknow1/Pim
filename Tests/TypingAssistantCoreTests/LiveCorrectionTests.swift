@@ -368,4 +368,141 @@ import Testing
     #expect(desk.field.state.withLock { $0.writes.count } == 1)
     #expect(desk.field.state.withLock { $0.text } == "🙂 \n🙃 สวัสดี")
   }
+
+  /// Sends physical keys corresponding to `englishKeys` and inserts what the current layout types.
+  private func pressPhysical(_ englishKeys: String, at desk: PretendDesk) {
+    for unit in englishKeys.utf16 {
+      let key = (0..<UInt16(128)).lazy.flatMap { [($0, false), ($0, true)] }
+        .first { testKeyTable.unit($0.0, shift: $0.1, layout: .english) == unit }
+      guard let key else {
+        Issue.record("no key types \(unit)")
+        continue
+      }
+      desk.press(key.0, key.1 ? .maskShift : [])
+      let shown = testKeyTable.unit(key.0, shift: key.1, layout: desk.layout)
+      desk.field.type(shown)
+    }
+  }
+
+  @Test(arguments: ["arrives", "dropped", "focus"])
+  func oneKeyLateFieldRetriesBoundedlyAndPreservesGuards(_ outcome: String) async {
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    Preferences.setAutoMode(true, defaults: desk.defaults)
+    desk.labs.update()
+    #expect(await desk.wait { desk.labs.session?.ownsAuto == true })
+    desk.type("l;ylf")
+    #expect(await desk.wait { desk.record.status == .nothingWrong })
+    #expect(desk.letters == 5)
+
+    // The event tap sees U before the field shows it.
+    let reads = desk.field.state.withLock { $0.texts.count }
+    desk.press(32)
+    desk.labs.session?.tick()
+    #expect(await desk.wait { desk.field.state.withLock { $0.texts.count > reads } })
+    #expect(desk.field.state.withLock { $0.writes.isEmpty })
+    #expect(desk.monitor.keyHistory.withLock { $0?.steps.count == 1 })
+    switch outcome {
+    case "arrives":
+      desk.field.type(117)
+      #expect(await desk.wait { desk.layout == .thai })
+      #expect(desk.field.state.withLock { $0.text == "สวัสดี" && $0.writes.count == 1 })
+    case "dropped":
+      #expect(await desk.wait { desk.letters == 0 })
+      #expect(desk.field.state.withLock { $0.writes.isEmpty && $0.text == "l;ylf" })
+    default:
+      desk.focusMoved.withLock { $0 }?()
+      desk.field.type(117)
+      await desk.settle()
+      #expect(desk.field.state.withLock { $0.writes.isEmpty && $0.text == "l;ylfu" })
+    }
+  }
+
+  @Test(arguments: [
+    ("l;ylfu l;ylfu", "l;ylfu\u{A0}l;ylfu", "สวัสดี\u{A0}สวัสดี", false),
+    ("it's l;ylfu", "it’s l;ylfu", "it’s สวัสดี", false),
+    ("it's l;ylfu ", "it’s l;ylfu\u{A0}", "it’s สวัสดี\u{A0}", true),
+  ])
+  func editorPunctuationSurvivesApplyAndUndo(
+    typed: String, shown: String, corrected: String, auto: Bool
+  ) async {
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    if auto {
+      Preferences.setAutoMode(true, defaults: desk.defaults)
+      desk.labs.update()
+      #expect(await desk.wait { desk.labs.session?.ownsAuto == true })
+    } else {
+      await desk.turnOn()
+    }
+    desk.type(typed)
+    desk.field.edit { $0.text = shown }
+    if !auto {
+      #expect(await desk.wait { desk.display.word != nil })
+      desk.display.onPress(0)
+    }
+    #expect(await desk.wait { desk.monitor.editTicket.withLock { $0?.undo == true } })
+    #expect(desk.field.state.withLock { $0.text == corrected })
+    #expect(desk.labs.session?.handle(.undo) == true)
+    #expect(await desk.wait { desk.field.state.withLock { $0.text == shown } })
+  }
+
+  @Test func wrongSkipsOnlyLatestDuplicateOccurrenceAcrossTypingAndInterruptions() async {
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    await desk.turnOn()
+
+    desk.type("l;ylfu l;ylfu")
+    #expect(await desk.wait { desk.display.marks.count == 2 })
+    desk.display.onPress(1)
+    // First Wrong asks whether to keep words when keepsWords is nil; decline to continue.
+    if desk.display.content == .question { desk.display.onPress(1) }
+    #expect(await desk.wait { desk.display.marks.count == 1 })
+    #expect(desk.display.content?.pieces.map(\.text).joined() == "สวัสดี")
+
+    // Further typing keeps the skipped occurrence excluded and keeps the earlier one offered.
+    desk.type(" ok")
+    await desk.settle()
+    #expect(await desk.wait { desk.display.marks.count == 1 })
+    desk.display.onPress(0)
+    #expect(await desk.wait { desk.field.state.withLock { $0.text == "สวัสดี l;ylfu ok" } })
+
+    // After an interruption, duplicate words are offered freshly and two Wrongs clear both.
+    desk.press(36)
+    #expect(await desk.wait { desk.record.status == .listening })
+    desk.field.edit {
+      $0.text = ""
+      $0.caret = 0
+    }
+    desk.type("l;ylfu l;ylfu")
+    #expect(await desk.wait { desk.display.marks.count == 2 })
+    desk.display.onPress(1)
+    #expect(await desk.wait { desk.display.marks.count == 1 })
+    desk.display.onPress(1)
+    #expect(await desk.wait { desk.display.content == nil && desk.display.marks.isEmpty })
+  }
+
+  @Test(arguments: [false, true])
+  func autoCorrectsConfidentPrefixAndSwitchesMidTyping(undo: Bool) async {
+    let desk = PretendDesk()
+    defer { desk.clear() }
+    Preferences.setAutoMode(true, defaults: desk.defaults)
+    desk.labs.update()
+    #expect(await desk.wait { desk.labs.session?.ownsAuto == true })
+
+    // Split typing: "gik l;yl" corrects and switches to Thai before "fu" arrives.
+    pressPhysical("gik l;yl", at: desk)
+    #expect(await desk.wait { desk.layout == .thai })
+    #expect(desk.field.state.withLock { $0.text == "เรา สวัส" && $0.writes.count == 1 })
+    if undo {
+      desk.press(51, .maskShift)
+      #expect(await desk.wait { desk.layout == .english })
+      #expect(desk.field.state.withLock { $0.text == "gik l;yl" && $0.writes.count == 2 })
+    } else {
+      pressPhysical("fu", at: desk)
+      await desk.settle()
+      #expect(desk.field.state.withLock { $0.text == "เรา สวัสดี" && $0.writes.count == 1 })
+      #expect(desk.layout == .thai)
+    }
+  }
 }

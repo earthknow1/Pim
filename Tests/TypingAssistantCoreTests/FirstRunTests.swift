@@ -41,6 +41,12 @@ import Testing
         #expect(TutorialPhysicalKeys.fix(word.typed) == word.meant, "\(names) \(word.meant)")
       }
     }
+  }
+}
+
+@Test(arguments: [["ABC"], ["US"], ["Thai"], ["ABC", "Thai"], ["US", "Thai"], ["Dvorak"]])
+@MainActor func realCorrectionsUseOnlyEnabledKeyboards(names: [String]) {
+  withLayouts(names) {
     // The other keyboards of the Mac stay out of real corrections.
     let works = names.contains("Thai") && names.count == 2
     #expect((Keyboard.convert("l;ylfu", from: .english) != nil) == works, "\(names)")
@@ -280,22 +286,25 @@ func voiceOverHearsTheWordTheResultAndTheKeys(language: AppLanguage) {
   }
 }
 
-/// Lays every step of the first run out without a window. Set TA_SETTINGS_RENDER_DIR to look.
-@Test @MainActor func firstRunStepsFit() async throws {
+@MainActor private func drawFirstRunStep(
+  _ view: NSView, _ name: String, afterLayout: (NSView) -> Void = { _ in }
+) throws {
+  for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+    view.appearance = NSAppearance(named: appearance)
+    view.layoutSubtreeIfNeeded()
+    afterLayout(view)
+    guard let directory = renderDirectory else { continue }
+    let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: image)
+    try image.representation(using: .png, properties: [:])?.write(
+      to: directory.appendingPathComponent("native-\(name)-\(scheme).png"))
+  }
+}
+
+/// Lays every practice step of the first run out without a window. Set TA_SETTINGS_RENDER_DIR to look.
+@Test @MainActor func tutorialFirstRunStepsFit() throws {
   func editor(in view: NSView) -> TutorialTextView? {
     view as? TutorialTextView ?? view.subviews.lazy.compactMap { editor(in: $0) }.first
-  }
-  func draw(_ view: NSView, _ name: String) throws {
-    for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-      view.appearance = NSAppearance(named: appearance)
-      view.layoutSubtreeIfNeeded()
-      editor(in: view)?.finishReveal()
-      guard let directory = renderDirectory else { continue }
-      let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-      view.cacheDisplay(in: view.bounds, to: image)
-      try image.representation(using: .png, properties: [:])?.write(
-        to: directory.appendingPathComponent("native-\(name)-\(scheme).png"))
-    }
   }
   for language in [AppLanguage.thai, .english] {
     let restore = overrideSettingsAppearance(language, mode: .apple)
@@ -304,9 +313,17 @@ func voiceOverHearsTheWordTheResultAndTheKeys(language: AppLanguage) {
     for step in ["1-word", "2-fixed", "3-second-word", "4-second-fixed"] {
       let view = NSHostingView(rootView: TutorialView(state: state))
       view.frame.size = TutorialStyle.size
-      try draw(view, "\(language)-\(step)")
+      try drawFirstRunStep(view, "\(language)-\(step)") { editor(in: $0)?.finishReveal() }
       if state.showsResult { state.next() } else { state.practice() }
     }
+  }
+}
+
+/// Lays every permission step of the first run out without a window. Set TA_SETTINGS_RENDER_DIR to look.
+@Test @MainActor func permissionSetupStepsFit() throws {
+  for language in [AppLanguage.thai, .english] {
+    let restore = overrideSettingsAppearance(language, mode: .apple)
+    defer { restore() }
     for moved in [false, true] {
       try S.$accessMoved.withValue(moved) {
         for (step, access, setup, keyboard) in [
@@ -336,7 +353,7 @@ func voiceOverHearsTheWordTheResultAndTheKeys(language: AppLanguage) {
             let view = NSHostingView(rootView: PermissionSetupView(model: model) {})
             view.frame.size = size
             let name = "\(language)-\(step)\(waiting ? "-waiting" : "")\(moved ? "-27-3" : "")"
-            try draw(view, name)
+            try drawFirstRunStep(view, name)
           }
         }
       }

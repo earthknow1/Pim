@@ -169,3 +169,72 @@ private func moments(
   #expect(placement.place(scene, width: 200, isResting: true) == nil && placement.spot == nil)
   #expect(placement.place(SuggestionScene(), width: 200, isResting: true) == nil)
 }
+
+@Test func fullHeightEditorNeverOverlapsAndHidesWhenNoSafePlaceExists() throws {
+  func fullHeightScene(height: CGFloat, rowHeight: CGFloat, lines: Int) -> SuggestionScene {
+    var scene = SuggestionScene()
+    scene.screen = CGRect(x: 0, y: 25, width: 720, height: height - 25)
+    scene.window = scene.screen
+    scene.field = scene.window
+    scene.active = (0..<lines).map {
+      CGRect(x: 8, y: 25 + rowHeight * CGFloat($0), width: 684, height: rowHeight)
+    }
+    scene.first = scene.active.first
+    scene.last = scene.active.last
+    scene.column = 8
+    scene.caret = CGRect(
+      x: 692, y: 25 + rowHeight * CGFloat(lines - 1), width: 2, height: rowHeight)
+    return scene
+  }
+
+  for (height, rowHeight, lines) in [(800, 32, 24), (600, 24, 23)] as [(CGFloat, CGFloat, Int)] {
+    var placement = SuggestionPlacement()
+    let crowded = fullHeightScene(height: height, rowHeight: rowHeight, lines: lines)
+    #expect(placement.place(crowded, width: 240, isResting: true) == nil)
+    #expect(placement.spot == nil)
+
+    // With fewer lines in the same editor, normal placement works and fits on screen.
+    let roomy = fullHeightScene(height: height, rowHeight: rowHeight, lines: 8)
+    let placed = placement.place(roomy, width: 240, isResting: true)
+    let spot = try #require(placed)
+    #expect(roomy.screen.contains(spot.box))
+    #expect(
+      !SuggestionPlacement.guarded(roomy).contains { SuggestionPlacement.meets($0, spot.box) })
+
+    // Growing back to full height clears the previous spot instead of overlapping line 0.
+    #expect(placement.place(crowded, width: 240, isResting: true) == nil)
+    #expect(placement.spot == nil)
+  }
+
+  // A window with a real title bar still allows title-bar fallback when free and on screen.
+  var titled = fullHeightScene(height: 800, rowHeight: 32, lines: 23)
+  titled.field = CGRect(x: 0, y: 55, width: 720, height: 745)
+  titled.active = (0..<23).map {
+    CGRect(x: 8, y: 60 + 32 * CGFloat($0), width: 684, height: 32)
+  }
+  titled.first = titled.active.first
+  titled.last = titled.active.last
+  titled.caret = CGRect(x: 692, y: 60 + 32 * 22, width: 2, height: 32)
+  var titledPlacement = SuggestionPlacement()
+  let titledPlaced = titledPlacement.place(titled, width: 240, isResting: true)
+  let titledSpot = try #require(titledPlaced)
+  #expect(titled.screen.contains(titledSpot.box))
+  #expect(
+    !SuggestionPlacement.guarded(titled).contains {
+      SuggestionPlacement.meets($0, titledSpot.box)
+    })
+
+  // Fallback must stay inside usable screen horizontally and return nil when wider than screen.
+  var narrow = titled
+  narrow.screen = CGRect(x: 0, y: 25, width: 200, height: 775)
+  narrow.window = CGRect(x: 0, y: 25, width: 200, height: 775)
+  narrow.field = CGRect(x: 0, y: 55, width: 200, height: 745)
+  var narrowPlacement = SuggestionPlacement()
+  #expect(narrowPlacement.place(narrow, width: 240, isResting: true) == nil)
+
+  // Title bar above the usable screen (under menu bar) is rejected.
+  var clippedTop = titled
+  clippedTop.window = CGRect(x: 0, y: 0, width: 720, height: 800)
+  var clippedPlacement = SuggestionPlacement()
+  #expect(clippedPlacement.place(clippedTop, width: 240, isResting: true) == nil)
+}

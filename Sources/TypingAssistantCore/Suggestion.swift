@@ -162,7 +162,8 @@ public struct SuggestionPlacement: Sendable {
     min(scene.window.maxX, scene.screen.maxX - 4) - (scene.active.first?.minX ?? 0) + inset - edge
   }
 
-  /// Nil when the sentence is not on view. `more` are letters typed since the scene was read.
+  /// Nil when the sentence is not on view or has no safe place on screen. `more` are letters typed
+  /// since the scene was read.
   ///
   /// Below the sentence, the line goes down with the text once. If the sentence goes on growing, the
   /// line moves above it, where it can stay.
@@ -177,11 +178,15 @@ public struct SuggestionPlacement: Sendable {
     let allowed = sides(scene, width).filter { isFree($0.box, in: scene) }
     let same = spot.flatMap { old in allowed.first { $0.isAbove == old.isAbove } }
     let moves = same.map { !$0.isAbove && $0.box.minY != spot?.box.minY } ?? false
-    let next: Spot
+    let next: Spot?
     if let same, !(moves && hasMoved) {
       next = same
     } else {
       next = allowed.first { $0 != same } ?? same ?? home(scene, width)
+    }
+    guard let next else {
+      hide()
+      return nil
     }
     if moves { hasMoved = true }
     if spot == nil {
@@ -248,8 +253,11 @@ public struct SuggestionPlacement: Sendable {
   }
 
   private func isFree(_ box: CGRect, in scene: SuggestionScene) -> Bool {
-    box.minY >= scene.screen.minY && box.maxY <= scene.screen.maxY - Self.edge
-      && !(Self.guarded(scene) + strips).contains { Self.meets($0, box) }
+    guard box.width > 0, box.height > 0,
+      box.minX >= scene.screen.minX, box.maxX <= scene.screen.maxX,
+      box.minY >= scene.screen.minY, box.maxY <= scene.screen.maxY - Self.edge
+    else { return false }
+    return !(Self.guarded(scene) + strips).contains { Self.meets($0, box) }
   }
 
   private func sides(_ scene: SuggestionScene, _ width: CGFloat) -> [Spot] {
@@ -287,15 +295,21 @@ public struct SuggestionPlacement: Sendable {
     return isTaken && !isBoxed ? [above, below] : [below, above]
   }
 
-  /// No room beside the sentence: under the window, or in its title bar.
-  private func home(_ scene: SuggestionScene, _ width: CGFloat) -> Spot {
+  /// No room beside the sentence: under the window, or in its title bar if free and on screen.
+  private func home(_ scene: SuggestionScene, _ width: CGFloat) -> Spot? {
     let size = CGSize(width: width, height: Self.row + 2 * Self.thin)
     let under = CGRect(
       origin: CGPoint(
-        x: max(scene.screen.minX, scene.window.minX), y: scene.window.maxY + Self.edge), size: size)
+        x: min(max(scene.screen.minX, scene.window.minX), scene.screen.maxX - width),
+        y: scene.window.maxY + Self.edge),
+      size: size)
     let bar = CGRect(
-      origin: CGPoint(x: scene.window.maxX - width - 3, y: scene.window.minY + 3), size: size)
-    return Spot(
-      box: under.maxY > scene.screen.maxY - Self.edge ? bar : under, isAbove: false, pad: Self.thin)
+      origin: CGPoint(
+        x: min(max(scene.screen.minX, scene.window.maxX - width - 3), scene.screen.maxX - width),
+        y: scene.window.minY + 3),
+      size: size)
+    return [under, bar]
+      .first { isFree($0, in: scene) }
+      .map { Spot(box: $0, isAbove: false, pad: Self.thin) }
   }
 }

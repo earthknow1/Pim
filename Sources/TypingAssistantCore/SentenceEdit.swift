@@ -3,6 +3,17 @@ import Foundation
 /// A single range substitution. The unchanged gaps between marked words come from the
 /// verified field snapshot, so a refusal cannot leave a partially corrected sentence.
 public struct SentenceEdit: Sendable {
+  /// One suggestion at its UTF-16 position in the field, so skipping it leaves earlier repeats.
+  public struct Occurrence: Hashable, Sendable {
+    public let range: NSRange
+    public let word: Suggestion.Word
+
+    public init(range: NSRange, word: Suggestion.Word) {
+      self.range = range
+      self.word = word
+    }
+  }
+
   public let id: UUID
   public let field: UUID
   public let epoch: Int
@@ -24,13 +35,14 @@ public struct SentenceEdit: Sendable {
   public init?(
     _ question: LayoutQuestion, _ answer: LayoutAnswer, paragraph: SuggestionReader.Paragraph,
     field: UUID, epoch: Int, revision: Int, exceptions: LayoutExceptions,
-    excluding: Set<Suggestion.Word>
+    excluding: Set<Suggestion.Word> = [],
+    excludingOccurrences: Set<Occurrence> = []
   ) {
     let source = paragraph.before + paragraph.after
     let end = paragraph.before.utf16.count
-    guard question.text.utf16.elementsEqual(source.utf16),
-      (question.caret ?? source.utf16.count) == end, let layouts = question.layouts,
-      layouts.count == source.utf16.count
+    guard (question.caret ?? source.utf16.count) == end, let layouts = question.layouts,
+      layouts.count == source.utf16.count,
+      Self.matchesReplay(question.text, source: source, typedUpTo: end, layouts: layouts)
     else { return nil }
     let sentence = answer.sentence
     let protected = exceptions.protectedRanges(in: source)
@@ -46,11 +58,13 @@ public struct SentenceEdit: Sendable {
         !protected.intersects(integersIn: r.location..<NSMaxRange(r)),
         question.mode == .suggest
           || (correction.isCertain && correction.typedIn == question.activeLayout),
-        Suggestion.isTyped(correction, source as NSString, layouts),
-        !excluding.contains(
-          .init(
-            typed: (source as NSString).substring(with: r),
-            replacement: correction.replacement))
+        Suggestion.isTyped(correction, source as NSString, layouts)
+      else { continue }
+      let word = Suggestion.Word(
+        typed: (source as NSString).substring(with: r), replacement: correction.replacement)
+      let absoluteRange = NSRange(location: paragraph.start + r.location, length: r.length)
+      guard !excluding.contains(word),
+        !excludingOccurrences.contains(.init(range: absoluteRange, word: word))
       else { continue }
       accepted.append(correction)
     }
@@ -63,15 +77,17 @@ public struct SentenceEdit: Sendable {
     for correction in accepted {
       output.replaceCharacters(in: correction.range, with: correction.replacement)
     }
+    var shownQuestion = question
+    shownQuestion.text = source
     guard let first = accepted.first, first.range.location >= earliest,
       layouts[first.range.location..<NSMaxRange(last.range)].allSatisfy({ $0 != nil }),
       accepted.allSatisfy({ Range($0.range, in: output as String) != nil }),
       let suggestion = Suggestion(
-        question,
+        shownQuestion,
         LayoutAnswer(
           corrections: accepted,
           nextLayout: answer.nextLayout, sentence: sentence, activeSentence: sentence),
-        except: excluding)
+        except: [])
     else { return nil }
     id = UUID()
     self.field = field
@@ -132,5 +148,24 @@ public struct SentenceEdit: Sendable {
     guard let paragraph, paragraph.start == start, paragraph.caret == caret else { return false }
     return (paragraph.before + paragraph.after).utf16.elementsEqual(
       (after ? result : original).utf16)
+  }
+
+  /// Accepts only the field normalizations that `KeyBatch.replay` permits for typed characters
+  /// before the caret (straight quotes turned curly and Space turned no-break space).
+  private static func matchesReplay(
+    _ typed: String, source: String, typedUpTo end: Int, layouts: [KeyboardLayout?]
+  ) -> Bool {
+    let typedUnits = typed.utf16
+    let sourceUnits = source.utf16
+    guard typedUnits.count == sourceUnits.count else { return false }
+    var index = 0
+    for (typedUnit, sourceUnit) in zip(typedUnits, sourceUnits) {
+      if typedUnit != sourceUnit {
+        guard index < end, layouts[index] != nil, KeyBatch.isSame(typedUnit, sourceUnit)
+        else { return false }
+      }
+      index += 1
+    }
+    return true
   }
 }
