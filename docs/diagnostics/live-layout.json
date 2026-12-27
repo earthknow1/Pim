@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/SuggestionSession.swift",
+  "boundary": "Auto follows local typing in a writable field, including web editors only after opt-in. A verified replacement can switch the layout and offer one Undo.",
+  "noLogReason": "Logging each automatic correction would reveal typing activity. The session discards stale work and warns the user if it cannot verify a write.",
+  "metadata": [],
+  "privacy": "Keep the keystrokes, paragraph, keyboard history, web field labels and replacement text out of diagnostics and exported logs.",
+  "test": "Tests/TypingAssistantCoreTests/LiveCorrectionTests.swift#autoChangesLayoutBeforeSpaceAndUndoesOnce",
+  "verification": "Type a synthetic greeting without Space in a native field and an opted-in web editor. Verify the text and layout switch together and one Undo restores both. Check that web fields stay closed until enabled."
+}

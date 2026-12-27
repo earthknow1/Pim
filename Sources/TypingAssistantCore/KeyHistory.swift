@@ -97,7 +97,8 @@ public struct KeyHistory: Sendable {
 
   private let table: KeyTable
   private var layout: KeyboardLayout?
-  private var isOpen = false
+  public private(set) var isOpen = false
+  public private(set) var revision = 0
   /// The letters as they stood at the last rest, and what happened since.
   private(set) var settled: [Letter] = []
   private(set) var steps: [Step] = []
@@ -125,12 +126,13 @@ public struct KeyHistory: Sendable {
 
   public mutating func note(_ event: Event, at now: ContinuousClock.Instant) {
     if let last, now >= last.advanced(by: Self.lifetime) { forget() }
+    if case .layout(let new) = event, new == layout { return }
+    revision &+= 1
     switch event {
     case .interruption:
       forget()
       isOpen = false
     case .layout(let new):
-      guard new != layout else { return }
       layout = new
       // The engine is told about a switch at once, also before the next letter.
       if let new, count > 0 { add(Step(change: .switched, active: new)) }
@@ -180,9 +182,9 @@ public struct KeyHistory: Sendable {
   /// Everything since the last rest, once the hands have rested. Forgets what is too old.
   ///
   /// It stays noted until `settle`. A host that cannot read the field notes an interruption.
-  public mutating func batch(at now: ContinuousClock.Instant) -> KeyBatch? {
+  public mutating func batch(at now: ContinuousClock.Instant, live: Bool = false) -> KeyBatch? {
     if let last, now >= last.advanced(by: Self.lifetime) { forget() }
-    guard !steps.isEmpty, let due, now >= due else { return nil }
+    guard !steps.isEmpty, let due, live || now >= due else { return nil }
     // Copies, so that the next key does not have to make one inside the event tap.
     return KeyBatch(
       settled: settled.map { $0 }, steps: steps.map { $0 }, generation: generation)
@@ -242,6 +244,11 @@ public struct KeyBatch: Sendable {
   let settled: [KeyHistory.Letter]
   let steps: [KeyHistory.Step]
   let generation: Int
+
+  public var endsWithTyping: Bool {
+    if case .typed = steps.last?.change { return true }
+    return false
+  }
 
   public struct Replay: Sendable {
     /// One for each key, in the order of typing. The last one is about the field as it is.

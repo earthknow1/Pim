@@ -6,19 +6,20 @@ import os
 @testable import TypingAssistantCore
 
 @Suite(.serialized) @MainActor struct SuggestionSessionTests {
-  @Test func showsTheWordAtARestAndChangesNothing() async throws {
+  @Test func showsTheWordWhileTypingAndWaitsForConsent() async throws {
     let desk = PretendDesk()
     defer { desk.clear() }
     await desk.turnOn()
     desk.type("พรุ่งนี้มี ", .thai)
     desk.type("ทำำะรืเ ")
     await desk.settle()
-    #expect(desk.display.content == nil, "the hands have not rested yet")
-    desk.rest()
+
     #expect(await desk.wait { desk.display.word != nil })
     let content = try #require(desk.display.content)
     #expect(content.pieces.last == .init("meeting", isNew: true))
-    #expect(content.note == "Shows only" && content.buttons == ["Right", "Wrong"])
+    #expect(
+      content.note == Preferences.shortcut(.layout).label(thai: false)
+        && content.buttons == ["Right", "Wrong"])
     // The word stands at 11 in rows of 20 points, and the line beside it, never on it.
     #expect(desk.display.marks == [CGRect(x: 193, y: 105, width: 56, height: 20)])
     let spot = try #require(desk.display.spot)
@@ -395,7 +396,15 @@ import os
   @Test func browsersAndTerminalsAreLeftOut() throws {
     func isLeftOut(_ path: String) throws -> Bool {
       let app = try #require(Bundle(path: path), "\(path)")
-      return SuggestionSession.Parts.isLeftOut(app)
+      return SuggestionSession.Parts.coverage(for: app, webEditors: false) == nil
+    }
+    let safari = try #require(Bundle(path: "/Applications/Safari.app"))
+    let terminal = try #require(Bundle(path: "/System/Applications/Utilities/Terminal.app"))
+    #expect(SuggestionSession.Parts.coverage(for: safari, webEditors: true) == .webOnly)
+    #expect(SuggestionSession.Parts.coverage(for: terminal, webEditors: true) == nil)
+    if let t3 = Bundle(path: "/Applications/T3 Code (Nightly).app") {
+      #expect(SuggestionSession.Parts.coverage(for: t3, webEditors: false) == nil)
+      #expect(SuggestionSession.Parts.coverage(for: t3, webEditors: true) == .webOnly)
     }
     #expect(try isLeftOut("/Applications/Safari.app"))
     #expect(try isLeftOut("/System/Applications/Utilities/Terminal.app"))
@@ -462,10 +471,10 @@ import os
     let desk = PretendDesk()
     defer { desk.clear() }
     await desk.turnOn()
-    var invalidations = 0
-    desk.monitor.onInvalidate = { invalidations += 1 }
     await desk.typeWrongWord()
     let box = try #require(desk.monitor.suggestionBox)
+    var invalidations = 0
+    desk.monitor.onInvalidate = { invalidations += 1 }
     desk.mouse(.leftMouseDown, at: CGPoint(x: box.midX, y: box.midY))
     desk.mouse(.leftMouseUp, at: CGPoint(x: box.midX, y: box.midY))
     await desk.settle()
@@ -492,24 +501,23 @@ import os
     #expect(english.letters == -1 && english.record.status == .noLayouts)
   }
 
-  // MARK: Only shows
+  // MARK: Privacy
 
-  /// The rule is that this version never writes into another app, posts nothing, copies nothing,
-  /// logs nothing and goes nowhere. The files do not hold the words for it.
-  @Test func theFilesOfLabsHoldNoWayToWriteOrToSend() throws {
+  @Test func noSelectionClipboardPostedKeysOrNetwork() throws {
     let sources = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../Sources")
     let files = [
       "TypingAssistant/SuggestionSession.swift", "TypingAssistant/SuggestionLine.swift",
       "TypingAssistant/LabsRecord.swift", "TypingAssistant/Settings/LabsSettings.swift",
       "TypingAssistantCore/SuggestionReader.swift", "TypingAssistantCore/Suggestion.swift",
-      "TypingAssistantCore/KeyHistory.swift", "TypingAssistantCore/LayoutEngine.swift",
+      "TypingAssistantCore/SentenceEdit.swift", "TypingAssistantCore/KeyHistory.swift",
+      "TypingAssistantCore/LayoutEngine.swift",
     ]
     let ways = [
-      "SetAttributeValue", "PerformAction", "setAttribute(", "AXReplace", "TextAccess",
+      "SetAttributeValue", "PerformAction", "setAttribute(", "TextAccess",
       "AXSelectedText\"", "KeyboardReplacement", "CGEvent(", ".post(", "postToPid", "tapPostEvent",
       "Pasteboard", "URLSession", "NWConnection", "Logger", "os_log", "NSLog", "print(", "dump(",
-      "DiagnosticEvent", "DiagnosticLog", "CommandTrace", "Process()", "Keyboard.select",
+      "DiagnosticEvent", "DiagnosticLog", "CommandTrace", "Process()",
       "makeKey", "activate(",
     ]
     for file in files {

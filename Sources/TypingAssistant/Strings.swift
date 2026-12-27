@@ -221,8 +221,8 @@ enum S {
 
   static let autoFix = Localized("แก้ผิดแป้นอัตโนมัติ", "Auto-fix wrong keyboard layout")
   static let autoFixSummary = Localized(
-    "แก้คำเมื่อกด Space แล้วหยุดพิมพ์ครู่หนึ่ง ถ้าปิดไว้ ยังกดปุ่มลัดเพื่อแก้ได้",
-    "Fixes a word after you press Space and pause briefly. When this is off, the shortcut still works."
+    "ในช่องที่รองรับ แก้อัตโนมัติจะสลับแป้นให้ระหว่างพิมพ์ ส่วนแนะนำจะขีดเส้นใต้คำผิด กด ⇧⌫ เพื่อแก้พร้อมกัน กดตัวเลือกเดิมซ้ำเพื่อปิด",
+    "Auto fixes and switches keyboards as you type in supported fields. Suggest underlines mistakes. Press ⇧⌫ to fix them together. Select again to turn off."
   )
   static let autoFixDetail = Localized(
     "การแก้อัตโนมัติตรวจคำบน Mac และไม่บันทึกสิ่งที่พิมพ์ลงเครื่อง จำไว้ชั่วคราวเพื่อแก้และคืนข้อความ แล้วลืมภายใน 60 วินาทีหลังหยุดพิมพ์ ใช้ได้แม้ปิด AI",

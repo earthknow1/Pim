@@ -746,7 +746,7 @@ import TypingAssistantCore
   try screenPermissionRowRecoversAfterDenial()
   try settingsManageAppsInASearchableSheet()
   try statisticsShowCommandAndApplicationTotalsBeforeConfirmingReset()
-  try smartFixAndExceptionsAreAvailableWithoutAIMode()
+  try hiddenSmartFixAndExceptionsWithoutAIMode()
   try statusMenuAndSettingsToggleTheSameSelectionButton()
   try aiDefaultsAreEditableInSettingsWithoutOverridingPerCommandComparison()
   try glossarySheetAcceptsAndRemovesTerms()
@@ -847,20 +847,19 @@ import TypingAssistantCore
   }
 }
 
-@MainActor private func smartFixAndExceptionsAreAvailableWithoutAIMode() throws {
+@MainActor private func hiddenSmartFixAndExceptionsWithoutAIMode() throws {
   let keys = ["smartFix", "layoutExceptions", "appLanguage", "aiEnabled"]
   let restore = preserveDefaults(keys)
   defer { restore() }
   for language in [AppLanguage.thai, .english] {
-    UserDefaults.standard.removeObject(forKey: "smartFix")
+    UserDefaults.standard.set(true, forKey: "smartFix")
     UserDefaults.standard.removeObject(forKey: "layoutExceptions")
     Preferences.setLanguage(language)
     Preferences.setAIEnabled(false)
     let fixture = SettingsFixture()
     defer { fixture.window.close() }
     try fixture.search("Smart Fix")
-    #expect(try fixture.tree().find("smartFix")?.value == "0")
-    try fixture.press("smartFix")
+    #expect(try fixture.tree().find("smartFix") == nil)
     #expect(Preferences.layoutSettings().smartFix)
     try fixture.press("exceptions.open")
     fixture.settle(0.3)

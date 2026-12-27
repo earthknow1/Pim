@@ -410,14 +410,23 @@ struct SettingsView: View {
       voiceAssetControls
     case .voiceShortcut(let gesture):
       voiceShortcutControl(gesture, item: item)
-    case .labsSuggestions, .labsStatus, .labsCounts, .labsKeepsWords, .labsFile:
+    case .labsStatus, .labsWebEditors, .labsCounts, .labsKeepsWords, .labsFile:
       labsControl(item)
     case .caps:
       toggle(item, "capsNoDelay", model.caps, model.setCaps)
     case .auto:
-      toggle(item, "autoFix", model.auto, model.setAuto)
-    case .smartFix:
-      toggle(item, "smartFix", model.smartFix, model.setSmartFix)
+      HStack(spacing: SettingsStyle.controlGap) {
+        ForEach(SettingsModel.TypingMode.allCases, id: \.self) { choice in
+          Toggle(
+            choice.title,
+            isOn: Binding(
+              get: { model.typingMode == choice },
+              set: { _ in model.toggleTypingMode(choice) })
+          )
+          .toggleStyle(.button)
+          .accessibilityIdentifier(choice == .auto ? "autoFix" : "suggestFix")
+        }
+      }
     case .exceptions:
       Button(Localized("แก้ไข…", "Edit…").s) { model.dialog = .exceptions }
         .accessibilityIdentifier("exceptions.open")

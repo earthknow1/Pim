@@ -27,6 +27,23 @@ import Testing
     return (mode as? Int ?? 0) & 0o777
   }
 
+  @Test func legacyModesNeverOptIntoReadingAndAutoWinsConflicts() {
+    defaults.set("Suggest", forKey: "layoutMode")
+    #expect(!record().isOn)
+    record().setOn(true)
+    #expect(record().isOn)
+    Preferences.setAutoMode(true, defaults: defaults)
+    #expect(!record().isOn)
+  }
+
+  @Test func suggestionsRespectExplicitAppModes() {
+    let app = "test.editor"
+    for mode in [AppMode.auto, .manual, .inherited] {
+      Preferences.setAppMode(mode, for: app, defaults: defaults)
+      #expect(Preferences.allowsSuggestions(in: app, defaults: defaults) == (mode == .inherited))
+    }
+  }
+
   @Test func labsIsOffAndEmptyUntilSomebodyDecides() {
     let record = record()
     #expect(!record.isOn && record.keepsWords == nil && record.counts.isEmpty && !record.hasFile)

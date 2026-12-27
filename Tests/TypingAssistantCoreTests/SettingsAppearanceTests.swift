@@ -340,10 +340,18 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 
   #expect(Preferences.capsLockNoDelay)
   #expect(try fixture.tree().find("capsNoDelay")?.value == "1")
-  #expect(try fixture.tree().find("autoFix")?.value == "0")
+  let labs = fixture.settings.model.labs
+  let original = labs.isOn
+  defer { labs.setOn(original) }
+  labs.setOn(false)
+  #expect(fixture.settings.model.typingMode == nil)
+  try fixture.press("suggestFix")
+  #expect(labs.isOn && Preferences.mode == "Manual")
+  #expect(fixture.settings.model.typingMode == .suggest)
+  modeChanges = 0
   try fixture.press("autoFix")
   #expect(Preferences.mode == "Auto")
-  #expect(try fixture.tree().find("autoFix")?.value == "1")
+  #expect(!labs.isOn && fixture.settings.model.typingMode == .auto)
   #expect(changes == 0 && modeChanges == 1)
   try fixture.press("autoFix")
   #expect(Preferences.mode == "Manual")

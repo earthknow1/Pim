@@ -72,7 +72,7 @@ public struct Suggestion: Equatable, Sendable {
 
   /// Pim speaks only about letters whose keys it has seen. When the letter before them may belong
   /// to the same word, the word began unseen, and half of it is no suggestion.
-  private static func isTyped(
+  static func isTyped(
     _ correction: LayoutCorrection, _ text: NSString, _ layouts: [KeyboardLayout?]
   ) -> Bool {
     let range = correction.range

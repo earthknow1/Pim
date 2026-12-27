@@ -26,8 +26,13 @@ let testKeyTable: KeyTable = {
 
 /// An app with one text field, in memory. Letters are 8 points wide, rows 20 high and 50 letters
 /// long. It answers like Accessibility, and it notes everything that it was asked.
-final class PretendField: ReadOnlyElement, Sendable {
+final class PretendField: RangeWriter, Sendable {
   struct State: Sendable {
+    var writes: [NSRange] = []
+    var refuses = false
+    var duringWrite: (@Sendable () -> Void)?
+    var hasKeyboard = true
+    var canReplace = true
     var text = ""
     var caret = 0
     var selected = 0
@@ -53,6 +58,21 @@ final class PretendField: ReadOnlyElement, Sendable {
   init(_ state: OSAllocatedUnfairLock<State> = .init(initialState: State()), identity: Int? = nil) {
     self.state = state
     self.identity = identity
+  }
+
+  var hasKeyboard: Bool { state.withLock { $0.hasKeyboard } }
+  var canReplace: Bool { state.withLock { $0.canReplace } }
+  func replace(_ range: NSRange, with text: String) {
+    let during = state.withLock { state in
+      defer { state.duringWrite = nil }
+      return state.duringWrite
+    }
+    during?()
+    edit {
+      $0.writes.append(range)
+      guard !$0.refuses else { return }
+      $0.text = ($0.text as NSString).replacingCharacters(in: range, with: text)
+    }
   }
 
   static let row = 50
@@ -97,7 +117,7 @@ final class PretendField: ReadOnlyElement, Sendable {
       return attribute == .focused ? answer("element" as CFString) : (.attributeUnsupported, nil)
     }
     // The window.
-    if identity < 0 {
+    if identity == -1 {
       var (origin, size) = (CGPoint(x: 100, y: 70), CGSize(width: 440, height: 500))
       switch attribute {
       case .position: return answer(AXValueCreate(.cgPoint, &origin))
@@ -157,6 +177,11 @@ final class PretendField: ReadOnlyElement, Sendable {
     let (identity, isSilent) = state.withLock { ($0.identity, $0.isSilent) }
     switch attribute {
     case .focused where !isSilent: return PretendField(state, identity: identity)
+    case .parent where !isSilent && identity >= 0:
+      let web = state.withLock { $0.isWeb }
+      let parent = PretendField(identity: -2)
+      parent.edit { $0.role = web ? "AXWebArea" : "AXWindow" }
+      return parent
     case .window where !isSilent: return PretendField(state, identity: -1)
     default: return nil
     }
@@ -201,6 +226,7 @@ final class PretendField: ReadOnlyElement, Sendable {
   let engine: LayoutEngine?
   /// Stand in for the centers of macOS, where every app would hear of a lock.
   let (system, workspace) = (NotificationCenter(), NotificationCenter())
+  var handlesLinks = false
   var isLeftOut = false
   private(set) var labs: LabsSuggestions!
   private(set) var made: [String] = []
@@ -220,7 +246,8 @@ final class PretendField: ReadOnlyElement, Sendable {
     let (secure, field, doubleClick) = (secure, field, doubleClick)
     let (focusMoved, tellsFocus) = (focusMoved, tellsFocus)
     monitor = InputMonitor(
-      secureInputEnabled: { secure.withLock { $0 } }, isOwnAppFrontmost: { false })
+      secureInputEnabled: { secure.withLock { $0 } }, isOwnAppFrontmost: { false },
+      readCapsLock: { false }, keyboardID: { nil })
     var parts = SuggestionSession.Parts()
     parts.loadEngine = { engine }
     parts.makeReader = { [weak self] in
@@ -241,10 +268,20 @@ final class PretendField: ReadOnlyElement, Sendable {
       self?.made.append("table")
       return keyTable
     }
+    parts.bundle = { _ in "test.notepad" }
+    parts.select = { [weak self] in
+      self?.layout = $0
+      return true
+    }
     parts.layout = { [weak self] in self?.layout }
     parts.secureInput = { secure.withLock { $0 } }
     parts.front = { [weak self] in self?.front }
-    parts.isLeftOut = { [weak self] _ in self?.isLeftOut ?? true }
+    parts.prepareFocus = { _ in }
+    parts.coverage = { [weak self] _, enabled in
+      guard let self, !isLeftOut else { return nil }
+      if handlesLinks { return enabled ? .webOnly : nil }
+      return enabled ? .extended : .native
+    }
     (parts.system, parts.workspace) = (system, workspace)
     parts.screens = {
       [

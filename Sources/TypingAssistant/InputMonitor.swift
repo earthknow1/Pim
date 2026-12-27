@@ -367,6 +367,13 @@ import os
   /// The keys of the text being typed, for the Auto and Suggest engine. There is none while Labs is
   /// off, and then nothing is ever noted.
   nonisolated let keyHistory: OSAllocatedUnfairLock<KeyHistory?>
+  struct EditTicket: Sendable {
+    let id = UUID()
+    let revision: Int
+    let undo: Bool
+  }
+  nonisolated let editTicket = OSAllocatedUnfairLock<EditTicket?>(initialState: nil)
+  var onSentenceCommand: @MainActor (UUID) -> Void = { _ in }
   private nonisolated let keyNews = OSAllocatedUnfairLock(initialState: (KeyNews(), isSent: true))
   var onKeyNews: @MainActor (KeyNews) -> Void = { _ in }
   private var appObservers: NotificationObservers?
@@ -777,7 +784,19 @@ import os
     } else {
       decision = .invalidate
     }
-    if keyHistory.withLock({ $0 != nil }),
+    let ticket: EditTicket?
+    if case .action(let action, _) = decision, !secureInput, action == .layout || action == .undo {
+      ticket = editTicket.withLock { offer in
+        guard let current = offer, action == .layout || current.undo,
+          keyHistory.withLock({ $0?.revision }) == current.revision
+        else { return nil }
+        offer = nil
+        return current
+      }
+    } else {
+      ticket = nil
+    }
+    if ticket == nil, keyHistory.withLock({ $0 != nil }),
       let noted = Self.noted(type, event, decision, secureInput: secureInput)
     {
       // Under this lock Pause either comes first or forgets the key again.
@@ -866,6 +885,7 @@ import os
       if let lock { restoreCapsLock(lock) }
       let point = event.location
       enqueue(shortcut: true) { monitor in
+        if let ticket { return monitor.onSentenceCommand(ticket.id) }
         if let id {
           monitor.stateLock.withLock { state in
             if state.queuedAction?.id == id, state.queuedAction?.opening == .queued {

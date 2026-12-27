@@ -2,8 +2,6 @@ import AppKit
 import Carbon
 import TypingAssistantCore
 
-/// Starts and stops Labs. While the switch is off there is no engine, no key history, no observer,
-/// no timer and no panel, and nothing reads a field.
 @MainActor final class LabsSuggestions {
   private let input: InputMonitor
   private let record: LabsRecord
@@ -20,10 +18,13 @@ import TypingAssistantCore
     self.parts = parts
   }
 
-  /// Follows the switch. The engine loads off the main thread.
   func update() {
-    guard record.isOn else { return stop() }
-    guard session == nil, starting == nil else { return }
+    guard record.needsEngine else { return stop() }
+    if let session {
+      session.installKeys()
+      return
+    }
+    guard starting == nil else { return }
     record.status = .loading
     starting = Task { [weak self, parts] in
       let engine = await parts.loadEngine()
@@ -48,12 +49,7 @@ import TypingAssistantCore
   }
 }
 
-/// Looks at the sentence when the hands rest and shows the word that the engine would write.
-/// It only shows. It holds no way to change a field, to post a key or to reach the clipboard.
-///
-/// Every interruption that the event tap knows, a click, a shortcut, Return, another app, ends all
-/// that is known: the key history, the line, the engine's memory and the last text. Then the field
-/// is looked at again, and only an ordinary one opens the history.
+/// Owns replay, the visible offer and its single reversible write for the focused field.
 @MainActor final class SuggestionSession {
   struct Screen: Sendable {
     let whole: CGRect
@@ -72,6 +68,13 @@ import TypingAssistantCore
     var layout: @MainActor () -> KeyboardLayout? = {
       Keyboard.currentID.flatMap(KeyboardLayout.init(sourceID:))
     }
+    var uncertain: @MainActor () -> Void = {}
+    var select: @MainActor (KeyboardLayout) -> Bool = {
+      Keyboard.select(Keyboard.sourceID(for: $0))
+    }
+    var bundle: @MainActor (pid_t) -> String? = {
+      NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
+    }
     var secureInput: @MainActor () -> Bool = { IsSecureEventInputEnabled() }
     /// Nil for Pim itself, and while a panel such as Spotlight has the keyboard. A silent
     /// macOS costs this question its own pause, never the commands and the typing.
@@ -81,9 +84,12 @@ import TypingAssistantCore
       else { return nil }
       return (app.processIdentifier, app.localizedName ?? app.bundleIdentifier ?? "?")
     }
-    var isLeftOut: @MainActor (pid_t) -> Bool = { pid in
-      let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL
-      return isLeftOut(bundle.flatMap(Bundle.init(url:)))
+    var coverage: @MainActor (pid_t, Bool) -> SuggestionReader.Coverage? = { pid, enabled in
+      guard let url = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return nil }
+      return Self.coverage(for: Bundle(url: url), webEditors: enabled)
+    }
+    var prepareFocus: @MainActor (pid_t) -> Void = { pid in
+      _ = FocusedElement.withIndicatorBudget { FocusedElement.of(pid: pid) }
     }
     var screens: @MainActor () -> [Screen] = {
       let screens = NSScreen.screens
@@ -99,22 +105,27 @@ import TypingAssistantCore
     var system: NotificationCenter = DistributedNotificationCenter.default()
     var workspace = NSWorkspace.shared.notificationCenter
 
-    /// Terminals, and every app that opens web links. The address bar of a browser is an ordinary
-    /// field of a Mac app, and what somebody types there is nobody's business.
-    @MainActor static func isLeftOut(_ app: Bundle?) -> Bool {
-      let types = app?.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]] ?? []
+    @MainActor static func coverage(for app: Bundle?, webEditors: Bool) -> SuggestionReader
+      .Coverage?
+    {
+      guard let app, let id = app.bundleIdentifier, !AccessibilityText.isTerminal(bundle: id)
+      else { return nil }
+      let types = app.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]] ?? []
       let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
-      return schemes.contains { ["http", "https"].contains($0.lowercased()) }
-        || AccessibilityText.isTerminal(bundle: app?.bundleIdentifier)
+      if schemes.contains(where: { ["http", "https"].contains($0.lowercased()) }) {
+        return webEditors ? .webOnly : nil
+      }
+      return webEditors ? .extended : .native
     }
   }
 
   /// The last answer of the engine, and the text it is about.
   private struct Latest {
+    let paragraph: SuggestionReader.Paragraph
+    let field: UUID
+    let revision: Int
     let question: LayoutQuestion
     let answer: LayoutAnswer
-    /// Where the text begins in the field.
-    let start: Int
     let keys: Int
     let letters: Int
   }
@@ -151,7 +162,8 @@ import TypingAssistantCore
 
   /// Is a word of the text left anywhere here?
   var holdsText: Bool {
-    latest != nil || shown != nil || asksToKeep != nil || !answered.isEmpty || !counted.isEmpty
+    pending != nil || latest != nil || shown != nil || asksToKeep != nil || !answered.isEmpty
+      || !counted.isEmpty
       || engineKnowsText
   }
 
@@ -160,6 +172,14 @@ import TypingAssistantCore
   private var keys = 0
   private var letters = 0
   private var app: (pid: pid_t, name: String) = (0, "")
+  private var mode: DetectionMode?
+  private var writable = false
+  var ownsAuto: Bool {
+    mode == .auto && writable && input.keyHistory.withLock { $0?.isOpen == true }
+  }
+  private var pending:
+    (edit: SentenceEdit, ticket: InputMonitor.EditTicket, until: ContinuousClock.Instant)?
+  private var writing = false
   private var latest: Latest?
   private var shown: Shown?
   private var placement = SuggestionPlacement()
@@ -190,6 +210,7 @@ import TypingAssistantCore
   // MARK: Start and stop
 
   func start() {
+    input.onSentenceCommand = { [weak self] id in self?.take(id) }
     input.onKeyNews = { [weak self] in self?.heard($0) }
     let changed = kTISNotifySelectedKeyboardInputSourceChanged as String
     let enabled = kTISNotifyEnabledKeyboardInputSourcesChanged as String
@@ -240,6 +261,7 @@ import TypingAssistantCore
       history = nil
     }
     input.onKeyNews = { _ in }
+    input.onSentenceCommand = { _ in }
     forgetText()
     check.stop()
     // The session stays until the engine has forgotten the text, and then both go.
@@ -266,7 +288,15 @@ import TypingAssistantCore
     }
   }
 
-  func layoutChanged() { input.note(.layout(parts.layout())) }
+  func layoutChanged() {
+    guard let layout = parts.layout() else {
+      input.note(.layout(nil))
+      return input.note(.interruption)
+    }
+    if mode == nil { lookSoon() }
+    input.note(.layout(layout))
+    if pending?.edit.layout != layout { clearOffer() }
+  }
 
   /// The Mac sleeps, the screen is locked, or another user has it.
   func setAway(_ reason: String, _ isAway: Bool) {
@@ -279,9 +309,13 @@ import TypingAssistantCore
   private func heard(_ news: InputMonitor.KeyNews) {
     defer { check.update() }
     if news.isInterrupted { return interrupted() }
+    if news.keys > 0 {
+      clearOffer()
+      returnsAt = nil
+    }
     keys += news.keys
     letters += news.letters
-    if news.hasScrolled { return stepAside() }
+    if news.hasScrolled, shown != nil { return stepAside() }
     guard news.keys > 0, let shown else { return }
     guard caret(of: shown) >= NSMaxRange(shown.target.range) else {
       // Somebody deletes the word itself.
@@ -294,6 +328,8 @@ import TypingAssistantCore
 
   private func interrupted() {
     epoch += 1
+    mode = nil
+    writable = false
     forgetText()
     if engineKnowsText {
       enqueue { session in
@@ -341,22 +377,31 @@ import TypingAssistantCore
       let generation = input.keyHistory.withLock({ $0?.generation })
     else { return .closed }
     // Spotlight and password fields need a moment to go, so this asks again.
-    guard !parts.secureInput(), let front = parts.front() else { return .silent }
-    guard !parts.isLeftOut(front.pid) else {
+    guard parts.layout() != nil, !parts.secureInput(), let front = parts.front() else {
+      return .silent
+    }
+    guard let mode = record.detection(in: parts.bundle(front.pid)),
+      let coverage = parts.coverage(front.pid, record.webEditors)
+    else {
       record.status = .closedField
       return .closed
     }
     let epoch = epoch
     // Without news of the focus, keys for the next field could still be noted for this one.
+    if coverage != .native { parts.prepareFocus(front.pid) }
     let isWatched = await reader.watchFocus(of: front.pid) { [weak self] in
       self?.input.note(.interruption)
     }
-    let look = isWatched ? await reader.look(at: front.pid) : .silent
+    let look = isWatched ? await reader.look(at: front.pid, coverage: coverage) : .silent
+    let writable = look == .open ? await reader.canReplace : false
     guard epoch == self.epoch, !Task.isCancelled else { return .closed }
     record.status = look == .silent ? .silentField : .closedField
-    guard look == .open, !parts.secureInput(),
+    guard look == .open, mode == .suggest || writable,
+      !parts.secureInput(), parts.front()?.pid == front.pid,
       input.keyHistory.withLock({ $0?.open(since: generation) }) == true
     else { return look }
+    self.mode = mode
+    self.writable = writable
     app = front
     record.status = .listening
     return .open
@@ -372,11 +417,14 @@ import TypingAssistantCore
     // No event tells that another app turned Secure Input on, or that a launcher took the keyboard.
     guard !parts.secureInput(), parts.front()?.pid == app.pid
     else { return input.note(.interruption) }
-    guard !isBusy else { return }
+    guard !isBusy, !writing else { return }
     let now = parts.now()
-    if let batch = input.keyHistory.withLock({ $0?.batch(at: now) }) { return ask(batch) }
+    if let pending, now >= pending.until { return input.note(.interruption) }
+    if let batch = input.keyHistory.withLock({ $0?.batch(at: now, live: true) }) {
+      return ask(batch)
+    }
     // The keys were too old, or one came that nobody can follow. All that was known goes with them.
-    guard !historyIsEmpty else { return input.note(.interruption) }
+    guard !historyIsEmpty || pending != nil else { return input.note(.interruption) }
     if let time = returnsAt {
       guard now >= time else { return }
       returnsAt = nil
@@ -394,15 +442,19 @@ import TypingAssistantCore
   }
 
   private func ask(_ batch: KeyBatch) {
+    guard let mode else { return }
     let (epoch, keys, letters) = (epoch, keys, letters)
     busy { session in
       guard epoch == session.epoch else { return }
       let paragraph = await session.reader.paragraph()
       guard epoch == session.epoch else { return }
       guard let paragraph else { return session.input.note(.interruption) }
-      let replay = await Self.replay(batch, in: paragraph)
+      let field = await session.reader.identity
+      let replay = await Self.replay(batch, in: paragraph, mode: mode, field: field)
       guard epoch == session.epoch,
-        session.input.keyHistory.withLock({ $0?.settle(batch, replay) }) == true
+        let revision = session.input.keyHistory.withLock({ history in
+          history?.settle(batch, replay) == true ? history?.revision : nil
+        })
       else { return }
       var last: (LayoutQuestion, LayoutAnswer)?
       for question in replay.questions {
@@ -410,13 +462,19 @@ import TypingAssistantCore
         // keys have come. Those wait for the next rest.
         guard epoch == session.epoch else { return }
         session.engineKnowsText = true
-        if let answer = await session.engine.analyze(question) { last = (question, answer) }
+        last = await session.engine.analyze(question).map { (question, $0) }
       }
       guard epoch == session.epoch else { return }
+      // Replay deletions and switches, but never start a correction while a person is erasing it.
+      if !batch.endsWithTyping, mode == .auto || session.shown == nil {
+        session.latest = nil
+        return
+      }
       session.tries = 0
       session.latest = last.map {
         Latest(
-          question: $0.0, answer: $0.1, start: paragraph.start, keys: keys, letters: letters)
+          paragraph: paragraph, field: field, revision: revision, question: $0.0, answer: $0.1,
+          keys: keys, letters: letters)
       }
       await session.showNext()
     }
@@ -424,9 +482,10 @@ import TypingAssistantCore
 
   /// Comparing a long paragraph takes longer than a key may wait, so it does not run on main.
   private nonisolated static func replay(
-    _ batch: KeyBatch, in paragraph: SuggestionReader.Paragraph
+    _ batch: KeyBatch, in paragraph: SuggestionReader.Paragraph, mode: DetectionMode, field: UUID
   ) async -> KeyBatch.Replay {
-    batch.replay(before: paragraph.before, after: paragraph.after, mode: .suggest)
+    batch.replay(
+      before: paragraph.before, after: paragraph.after, mode: mode, field: field.uuidString)
   }
 
   // MARK: The line
@@ -435,30 +494,48 @@ import TypingAssistantCore
   private func showNext() async {
     guard asksToKeep == nil, shown?.isAnswered != true else { return }
     guard let latest,
-      let next = Suggestion(latest.question, latest.answer, except: answered)
+      let edit = SentenceEdit(
+        latest.question, latest.answer, paragraph: latest.paragraph,
+        field: latest.field, epoch: epoch, revision: latest.revision,
+        exceptions: record.exceptions, excluding: answered)
     else {
       hide()
       if historyIsEmpty == false { record.status = .nothingWrong }
       return
     }
-    // Somebody types on, and the next rest speaks about all of it.
-    guard keys == latest.keys else { return }
+    // A newer batch will include the keys that arrived during replay.
+    guard keys == latest.keys, input.keyHistory.withLock({ $0?.revision == edit.revision }) else {
+      return
+    }
+    if latest.question.mode == .auto {
+      guard writable else { return }
+      return await apply(edit, undo: false)
+    }
+    let next = edit.suggestion
     let caret = latest.question.caret ?? latest.question.text.utf16.count
     let target = SuggestionReader.Target(
-      range: NSRange(location: latest.start + next.range.location, length: next.range.length),
-      typed: next.word.typed, sentence: latest.start + next.sentence, caret: latest.start + caret)
+      range: NSRange(
+        location: latest.paragraph.start + next.range.location, length: next.range.length),
+      typed: next.word.typed, sentence: latest.paragraph.start + next.sentence,
+      caret: latest.paragraph.start + caret)
     let epoch = epoch
-    let place = await reader.place(target, screens: screens)
+    let place = await reader.place(target, ranges: edit.ranges, screens: screens)
     guard epoch == self.epoch, keys == latest.keys, asksToKeep == nil, shown?.isAnswered != true
     else { return }
-    guard let place else { return stepAside() }
+    guard let place, place.marks.allSatisfy({ $0.intersects(place.scene.field) }) else {
+      return stepAside()
+    }
     let content = SuggestionLineContent.suggestion(
-      next, room: SuggestionPlacement.room(in: place.scene))
+      next, room: SuggestionPlacement.room(in: place.scene),
+      note: writable ? Preferences.shortcut(.layout).label(thai: false) : "Shows only")
     if content != shown?.content { placement.refresh() }
     shown = Shown(
       word: next.word, content: content, width: SuggestionLineView.width(of: content),
       target: target, letters: latest.letters, place: place, keys: keys)
     guard draw(isResting: true) else { return }
+    if writable, input.keyHistory.withLock({ $0?.revision == edit.revision }) {
+      offer(edit, undo: false)
+    }
     record.status = .shown
     if counted.insert(next.word).inserted { record.count(.shown, in: app.name) }
   }
@@ -485,6 +562,7 @@ import TypingAssistantCore
   }
 
   private func hide() {
+    clearOffer()
     input.suggestionBox = nil
     asksToKeep = nil
     placement.hide()
@@ -503,14 +581,16 @@ import TypingAssistantCore
 
   /// After a key the app needs some milliseconds, then the line goes with the text.
   private func follow() {
-    guard !isFollowing, let shown else { return }
+    guard !isFollowing, let shown, shown.place.marks.count == 1 else { return }
     isFollowing = true
     let (epoch, keys) = (epoch, keys)
     let target = shown.target.moved(to: caret(of: shown))
     Task {
       let place = await reader.follow(target, screens: screens)
       isFollowing = false
-      guard epoch == self.epoch, self.shown?.target == shown.target else { return }
+      guard epoch == self.epoch, self.shown?.target == shown.target, self.pending == nil else {
+        return
+      }
       if let place {
         self.shown?.place = place
         self.shown?.keys = keys
@@ -537,10 +617,75 @@ import TypingAssistantCore
     }
   }
 
+  private func clearOffer() {
+    pending = nil
+    input.editTicket.withLock { $0 = nil }
+  }
+
+  private func offer(_ edit: SentenceEdit, undo: Bool) {
+    let ticket = InputMonitor.EditTicket(revision: edit.revision, undo: undo)
+    pending = (edit, ticket, parts.now().advanced(by: .seconds(60)))
+    input.editTicket.withLock { $0 = ticket }
+    check.update()
+  }
+
+  func handle(_ action: ShortcutAction) -> Bool {
+    guard let pending, action == .layout || (action == .undo && pending.ticket.undo) else {
+      return false
+    }
+    take(pending.ticket.id)
+    return true
+  }
+
+  private func take(_ id: UUID) {
+    guard let pending, pending.ticket.id == id else { return }
+    hide()
+    guard parts.now() < pending.until else { return }
+    enqueue { session in await session.apply(pending.edit, undo: pending.ticket.undo) }
+  }
+
+  private func apply(_ edit: SentenceEdit, undo: Bool) async {
+    guard edit.epoch == epoch, !writing, !input.suspended, !parts.secureInput(),
+      parts.front()?.pid == app.pid, parts.coverage(app.pid, record.webEditors) != nil,
+      record.detection(in: parts.bundle(app.pid)) == mode,
+      parts.layout() == edit.layout
+    else { return }
+    writing = true
+    defer { writing = false }
+    let history = input.keyHistory
+    guard history.withLock({ $0?.revision == edit.revision }) else { return }
+    let outcome = await reader.apply(edit) {
+      history.withLock { $0?.isOpen == true && $0?.revision == edit.revision }
+    }
+    guard epoch == edit.epoch else { return }
+    guard outcome == .verified else {
+      if outcome == .uncertain { parts.uncertain() }
+      return input.note(.interruption)
+    }
+    guard !parts.secureInput(), parts.front()?.pid == app.pid, parts.layout() == edit.layout,
+      history.withLock({ history in
+        guard history?.revision == edit.revision else { return false }
+        history?.forget()
+        return true
+      })
+    else { return }
+    hide()
+    latest = nil
+    if edit.destination != edit.layout, parts.select(edit.destination) {
+      input.note(.layout(edit.destination))
+    }
+    if !undo, let revision = history.withLock({ $0?.revision }), let layout = parts.layout() {
+      offer(edit.reversed(revision: revision, layout: layout), undo: true)
+    }
+    await engine.reset()
+    engineKnowsText = false
+  }
+
   // MARK: The answers
 
   private func pressed(_ button: Int) {
     guard let shown, !shown.isAnswered else { return }
+    clearOffer()
     if let word = asksToKeep {
       record.setKeepsWords(button == 0)
       record.keep(word, in: app.name)

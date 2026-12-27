@@ -8,10 +8,11 @@ struct SuggestionLineContent: Equatable {
   var note = ""
   var buttons: [String]
 
-  /// Says that nothing happens to the text, in as few words as the line has room for.
-  @MainActor static func suggestion(_ suggestion: Suggestion, room: CGFloat) -> Self {
+  @MainActor static func suggestion(
+    _ suggestion: Suggestion, room: CGFloat, note: String = "Shows only"
+  ) -> Self {
     for (index, pieces) in suggestion.forms.enumerated() {
-      let content = Self(pieces: pieces, note: "Shows only", buttons: ["Right", "Wrong"])
+      let content = Self(pieces: pieces, note: note, buttons: ["Right", "Wrong"])
       let isWhole = index < suggestion.forms.count - 1
       let limit = isWhole ? min(SuggestionPlacement.longest, room) : room
       if SuggestionLineView.width(of: content) <= limit { return content }

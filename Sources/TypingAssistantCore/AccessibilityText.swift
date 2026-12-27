@@ -1271,11 +1271,22 @@ struct TextReplacement {
     return error == .attributeUnsupported || error == .noValue
   }
 
+  nonisolated static let rangeReplacement = "AXReplaceRangeWithText"
+
+  nonisolated static func replaceRange(_ range: NSRange, with text: String, in element: AXUIElement)
+    -> (AXError, Bool?)
+  {
+    guard let value = rangeValue(range) else { return (.illegalArgument, nil) }
+    let parameters = ["AXReplacementRange": value, "AXReplacementText": text] as CFDictionary
+    let reply = element.directParameterizedAttribute(rangeReplacement, parameters)
+    return (reply.status, reply.value as? Bool)
+  }
+
   private func fieldCapabilities(_ element: AXUIElement) -> FieldCapabilities {
     if let capabilities, CFEqual(capabilities.element, element) { return capabilities }
     capabilities = nil
     let names = parameterizedAttributes(element)
-    let supportsRange = names?.contains("AXReplaceRangeWithText") == true
+    let supportsRange = names?.contains(Self.rangeReplacement) == true
     let writable =
       supportsRange
       ? true
@@ -1522,10 +1533,7 @@ struct TextReplacement {
             }
         },
         write: { range, text in
-          guard let value = Self.rangeValue(range) else { return (.illegalArgument, nil) }
-          let parameters = ["AXReplacementRange": value, "AXReplacementText": text] as CFDictionary
-          let reply = element.directParameterizedAttribute("AXReplaceRangeWithText", parameters)
-          return (reply.status, reply.value as? Bool)
+          Self.replaceRange(range, with: text, in: element)
         },
         readback: { range, text, caret in
           await self.verifiedReplacement(
@@ -1988,7 +1996,7 @@ struct TextReplacement {
 
 @MainActor extension AXUIElement {
   // Bounds and explicit range writes use the AX call without changing the query budget.
-  fileprivate func directParameterizedAttribute(_ name: String, _ parameter: CFTypeRef)
+  nonisolated fileprivate func directParameterizedAttribute(_ name: String, _ parameter: CFTypeRef)
     -> (status: AXError, value: CFTypeRef?)
   {
     var value: CFTypeRef?

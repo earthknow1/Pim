@@ -1,8 +1,7 @@
 import AppKit
 import ApplicationServices
+import Carbon
 
-/// All that the suggestion line can ask of another app. There is no case that changes anything,
-/// and the names are fixed here, so nobody can hand over one that does.
 protocol ReadOnlyElement {
   func ask(_ attribute: ReadOnlyAttribute) -> (status: AXError, value: CFTypeRef?)
   func ask(_ question: ReadOnlyQuestion, about argument: CFTypeRef) -> CFTypeRef?
@@ -17,6 +16,7 @@ enum ReadOnlyAttribute: String, CaseIterable {
   case protected = "AXContainsProtectedContent"
   /// Only text in a web page has one.
   case webName = "AXDOMIdentifier"
+  case webClasses = "AXDOMClassList"
   case name = "AXIdentifier"
   case title = "AXTitle"
   case label = "AXDescription"
@@ -38,7 +38,37 @@ enum ReadOnlyQuestion: String, CaseIterable {
   case lineRange = "AXRangeForLine"
 }
 
-private struct AppElement: ReadOnlyElement {
+protocol RangeWriter: ReadOnlyElement {
+  var canReplace: Bool { get }
+  var hasKeyboard: Bool { get }
+  func replace(_ range: NSRange, with text: String)
+}
+
+private struct AppElement: RangeWriter {
+  var hasKeyboard: Bool {
+    var focused: CFTypeRef?
+    guard !IsSecureEventInputEnabled(),
+      AXUIElementCopyAttributeValue(
+        AXUIElementCreateSystemWide(),
+        kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+      let focused, CFEqual(focused, element)
+    else { return false }
+    var marked: CFTypeRef?
+    let status = AXUIElementCopyAttributeValue(element, "AXMarkedTextRange" as CFString, &marked)
+    return status == .attributeUnsupported || status == .noValue
+      || (status == .success && marked.flatMap(AccessibilityText.range)?.length == 0)
+  }
+
+  var canReplace: Bool {
+    var names: CFArray?
+    return AXUIElementCopyParameterizedAttributeNames(element, &names) == .success
+      && (names as? [String])?.contains(AccessibilityText.rangeReplacement) == true
+  }
+
+  func replace(_ range: NSRange, with text: String) {
+    _ = AccessibilityText.replaceRange(range, with: text, in: element)
+  }
+
   let element: AXUIElement
 
   init(_ element: AXUIElement) {
@@ -75,9 +105,11 @@ private struct AppElement: ReadOnlyElement {
 /// Reads the field for the suggestion line, on a thread of its own, so that a slow app never holds
 /// up a key. It keeps the element of the field that is open, and never any of its text.
 public actor SuggestionReader {
+  public enum Coverage: Equatable, Sendable { case native, extended, webOnly }
+
   public enum Look: Equatable, Sendable {
     case open
-    /// A password field, a web page, or something else that Pim does not read here.
+    /// A password field, an excluded editor, or something else that Pim does not read here.
     case closed
     /// The app did not answer, for example because it has just started.
     case silent
@@ -137,6 +169,15 @@ public actor SuggestionReader {
   public typealias Changed = @MainActor @Sendable () -> Void
   private let app: @Sendable (pid_t) -> any ReadOnlyElement
   private let watch: @Sendable (pid_t, @escaping Changed) -> AnyObject?
+  public private(set) var identity = UUID()
+  private var uncertainField: (any ReadOnlyElement)?
+  public var canReplace: Bool {
+    guard let field = field as? any RangeWriter,
+      uncertainField.map({ !field.isSame(as: $0) }) ?? true
+    else { return false }
+    return field.canReplace
+  }
+  private var coverage: Coverage = .native
   private var pid: pid_t = 0
   private var field: (any ReadOnlyElement)?
   private var observer: (pid: pid_t, observer: AnyObject)?
@@ -158,19 +199,22 @@ public actor SuggestionReader {
   // MARK: The field
 
   /// Is the field that has the keyboard an ordinary one? Remembers it if so.
-  public func look(at pid: pid_t) -> Look {
+  public func look(at pid: pid_t, coverage: Coverage = .native) -> Look {
     field = nil
     self.pid = pid
+    self.coverage = coverage
+    identity = UUID()
     let (status, _) = app(pid).ask(.focused)
     guard let found = app(pid).element(.focused) else {
+      if coverage != .native { return .silent }
       return status == .success || status == .noValue ? .closed : .silent
     }
-    let look = Self.look(at: found)
+    let look = Self.look(at: found, coverage: coverage)
     if look == .open { field = found }
     return look
   }
 
-  static func look(at field: any ReadOnlyElement) -> Look {
+  static func look(at field: any ReadOnlyElement, coverage: Coverage = .native) -> Look {
     let role = field.ask(.role)
     guard role.status == .success else { return .silent }
     guard let name = role.value as? String,
@@ -180,23 +224,65 @@ public actor SuggestionReader {
     func isAnswered(_ status: AXError) -> Bool {
       [.success, .noValue, .attributeUnsupported].contains(status)
     }
-    let (secrets, web) = (secrets(of: field), field.ask(.webName))
-    if secrets.found { return .closed }
-    // A page can show a password as plain text, and nobody has measured the line in a browser.
-    if web.status == .success || web.status == .noValue { return .closed }
+    let subrole = field.ask(.subrole)
+    let protected = field.ask(.protected)
+    if subrole.value as? String == kAXSecureTextFieldSubrole || protected.value as? Bool == true {
+      return .closed
+    }
+    let web = field.ask(.webName)
+    let dom = web.status == .success || web.status == .noValue
+    if coverage == .native && dom { return .closed }
+    guard let inPage = hasWebAncestor(field) else { return .silent }
+    if coverage == .native && inPage { return .closed }
+    if (coverage == .webOnly || dom) && !inPage { return .closed }
+    if inPage && name == kAXComboBoxRole { return .closed }
+
     var names = [ReadOnlyAttribute.name, .title, .label, .hint].map { field.ask($0) }
+    names.append(web)
     if let title = field.element(.titleElement) { names += [title.ask(.value), title.ask(.title)] }
-    guard (secrets.statuses + [web.status] + names.map(\.status)).allSatisfy(isAnswered)
+    guard ([subrole.status, protected.status] + names.map(\.status)).allSatisfy(isAnswered)
     else { return .silent }
-    return names.contains { ($0.value as? String).map(isSecretName) ?? false } ? .closed : .open
+    var labels = names.compactMap { $0.value as? String }
+    if coverage != .native {
+      let classes = field.ask(.webClasses)
+      guard isAnswered(classes.status) else { return .silent }
+      if classes.status == .success {
+        guard let values = classes.value as? [String] else { return .closed }
+        labels += values
+      }
+      if let subrole = subrole.value as? String { labels.append(subrole) }
+      if labels.contains(where: isExcludedEditor) { return .closed }
+    }
+    if labels.contains(where: isSecretName) { return .closed }
+    if inPage {
+      guard let selection = field.selection, selection.length == 0,
+        let count = field.number(.count), count >= selection.location
+      else { return .silent }
+    }
+    return .open
   }
 
-  private static func secrets(of field: any ReadOnlyElement) -> (found: Bool, statuses: [AXError]) {
-    let (subrole, isProtected) = (field.ask(.subrole), field.ask(.protected))
-    return (
-      subrole.value as? String == kAXSecureTextFieldSubrole || isProtected.value as? Bool == true,
-      [subrole.status, isProtected.status]
-    )
+  private static func hasWebAncestor(_ field: any ReadOnlyElement) -> Bool? {
+    var node = field
+    for _ in 0..<24 {
+      guard let parent = node.element(.parent),
+        let role = parent.ask(.role).value as? String
+      else { return nil }
+      if role == "AXWebArea" { return true }
+      if role == kAXWindowRole || role == kAXApplicationRole { return false }
+      node = parent
+    }
+    return nil
+  }
+
+  private static func isExcludedEditor(_ label: String) -> Bool {
+    let compact = label.lowercased().filter { $0.isLetter || $0.isNumber }
+    return [
+      "terminal", "xterm", "omnibox", "addressbar", "addressandsearch", "addressfield",
+      "locationbar", "searchoraddress", "searchandaddress", "smartsearch",
+      "urlbar", "urlfield", "searchorenter", "searchortype", "searchfield",
+      "apikey", "accesstoken", "authtoken", "privatekey",
+    ].contains(where: compact.contains) || compact == "url" || compact == "address"
   }
 
   /// An app can show a password as plain text and give the field an ordinary role. Its name is the
@@ -227,7 +313,7 @@ public actor SuggestionReader {
   /// The field that was looked at, if it still has the keyboard and is still an ordinary one.
   private func current() -> (any ReadOnlyElement)? {
     guard let field, let now = app(pid).element(.focused), now.isSame(as: field),
-      Self.look(at: now) == .open
+      Self.look(at: now, coverage: coverage) == .open
     else { return nil }
     return field
   }
@@ -238,6 +324,21 @@ public actor SuggestionReader {
     if observer?.pid == pid { return true }
     observer = watch(pid, changed).map { (pid, $0) }
     return observer != nil
+  }
+
+  public enum Outcome: Sendable { case stale, verified, uncertain }
+
+  public func apply(_ edit: SentenceEdit, currentInput: @Sendable () -> Bool) -> Outcome {
+    guard edit.field == identity, let writer = current() as? any RangeWriter,
+      canReplace, writer.hasKeyboard, edit.matches(paragraph(), after: false),
+      current() != nil, writer.hasKeyboard, currentInput()
+    else { return .stale }
+    writer.replace(edit.range, with: edit.replacement)
+    guard writer.hasKeyboard, edit.matches(paragraph(), after: true) else {
+      uncertainField = writer
+      return .uncertain
+    }
+    return .verified
   }
 
   // MARK: Reading
@@ -274,30 +375,40 @@ public actor SuggestionReader {
   /// Where the sentence is, if the word and the caret are still where they were.
   ///
   /// `screens` are the parts of each screen that windows can use, with the whole of it.
-  public func place(_ target: Target, screens: [(whole: CGRect, usable: CGRect)]) -> Place? {
+  public func place(
+    _ target: Target, ranges: [NSRange] = [], screens: [(whole: CGRect, usable: CGRect)]
+  ) -> Place? {
     guard let field = current(), isIn(field, target), let count = field.number(.count),
       let scene = Self.scene(field, target, count: count, screens: screens)
     else { return nil }
-    let marks = field.rows(target.range)
+    var marks = field.rows(target.range)
+    guard !marks.isEmpty else { return nil }
+    for range in ranges where range != target.range {
+      let rows = field.rows(range)
+      guard !rows.isEmpty else { return nil }
+      marks += rows
+    }
     // Positions and text of two different moments would put the line in the wrong place.
-    guard !marks.isEmpty, isIn(field, target), field.number(.count) == count else { return nil }
+    guard current() != nil, isIn(field, target), field.number(.count) == count else { return nil }
     return Place(scene: scene, marks: marks)
   }
 
   /// The same after more keys. They reach the app some milliseconds after Pim.
   public func follow(_ target: Target, screens: [(whole: CGRect, usable: CGRect)]) async -> Place? {
     let end = ContinuousClock.now.advanced(by: .milliseconds(60))
-    while field?.selection != NSRange(location: target.caret, length: 0) {
+    while let field = current() {
+      if field.selection == NSRange(location: target.caret, length: 0) {
+        return place(target, screens: screens)
+      }
       guard ContinuousClock.now < end, (try? await Task.sleep(for: .milliseconds(1))) != nil
       else { return nil }
     }
-    return place(target, screens: screens)
+    return nil
   }
 
   /// Is the text still the one that the line speaks about, and still at the same place?
   public func change(of target: Target, mark: CGRect) -> Change {
-    guard let field, let now = app(pid).element(.focused), now.isSame(as: field),
-      !Self.secrets(of: now).found, isIn(field, target)
+    guard let field = current(), isIn(field, target)
     else { return .other }
     guard let now = field.rows(target.range).first else { return .moved }
     let isSame = abs(now.minX - mark.minX) <= 0.6 && abs(now.minY - mark.minY) <= 0.6

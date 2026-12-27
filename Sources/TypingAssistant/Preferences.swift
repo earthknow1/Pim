@@ -558,7 +558,7 @@ enum AppKeyboard: CaseIterable {
     defaults.set(enabled, forKey: "diagnosticLog")
   }
 
-  /// Legacy Suggest resolves to Manual now that modes are simplified to Manual and Auto.
+  /// The correction engine stays manual for suggestions. A legacy mode alone never opts in.
   static var mode: String { mode(defaults: .standard) }
   static func mode(defaults: UserDefaults) -> String {
     defaults.string(forKey: "layoutMode") == "Auto" ? "Auto" : "Manual"
@@ -649,6 +649,11 @@ enum AppKeyboard: CaseIterable {
   static func appModes(defaults: UserDefaults = .standard) -> [String: AppMode] {
     (defaults.dictionary(forKey: "appModes") as? [String: String] ?? [:])
       .compactMapValues(AppMode.init(rawValue:))
+  }
+
+  static func allowsSuggestions(in bundle: String, defaults: UserDefaults = .standard) -> Bool {
+    assistantEnabled(in: bundle, defaults: defaults)
+      && (appModes(defaults: defaults)[bundle] ?? .inherited) == .inherited
   }
 
   static func mode(in bundle: String?, defaults: UserDefaults = .standard) -> String {

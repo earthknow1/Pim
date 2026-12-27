@@ -36,11 +36,13 @@ import TypingAssistantCore
   }
 
   static let switchKey = "labsSuggestions"
+  static let webEditorsKey = "labsWebEditors"
   static let countsKey = "labsSuggestionCounts"
   static let keepsWordsKey = "labsKeepsWrongWords"
   /// Enough for months of answers, and a file that still opens at once.
   static let sizeLimit = 1 << 20
 
+  private(set) var webEditors: Bool
   private(set) var isOn: Bool
   private(set) var counts: [String: Count]
   /// Nil until the person has decided.
@@ -60,7 +62,8 @@ import TypingAssistantCore
   ) {
     self.defaults = defaults
     file = folder.appending(path: "wrong-suggestions.txt", directoryHint: .notDirectory)
-    isOn = defaults.bool(forKey: Self.switchKey)
+    webEditors = defaults.bool(forKey: Self.webEditorsKey)
+    isOn = Preferences.mode(defaults: defaults) != "Auto" && defaults.bool(forKey: Self.switchKey)
     keepsWords = defaults.object(forKey: Self.keepsWordsKey) as? Bool
     let saved = defaults.dictionary(forKey: Self.countsKey) as? [String: [Int]] ?? [:]
     counts = saved.compactMapValues { numbers in
@@ -68,6 +71,26 @@ import TypingAssistantCore
       return Count(shown: numbers[0], right: numbers[1], wrong: numbers[2])
     }
     refresh()
+  }
+
+  var needsEngine: Bool {
+    isOn || Preferences.mode(defaults: defaults) == "Auto"
+      || Preferences.appModes(defaults: defaults).values.contains(.auto)
+  }
+
+  func detection(in bundle: String?) -> DetectionMode? {
+    guard Preferences.assistantEnabled(in: bundle, defaults: defaults) else { return nil }
+    if Preferences.mode(in: bundle, defaults: defaults) == "Auto" { return .auto }
+    guard isOn, bundle.map({ Preferences.allowsSuggestions(in: $0, defaults: defaults) }) ?? true
+    else { return nil }
+    return .suggest
+  }
+
+  var exceptions: LayoutExceptions { Preferences.layoutSettings(defaults: defaults).exceptions }
+
+  func setWebEditors(_ enabled: Bool) {
+    webEditors = enabled
+    defaults.set(enabled, forKey: Self.webEditorsKey)
   }
 
   func setOn(_ enabled: Bool) {

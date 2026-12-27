@@ -38,26 +38,20 @@ extension LabsRecord.Status {
 }
 
 extension SettingsModel {
-  func setLabs(_ enabled: Bool) {
-    labs.setOn(enabled)
-    onLabsChange()
-  }
-
   var labsGroups: [Group] {
     [
       (
         Localized("แสดงคำข้างประโยค", "Words beside the sentence").s,
         [
           .init(
-            id: .labsSuggestions,
-            title: Localized("แสดงคำที่น่าจะพิมพ์ผิดแป้น", "Show words typed in the wrong layout").s,
-            detail: Localized(
-              "เมื่อหยุดพิมพ์ Pim จะแสดงคำที่น่าจะถูกข้างประโยค แสดงให้ดูอย่างเดียว ไม่แก้ข้อความ ใช้ได้ในช่องพิมพ์ของแอป Mac ทั่วไป เช่น TextEdit ยังไม่รวมเบราว์เซอร์และ Terminal",
-              "When you stop typing, Pim shows the word you probably meant beside the sentence. It only shows, and never changes your text. It works in ordinary Mac text fields such as TextEdit, not yet in browsers or Terminal."
-            ).s,
-            keywords: ["Labs", "ทดลอง", "Suggest", "experiment"]),
-          .init(
             id: .labsStatus, title: Localized("ตอนนี้", "Right now").s, detail: labs.status.text),
+          .init(
+            id: .labsWebEditors,
+            title: Localized("ทดลองใช้ในช่องพิมพ์บนเว็บและ Electron", "Try web and Electron editors").s,
+            detail: Localized(
+              "ให้ Auto และ Suggest อ่านช่องที่รองรับขณะพิมพ์ ถ้าแก้ข้อความไม่ได้ Suggest จะแสดงคำแนะนำอย่างเดียว",
+              "Allow Auto and Suggest to read supported editors as you type. If Pim can’t edit, Suggest only shows suggestions."
+            ).s),
         ]
       ),
       (
@@ -106,8 +100,11 @@ extension SettingsModel {
 extension SettingsView {
   @ViewBuilder func labsControl(_ item: SettingsItem) -> some View {
     switch item.id {
-    case .labsSuggestions:
-      toggle(item, "labs.suggestions", model.labs.isOn, model.setLabs)
+    case .labsWebEditors:
+      toggle(item, "labs.webEditors", model.labs.webEditors) { enabled in
+        model.labs.setWebEditors(enabled)
+        model.onModeChange()
+      }
     case .labsCounts:
       Button(Localized("ล้าง", "Clear").s, action: model.labs.clearCounts)
         .disabled(model.labs.counts.isEmpty)

@@ -33,9 +33,17 @@ If you have already typed on, press ⌃⌥⌘6 instead. Both work for 60 seconds
 Be careful pressing it when the text was already right: Pim converts the last word to the other keyboard. Pressing it again brings the word back.
 While Pim is running, ⇧⌫ no longer deletes a character.
 
-If you would rather not press anything, turn on **Auto-fix wrong keyboard layout** in Settings.
-Pim then fixes a word after you press Space, when it is confident the keyboard was wrong.
-This is off until you turn it on.
+In Settings → General, choose **Auto** to correct confident layout mistakes as you type and switch keyboards without waiting for Space.
+Choose **Suggest** to underline mistakes in the current sentence.
+Press ⇧⌫ to apply the marked changes together.
+Press it again before typing more, within 60 seconds, to undo the group.
+Both use [Labs](PRIVACY.en.md#labs) in supported Mac fields.
+Turn on **Settings → Labs → Try web and Electron editors** to check supported editors as you type.
+This option is off by default.
+In read-only previews, ⇧⌫ keeps its usual action.
+Terminals and unsupported fields keep the usual shortcuts and Auto after Space.
+Without an offer, ⇧⌫ works as usual.
+Select the active choice again to return to shortcuts only.
 
 ## What else it does
 
@@ -114,10 +122,10 @@ If macOS also asks for Input Monitoring, allow it: Pim needs it to receive key p
 
 Pim sees the keys you press in every app where it is on. It has to wait for its shortcuts, and because some apps do not let it read their text fields, it has to remember the last word itself.
 
-- **It remembers only what you typed since the last space.** Thai has no spaces between words, so that can be a whole sentence. It stays in memory and is dropped when you start a new word, click, switch app, or type nothing for 60 seconds.
-- **It reads the text field when you ask it to:** only the current line before the insertion point, up to 512 characters, or only what you selected. With Auto-fix on, it reads each time you pause, to see whether a word is finished.
+- **With shortcuts alone, it remembers what you typed since the last space.** Thai has no spaces between words, so that can be a whole sentence. It stays in memory and is dropped when you start a new word, click, switch app, or type nothing for 60 seconds.
+- **Shortcuts** read your selection or up to 512 characters before the insertion point on the current line.
 - **It does not save your text to a file**, except words you add yourself to the exception list or the glossary, and words you allow Labs to keep.
-- **Labs remembers and reads more than this.** It is off until you turn it on. See [Labs](PRIVACY.en.md#labs).
+- **Auto and Suggest** read more as you type. See [Labs](PRIVACY.en.md#labs).
 - **It does not send your text or your usage anywhere.** Pim itself goes online only when you click to download an optional model. macOS may fetch Apple's language files, and Apple may record which app asked for which languages, but not the text.
 - **It keeps usage counts and a diagnostic log on your Mac:** which command, in which app, when, and whether it worked. There is no text in them. The log is kept for 30 days, and you can turn it off in Settings. The counts stay until you clear them.
 - **Password fields:** Pim stops when macOS says a field is for a password. If an app does not tell macOS, Pim cannot tell either.
@@ -138,7 +146,6 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 - Auto-fix can guess short words wrong, such as `ทำ` and `me`.
 - Settings and menus follow your Mac's language, Thai or English, and you can switch in Settings. The floating windows are in English only. The detailed [user guide](docs/guide.md) and most design notes are in Thai only.
 
-**Next:** a new version of Auto-fix that can show a suggestion first is being designed. It is not in this version.
 
 ## Taking part
 

@@ -5049,10 +5049,10 @@ func dismissDuringAIReadbackKeepsUndo(mode: AIResultMode) async throws {
   UserDefaults.standard.removeObject(forKey: "layoutExceptions")
   #expect(!Preferences.layoutSettings().smartFix)
   let settings = SettingsModel()
-  settings.setSmartFix(true)
+  UserDefaults.standard.set(true, forKey: "smartFix")
   settings.addException("  WMP  ")
   let enabled = SettingsModel()
-  #expect(enabled.smartFix && enabled.exceptions.contains("wmp"))
+  #expect(Preferences.layoutSettings().smartFix && enabled.exceptions.contains("wmp"))
   let chat = SessionHarness("")
   defer { chat.close() }
   chat.type("wmp ", mode: "Auto")

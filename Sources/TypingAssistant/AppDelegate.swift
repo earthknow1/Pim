@@ -113,7 +113,17 @@ import notify
 
   private let field = AccessibilityText(fixesEveryWebLine: Preferences.fixesEveryWebLine())
   private let input: InputMonitor
-  private lazy var labs = LabsSuggestions(input: input)
+  private lazy var labs: LabsSuggestions = {
+    var parts = SuggestionSession.Parts()
+    parts.uncertain = { [weak self] in
+      self?.messages.post(
+        Localized(
+          "ตรวจผลการแก้ไม่ได้ โปรดตรวจข้อความก่อนพิมพ์ต่อ",
+          "Pim couldn’t verify the edit. Check the text before continuing."
+        ).s, .problem)
+    }
+    return LabsSuggestions(input: input, parts: parts)
+  }()
   private var voiceStatus: VoiceStatus? { didSet { contextCheck.update() } }
   private lazy var voicePanel = VoiceStatusPanel()
   private let voiceField = AccessibilityText(
@@ -155,6 +165,7 @@ import notify
   private let messageItem = NSMenuItem()
   private lazy var pauseItem = menuItem(#selector(togglePause))
   private lazy var floatingButtonItem = menuItem(#selector(toggleSelectionButton))
+  private lazy var suggestItem = menuItem(#selector(toggleSuggest))
   private lazy var autoFixItem = menuItem(#selector(toggleAutoFix))
   private lazy var tutorialItem = menuItem(#selector(showTutorial))
   private lazy var settingsItem = menuItem(#selector(showSettings), key: ",")
@@ -449,7 +460,8 @@ import notify
       quickActions.releaseMenuKeys()
       Signposts.measure("typing-path") {
         FocusedElement.withInputBudget {
-          session.typed(text, layout: layout, mode: mode, asynchronous: true)
+          let owner = labs.session?.ownsAuto == true ? "Manual" : mode
+          session.typed(text, layout: layout, mode: owner, asynchronous: true)
           dismissSelectionButton()
         }
       }
@@ -613,7 +625,7 @@ import notify
     menu.delegate = self
     menu.items = [
       stateItem, messageItem, .separator(), quickItem, captureItem, translateItem, .separator(),
-      autoFixItem, floatingButtonItem,
+      autoFixItem, suggestItem, floatingButtonItem,
       .separator(),
       appItem, pauseItem, .separator(), tutorialItem, settingsItem, quitItem,
     ]
@@ -634,7 +646,6 @@ import notify
     }
     settingsWindow.model.onShowTutorial = { [weak self] in self?.showTutorial() }
     settingsWindow.model.onModeChange = { [weak self] in self?.modeChanged() }
-    settingsWindow.model.onLabsChange = { [weak self] in self?.labs.update() }
     settingsWindow.model.onEnable = { [weak self] in self?.enable() ?? "" }
     settingsWindow.model.inputStatus = { [weak self] in
       (running: self?.input.isRunning ?? false, paused: self?.input.paused ?? false)
@@ -946,6 +957,7 @@ import notify
     }
     if !action.isAI {
       quickActions.releaseMenuKeys()
+      if labs.session?.handle(action) == true { return }
       if action == .undo && voice.canUndo {
         Task { [weak self, bundle = input.activeBundle] in
           guard let self else { return }
@@ -1064,10 +1076,23 @@ import notify
     let override = bundle.flatMap { Preferences.appModes()[$0] }
     autoFixItem.title =
       override == nil
-      ? S.autoFix.s
+      ? SettingsModel.TypingMode.auto.title
       : Localized("แก้ผิดแป้นอัตโนมัติในแอปนี้", "Auto-fix wrong keyboard layout in this app").s
+    suggestItem.title = SettingsModel.TypingMode.suggest.title
+    suggestItem.isHidden = override != nil
+    suggestItem.state = settingsWindow.model.typingMode == .suggest ? .on : .off
     autoFixItem.state = Preferences.mode(in: bundle) == "Auto" ? .on : .off
     autoFixItem.isEnabled = bundle == input.activeBundle && Preferences.assistantEnabled(in: bundle)
+    suggestItem.isEnabled = autoFixItem.isEnabled
+  }
+
+  @objc private func toggleSuggest() {
+    guard menuTarget == NSWorkspace.shared.frontmostApplication,
+      menuTarget?.bundleIdentifier == input.activeBundle,
+      Preferences.assistantEnabled(in: input.activeBundle),
+      input.activeBundle.flatMap({ Preferences.appModes()[$0] }) == nil
+    else { return }
+    settingsWindow.model.toggleTypingMode(.suggest)
   }
 
   @objc private func toggleAutoFix() {
@@ -1078,13 +1103,15 @@ import notify
       Preferences.setAppMode(mode == .auto ? .manual : .auto, for: bundle)
       settingsWindow.model.refreshSystem()
     } else {
-      Preferences.setAutoMode(Preferences.mode != "Auto")
+      settingsWindow.model.toggleTypingMode(.auto)
+      return
     }
     settingsWindow.refreshAssistance()
     modeChanged()
   }
 
   private func modeChanged() {
+    labs.update()
     session.contextChanged()
     relabelMenu()
     input.refreshState()

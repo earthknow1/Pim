@@ -52,7 +52,7 @@ struct SettingsItem: Identifiable {
     case modelMode, manageModels, appleModelInfo
     case model(String)
     case lomasubModel
-    case login, language, permission, screenPermission, usage, smartFix, exceptions, glossary, tone
+    case login, language, permission, screenPermission, usage, exceptions, glossary, tone
     case translationTarget
     case voiceEnabled, voiceEngine, voiceModelName, voiceLanguage, voiceMicrophone, voiceAssets
     case voiceShortcuts
@@ -60,7 +60,7 @@ struct SettingsItem: Identifiable {
     case voiceShortcut(VoiceGesture)
     case shortcut(ShortcutAction)
     case tutorial, reset
-    case labsSuggestions, labsStatus, labsCounts, labsKeepsWords, labsFile
+    case labsStatus, labsWebEditors, labsCounts, labsKeepsWords, labsFile
   }
 
   let id: ID
@@ -119,7 +119,6 @@ struct SettingsItem: Identifiable {
     return failure.model.id
   }
   let labs: LabsRecord
-  @ObservationIgnored var onLabsChange: () -> Void = {}
   var onModeChange: () -> Void = {}
   var onEnable: () -> String = { "" }
   @ObservationIgnored var inputStatus: () -> (running: Bool, paused: Bool) = { (true, false) }
@@ -193,7 +192,6 @@ struct SettingsItem: Identifiable {
   private(set) var capsSetting = CapsLockSetting()
   var caps: Bool { capsSetting.enabled }
   private(set) var auto = Preferences.mode == "Auto"
-  private(set) var smartFix = Preferences.layoutSettings().smartFix
   private(set) var exceptions = Preferences.layoutSettings().exceptions.words
   private(set) var ai = Preferences.aiEnabled()
   var voice: VoicePreferences { libraryState.voice }
@@ -547,7 +545,6 @@ struct SettingsItem: Identifiable {
   func clearReveal() { reveal = nil }
 
   func refreshAssistance() {
-    smartFix = Preferences.layoutSettings().smartFix
     exceptions = Preferences.layoutSettings().exceptions.words
     tone = Preferences.aiOptions().tone
     translationTarget = Preferences.translationTarget()
@@ -575,16 +572,27 @@ struct SettingsItem: Identifiable {
     onChange()
   }
 
-  func setAuto(_ enabled: Bool) {
-    Preferences.setAutoMode(enabled)
-    auto = enabled
-    onModeChange()
+  enum TypingMode: CaseIterable {
+    case auto, suggest
+
+    @MainActor var title: String {
+      switch self {
+      case .auto: Localized("แก้อัตโนมัติ", "Auto").s
+      case .suggest: Localized("แนะนำ", "Suggest").s
+      }
+    }
   }
 
-  func setSmartFix(_ enabled: Bool) {
-    smartFix = enabled
-    UserDefaults.standard.set(enabled, forKey: "smartFix")
-    onChange()
+  var typingMode: TypingMode? {
+    auto ? .auto : labs.isOn ? .suggest : nil
+  }
+
+  func toggleTypingMode(_ choice: TypingMode) {
+    let next = typingMode == choice ? nil : choice
+    auto = next == .auto
+    Preferences.setAutoMode(auto)
+    labs.setOn(next == .suggest)
+    onModeChange()
   }
 
   func newException(_ value: String) -> String? {
@@ -787,6 +795,7 @@ struct SettingsItem: Identifiable {
   func setMode(_ mode: AppMode, for bundle: String) {
     Preferences.setAppMode(mode, for: bundle)
     readAppSettings()
+    onModeChange()
     onChange()
   }
 
@@ -929,10 +938,11 @@ struct SettingsItem: Identifiable {
     case .general:
       let essentials: [SettingsItem] = [
         .init(
-          id: .auto, title: S.autoFix.s, detail: S.autoFixSummary.s,
+          id: .auto, title: Localized("เมื่อพิมพ์ผิดแป้น", "Wrong keyboard layout").s,
+          detail: S.autoFixSummary.s,
           help: S.autoFixDetail.s,
           keywords: [
-            "Manual", "Auto", "Auto-correct", S.autoFix.en, S.autoFix.th,
+            "Manual", "Auto", "Suggest", "แนะนำ", "Labs", "Auto-correct", S.autoFix.en, S.autoFix.th,
             "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ",
           ]),
         .init(
@@ -998,16 +1008,6 @@ struct SettingsItem: Identifiable {
         (
           Localized("กฎการพิมพ์", "Typing rules").s,
           [
-            .init(
-              id: .smartFix, title: "Smart Fix",
-              detail: Localized(
-                "แก้เฉพาะคำที่ผิดแป้นในข้อความที่เลือก เช่น API l;ylfu → API สวัสดี",
-                "Fix only wrong-layout words in a selection, like API l;ylfu → API สวัสดี."
-              ).s,
-              help: Localized(
-                "ใช้ได้ในช่องที่ Pim ตรวจได้ว่าแก้ข้อความสำเร็จหรือไม่",
-                "Available in fields where Pim can verify the change."
-              ).s, keywords: ["langslip", "เลือกข้อความ"]),
             .init(
               id: .exceptions, title: S.exceptions.s,
               keywords: [S.exceptions.th, S.exceptions.en, "Auto", "Smart Fix", "df", "CLI"]),
@@ -1425,7 +1425,6 @@ extension SettingsItem.ID {
     case .shortcuts: ("row.shortcuts", "keyboard")
     case .apps: ("row.apps", "macwindow")
     case .usage: ("row.usage", "chart.bar")
-    case .smartFix: ("row.smartFix", "text.badge.checkmark")
     case .exceptions: ("row.exceptions", "text.book.closed")
     case .login: ("row.login", "power")
     case .language: ("row.language", "globe")
@@ -1446,8 +1445,8 @@ extension SettingsItem.ID {
     case .voiceShortcut(.twice): ("row.voice.twice", "mic")
     case .voiceShortcut(.single): ("row.voice.single", "waveform")
     case .reset: ("row.reset", "arrow.counterclockwise")
-    case .labsSuggestions: ("row.labs.suggestions", "flask")
     case .labsStatus: ("row.labs.status", "dot.radiowaves.left.and.right")
+    case .labsWebEditors: ("row.labs.webEditors", "globe")
     case .labsCounts: ("row.labs.counts", "chart.bar")
     case .labsKeepsWords: ("row.labs.keepsWords", "square.and.pencil")
     case .labsFile: ("row.labs.file", "doc.text")

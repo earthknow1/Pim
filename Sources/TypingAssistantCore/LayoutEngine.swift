@@ -58,7 +58,7 @@ public struct LayoutAnswer: Equatable, Sendable {
   public let activeSentence: NSRange?
 }
 
-/// The Auto and Suggest engine. Nothing in Pim calls it yet.
+/// The Auto and Suggest engine used by the active typing session.
 ///
 /// Each instance holds the whole model, and one is enough: another app or field in the question
 /// starts a new history by itself. It remembers earlier questions, so ask in the order of typing.
