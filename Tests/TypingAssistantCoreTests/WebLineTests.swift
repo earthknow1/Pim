@@ -1495,6 +1495,8 @@ func dictationStartsOnlyWhereItCanCorrectItself(before: [String], line: Int, sta
     controller.start(VoicePreferences(enabled: true, engine: .apple))
     #expect(
       !controller.isActive && failures == [line < before.count - 1 ? .lineBelow : .lineUnclear])
+    // The app adds general advice only where the field gave no reason.
+    #expect(controller.startFailure == failures.last)
     #expect(page.lines == before)
     return
   }

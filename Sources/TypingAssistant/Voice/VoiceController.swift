@@ -18,6 +18,8 @@ struct VoiceStatus: Equatable, Sendable {
   private var isListening = false
   private var request: (id: UUID, engine: VoiceEngine)?
   private var deadline: Task<Void, Never>?
+  /// Why the field let no dictation start at the last attempt. The reason has been shown by then.
+  private(set) var startFailure: VoiceSpeechError?
   var isActive: Bool { request != nil }
   var preview: TextSnapshot? { session.preview }
   var canUndo: Bool { session.canUndo }
@@ -67,11 +69,15 @@ struct VoiceStatus: Equatable, Sendable {
 
   func start(_ preferences: VoicePreferences, stopOnSilence: Bool = true) {
     guard !isActive else { return }
+    startFailure = nil
     guard preferences.enabled,
       let id = session.begin(engine: preferences.engine)
     else {
       report(nil)
-      if preferences.enabled, let error = session.failure { failure(error) }
+      if preferences.enabled, let error = session.failure {
+        startFailure = error
+        failure(error)
+      }
       return
     }
     request = (id, preferences.engine)
