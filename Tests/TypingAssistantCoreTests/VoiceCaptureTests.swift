@@ -697,3 +697,78 @@ func voiceCaptureRechecksCancellationAfterPreparation(cancel: Bool) async {
   #expect(await voice.undo())
   #expect(field.view.string == beforeRestart)
 }
+
+/// Words can wait for a page that does not answer. A key or a click that leaves them no place says
+/// so, and Escape is a wish.
+@Test(
+  arguments: ["letter", "right", "click", "escape", "return"],
+  ["speaking", "silence", "stopped"])
+@MainActor func voiceNamesTheWordsThatAKeyDrops(input: String, phase: String) async throws {
+  let keyboard = VoiceKeyboard()
+  let page = ChromePage(textBox: "keep ")
+  page.isForDictation = true
+  page.placeCaret(0)
+  let source = VoiceSpeechSession.Audio.makeStream()
+  var callbacks: [@MainActor (VoiceSpeechEvent) -> Void] = []
+  let decoder = SyntheticDecoder()
+  let speech = VoiceSpeechSession(
+    capture: { _ in source },
+    startDecoder: { send in
+      callbacks.append(send)
+      return decoder
+    })
+  var notices: [VoiceSpeechError] = []
+  let voice = VoiceController(
+    field: page, speech: speech, latestEdit: { keyboard.input.voiceEditTime },
+    mayWrite: { keyboard.input.voiceIsActive }, record: { _ in },
+    statusChanged: { if $0 == nil { keyboard.input.resetVoice() } },
+    failure: { notices.append($0) })
+  defer { voice.interrupt() }
+  keyboard.input.onVoice = { [weak voice] in
+    voice?.handle($0, preferences: VoicePreferences(enabled: true))
+  }
+  keyboard.tapFn()
+  keyboard.tapFn()
+  source.continuation.yield([0.1])
+  try await waitForVoice { !callbacks.isEmpty }
+  callbacks[0](.partial("word"))
+  try await waitForVoice { voice.preview?.text == "word" }
+  switch phase {
+  case "silence": source.continuation.yield(Array(repeating: 0, count: 30 * 16_000))
+  case "stopped": keyboard.tapFn()
+  default: break
+  }
+  if phase != "speaking" { try await waitForVoice { decoder.didFinish } }
+
+  page.silence = (.inCheck, .milliseconds(300))
+  callbacks[0](phase == "speaking" ? .partial("words that wait") : .final("words that wait"))
+  try await waitForVoice { page.isSilent }
+  if input == "click" {
+    keyboard.mouse(.leftMouseDown)
+    keyboard.mouse(.leftMouseUp)
+  } else {
+    let key: CGKeyCode = ["letter": 7, "right": 124, "escape": 53, "return": 36][input]!
+    keyboard.send(.keyDown, key)
+    keyboard.send(.keyUp, key)
+  }
+  if input == "letter" { page.type("x") }
+  if input == "right" || input == "click" { page.placeCaret(0, 2) }
+  await keyboard.drain()
+  let goesOn = phase == "speaking" && (input == "right" || input == "click")
+  try await waitForVoice { goesOn ? !notices.isEmpty : !voice.isActive }
+  #expect(voice.isActive == goesOn)
+  #expect(
+    notices == (input == "escape" ? [] : [goesOn ? .wordsLeftOut : .fieldStoppedAnswering]))
+  #expect(page.lines == [input == "letter" ? "keep wordx" : "keep word"])
+
+  // What was dropped comes back neither with the next words nor as a second notice.
+  guard goesOn else { return }
+  source.continuation.yield(Array(repeating: 0.2, count: 3200))
+  try await waitForVoice { callbacks.count == 2 && !page.isSilent }
+  callbacks[1](.partial("new "))
+  try await waitForVoice { page.lines == ["kenew ep word"] }
+  keyboard.tapFn()
+  callbacks[1](.final("new "))
+  try await waitForVoice { !voice.isActive }
+  #expect(notices == [.wordsLeftOut])
+}

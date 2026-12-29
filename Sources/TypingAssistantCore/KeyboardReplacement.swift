@@ -15,11 +15,14 @@ import AppKit
   static func replace(
     _ snapshot: TextSnapshot, with text: String, caret: CaretTarget = .endOfResult,
     field: any TextAccess, evidence: ReplacementEvidence = .init(), forDictation: Bool = false,
+    textStart: (any SelectableMarkers)? = nil, markerOnly: Bool = false,
     modifiers: @MainActor () -> CGEventFlags = {
       CGEventSource.flagsState(.combinedSessionState)
     },
     eventSource: @MainActor () -> CGEventSource? = { CGEventSource(stateID: .privateState) },
     checkKeyboard: @MainActor () -> Bool = { true },
+    keyboardStays: @MainActor () -> Bool = { true },
+    firstSelectionRead: (@MainActor () -> TextContext?)? = nil,
     mayBegin: @MainActor (NSRange) -> Bool = { _ in true }, post: @MainActor (CGEvent) -> Bool
   ) async -> WriteResult {
     let isAnswer =
@@ -83,18 +86,29 @@ import AppKit
       : nil
     var replacement = TextReplacement(snapshot, with: text)
     var temporary: TemporarySelection?
+    func maySelect() -> Bool {
+      !Task.isCancelled
+        && evidence.permitsPreparation(
+          forDictation: forDictation, mayBegin: { mayBegin(originalSelection) })
+    }
     func abort() async -> WriteResult {
       if let temporary {
+        func mayRestore() -> Bool {
+          guard case .missedAXReply = temporary else { return true }
+          return keyboardStays() && maySelect() && tracker?.mayRestore != false
+            && snapshot.layoutWrite?.canContinue != false
+        }
         await temporary.restore(
           original: snapshot, target: replacement.source, length: length, evidence: evidence,
           context: { field.context },
           read: { range, selected in
             field.read(range, in: origin) { current in
               if current == snapshot.context { return false }
-              return evidence.confirm(current == selected)
+              return evidence.confirm(current == selected && mayRestore())
             }
           },
           characterCount: { field.characterCount(in: origin) },
+          mayRecover: mayRestore,
           select: { destination, selected in
             var interrupted = false
             let changed: @MainActor (TextContext?) -> Void = { current in
@@ -102,7 +116,10 @@ import AppKit
               _ = evidence.confirm(current == snapshot.context)
             }
             tracker?.step = .select(destination)
-            if field.select(destination, from: selected, onMismatch: changed) { return true }
+            if field.select(destination, from: selected, maySelect: mayRestore, onMismatch: changed)
+            {
+              return true
+            }
             // An editor without AX selection support can still collapse Shift+Left
             // back to its anchor. Never send another selection or content key here.
             guard !interrupted, case .arrows = temporary, modifiers().intersection(held).isEmpty
@@ -133,29 +150,56 @@ import AppKit
     // Some editors report an exact AX Selection but skip a leading mark when typing over it.
     if snapshot.startsAtLeadingMark, !alignToLeadingCluster() { return .sourceChanged }
     let target = replacement.source
+    // A word with a marker at its start needs no other way to find it, also at zero.
+    let markers =
+      !markerOnly && target.range.location == 0 && target.range.length > 0 ? textStart : nil
     guard evidence.confirm(field.matches(target)), !Task.isCancelled else { return .notStarted }
     if target.context.selection != target.range {
-      func maySelect() -> Bool {
-        !Task.isCancelled
-          && evidence.permitsPreparation(
-            forDictation: forDictation, mayBegin: { mayBegin(originalSelection) })
-      }
       guard maySelect(), evidence.mayWrite(ifKeyboardStays: checkKeyboard()) else {
         return .notStarted
       }
       let mayExpand = caret != .endOfResult || originalSelection == target.range.endCaret
       tracker?.step = .select(target.range, mayExpand: mayExpand)
-      let accepted = field.select(
-        target.range, from: target.context,
-        maySelect: { maySelect() && (!snapshot.isAutoCorrection || mayBegin(originalSelection)) },
-        onMismatch: { _ in _ = evidence.confirm(false) })
+      func ready() -> Bool {
+        maySelect() && (!snapshot.isAutoCorrection || mayBegin(originalSelection))
+      }
+      let accepted: Bool
+      if let markers {
+        guard originalSelection == target.range.endCaret else { return .refused(.caretElsewhere) }
+        // Never fall back to index zero or arrows if the marker setter is missing.
+        guard
+          WebLine.selectFromTextStart(
+            target.range, in: markers,
+            isCurrent: {
+              ready() && evidence.mayWrite(ifKeyboardStays: checkKeyboard())
+                && evidence.confirm(field.context == target.context) && evidence.mayPrepare
+            })
+        else { return evidence.mayPrepare ? .refused(.lineUnclear) : .notStarted }
+        accepted = true
+      } else {
+        accepted = field.select(
+          target.range, from: target.context, maySelect: ready,
+          onMismatch: { _ in _ = evidence.confirm(false) })
+      }
       if accepted {
         temporary = .pendingAX
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(100))
         var delay = ReadbackDelay()
+        var firstRead = true
         while true {
           guard !Task.isCancelled else { return await abort() }
-          let observed = field.context
+          let observed =
+            if firstRead, let firstSelectionRead {
+              firstSelectionRead()
+            } else {
+              field.context
+            }
+          if observed == nil {
+            temporary = .missedAXReply
+            evidence.missedSelection = true
+            return await abort()
+          }
+          firstRead = false
           guard evidence.confirm(observed?.origin == origin), let observed else {
             return .notStarted
           }
@@ -168,15 +212,33 @@ import AppKit
                 read: { range in
                   field.read(range, in: origin) { evidence.confirm($0 == observed) }
                 })
-            else { return await abort() }
+            else {
+              // A marker can land one letter off. The caret has to go back, or the next letter that
+              // is typed replaces the rest of the word.
+              guard markerOnly, evidence.mayPrepare,
+                NSMaxRange(observed.selection) == NSMaxRange(target.range)
+              else { return await abort() }
+              tracker?.step = .select(originalSelection)
+              _ = field.select(
+                originalSelection, from: observed, maySelect: maySelect,
+                onMismatch: { _ in _ = evidence.confirm(false) })
+              return .refused(.lineBelow)
+            }
             replacement.updateSource(in: observed, preserving: prefix)
             break
           }
-          guard ContinuousClock.now < deadline else { return await abort() }
+          guard ContinuousClock.now < deadline else {
+            let result = await abort()
+            if markerOnly { return evidence.mayPrepare ? .refused(.lineBelow) : result }
+            return markers == nil ? result : .refused(.lineUnclear)
+          }
           do { try await delay.wait(until: deadline) } catch { return await abort() }
         }
       } else if !evidence.mayPrepare || forDictation {
         return .notStarted
+      } else if markerOnly {
+        // Never fall back to arrows, which cross into the next line at a shared index.
+        return .refused(.lineBelow)
       } else if caret != .endOfResult {
         // Undo may have to walk back from a later caret when the field refuses an AX Selection.
         guard
@@ -247,7 +309,23 @@ import AppKit
       guard step == .posted, !Task.isCancelled else { return await abort() }
     }
     let selected = TextContext(origin: origin, selection: write.range)
-    guard evidence.confirm(field.context == selected) else { return .notStarted }
+    guard evidence.confirmSelection(field.context, expecting: selected) else {
+      return .notStarted
+    }
+    guard await field.keepsLine(selected) else {
+      _ = await abort()
+      return .refused(.lineBelow)
+    }
+    if let markers, !WebLine.startsInText(write.range, in: markers) {
+      _ = await abort()
+      return .refused(.lineUnclear)
+    }
+    // startsInText just proved both endpoints belong to one text run. Other temporary
+    // selections still need the picture check, including a word selected by markers.
+    if markers == nil, temporary != nil, let textStart, WebLine.startsWithoutText(in: textStart) {
+      _ = await abort()
+      return .refused(.lineUnclear)
+    }
     // Voice can revoke a revision during the source checks. A tracked command must first
     // prove that the temporary selection, including any expanded cluster, is still its own.
     let allowed = !Task.isCancelled && (tracker != nil || mayBegin(selected.selection))
@@ -256,8 +334,8 @@ import AppKit
     let sourceText = field.read(write.range, in: origin) { evidence.confirm($0 == selected) }
     guard let sourceText else { return await abort() }
     guard
-      evidence.confirm(
-        matchesSourceText(sourceText, expected: write.text) && field.context == selected)
+      evidence.confirm(matchesSourceText(sourceText, expected: write.text)),
+      evidence.confirmSelection(field.context, expecting: selected)
     else { return .notStarted }
     tracker?.verifiedSource(selected)
     guard !Task.isCancelled, tracker == nil || (evidence.mayPrepare && mayBegin(selected.selection))
@@ -300,10 +378,14 @@ import AppKit
         !evidence.submitted
           || ((!forDictation || mayBegin(expected.selection)) && field.context == expected)
       else { return evidence.submitted ? .unverified : await abort() }
+      // The page can move the caret to the next line at the same index.
+      if evidence.submitted, await !field.keepsLine(expected) { return .unverified }
       let range = NSRange(location: offset, length: chunk.utf16.count)
       tracker?.step = .write(range)
       let step = key(
-        0, text: chunk, source: source, field: field, from: expected, maySubmit: maySubmit,
+        0, text: chunk, source: source, field: field, from: expected,
+        onMismatch: { _ = evidence.confirmSelection($0, expecting: expected) },
+        maySubmit: maySubmit,
         onDown: { layout?.submit(range, replacing: expected.selection) }, post: post)
       // A dispatch interruption on key-up cannot undo the accepted down.
       if step == .downOnly { return .unverified }
@@ -319,6 +401,7 @@ import AppKit
           expectedCharacterCount: finalCount.map { $0 - remaining }, source: snapshot,
           placeholder: placeholder)
       else { return .unverified }
+      if markerOnly, await !field.keepsLine(verified.snapshot.context) { return .unverified }
       placeholder = nil
       expectedCount = verified.count
       finalCount = verified.count.map { $0 + remaining }

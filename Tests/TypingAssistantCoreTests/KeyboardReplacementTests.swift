@@ -59,6 +59,75 @@ func keyboardCountTimeoutLeavesInsertionPointIntact(rejectsSelect: Bool) async t
   #expect(began == false)
 }
 
+/// A slow page can take a key after the last look, while its browser still answers with the old
+/// text. That key has to find the word selected, or the fix lands beside the word.
+@Test @MainActor func aLateKeyStillReplacesTheSelectedWord() async {
+  let (field, commands) = commandFixture("I said wmp")
+  var late: [String] = []
+  field.keyboardEvents = { event in
+    if event.type == .keyDown { late.append(NSEvent(cgEvent: event)?.characters ?? "") }
+    return true
+  }
+  #expect(await commands.perform(.layout, settings: .init()) == .selectionLeft)
+  #expect(late.count == 1 && field.view.string == "I said wmp")
+  for text in late { field.insert(text) }
+  #expect(field.view.string == "I said ไทย")
+  field.keyboardEvents = nil
+}
+
+/// Both writers warn while the word is still selected, and an uncertain write starts no other one.
+@Test(arguments: [true, false], ["ignored", "other text", "collapsed", "silent"])
+@MainActor func anUnansweredSubmissionWarnsAboutTheSelectedWord(keys: Bool, reply: String) async {
+  let (field, commands) = commandFixture("I said wmp")
+  var writes = 0
+  func submit() {
+    writes += 1
+    switch reply {
+    case "other text":
+      field.view.string = "I said abc"
+      field.view.setSelectedRange(NSRange(location: 7, length: 3))
+    case "collapsed": field.view.setSelectedRange(NSRange(location: 10, length: 0))
+    case "silent": field.exposesContext = false
+    default: break
+    }
+  }
+  if !keys {
+    field.usesSelectedText = true
+    field.axWrite = { _, _ in submit() }
+  }
+  field.keyboardEvents = { event in
+    if event.type == .keyDown { submit() }
+    return true
+  }
+  let isSelected = reply == "ignored" || reply == "other text"
+  let status = await commands.perform(.layout, settings: .init())
+  #expect(status == (isSelected ? .selectionLeft : .unverified))
+  #expect(writes == 1 && !commands.hasUndo)
+  #expect(field.view.selectedRange().length == (reply == "collapsed" ? 0 : 3))
+  field.axWrite = nil
+  field.keyboardEvents = nil
+}
+
+/// A posted Undo can be slow or ignored. The user needs a selection warning, and only the user's
+/// own Right arrow may collapse the selection before the next letter.
+@Test @MainActor func anIgnoredKeyboardUndoWarnsBeforeTheNextLetter() async throws {
+  let (field, commands) = commandFixture("I said wmp")
+  field.useKeyboardTransport()
+  try #require(await commands.perform(.layout, settings: .init()) == .replaced)
+  try #require(field.view.string == "I said ไทย")
+  var downs = 0
+  field.keyboardEvents = { event in
+    if event.type == .keyDown { downs += 1 }
+    return true
+  }
+  #expect(await commands.undo() == .selectionLeft)
+  #expect(!commands.hasUndo && downs == 1)
+  #expect(field.view.selectedRange() == NSRange(location: 7, length: 3))
+  field.view.moveRight(nil)
+  field.insert("x")
+  #expect(field.view.string == "I said ไทยx")
+}
+
 @Test @MainActor func keyboardFinalReadFailureRestoresOwnedTemporarySelection() async throws {
   let field = TestField("wmp wmp")
   let original = try #require(field.context)

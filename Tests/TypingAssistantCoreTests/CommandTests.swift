@@ -1595,6 +1595,12 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   var onKeyboardQuestion: () -> Void = {}
   var afterKeyboardQuestion: () -> Void = {}
   var isTerminal = false
+  /// A web editor in which a write could join two lines.
+  var hidesLineEnds = false
+  var lineRefusal = CommandStatus.lineBelow
+  func refusal(toPasteOver context: TextContext) -> CommandStatus? {
+    hidesLineEnds ? lineRefusal : nil
+  }
   var exposesContext = true
   var canReadRange = true
   var rejectReadAcross: Int?
@@ -1741,6 +1747,7 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
   ) async -> WriteResult {
     let text = text.string
     guard evidence.confirm(matches(snapshot)) else { return .notStarted }
+    guard !hidesLineEnds else { return .refused(lineRefusal) }
     isWriting = true
     defer { isWriting = false }
     willReplace()
@@ -1752,7 +1759,12 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
         forDictation: forDictation, modifiers: keyboardModifiers,
         eventSource: {
           CGEventSource(stateID: .privateState) ?? CGEventSource(stateID: .combinedSessionState)
-        }, checkKeyboard: keyboardStays, mayBegin: mayBegin,
+        }, checkKeyboard: keyboardStays,
+        keyboardStays: {
+          self.origin == snapshot.context.origin && !self.protected && !self.keyboardIsElsewhere
+            && self.lastKeyboardAnswer
+        },
+        mayBegin: mayBegin,
         post: {
           self.canDispatch(evidence)
             && KeyboardReplacement.mayPost(
@@ -3001,7 +3013,9 @@ func autoDiscardsUndoAfterAnUnverifiedWrite(interrupted: Bool) async throws {
   }
   let status = await commands.acceptDetection()
   field.keyboardEvents = nil
-  #expect(status == (interrupted ? .stale : .unverified))
+  // The app took the key and showed nothing, so the word that Pim selected is still selected.
+  #expect(status == (interrupted ? .stale : .selectionLeft))
+  #expect(field.view.selectedRange().length > 0)
   #expect(!commands.hasUndo)
   #expect(field.keyboardID == KeyboardLayout.english.rawValue)
 }
@@ -3506,7 +3520,8 @@ func autoRejectsInterruptionDuringTheFinalRangeCheck(change: String) async throw
     #expect(field.keyboardID == KeyboardLayout.thai.rawValue)
     #expect(await commands.undo() == .undone)
   } else {
-    #expect(status == .stale)
+    // A word that comes back selected would be replaced by the next letter.
+    #expect(status == (change == "rebound" ? .selectionLeft : .stale))
     #expect(writes == 0)
     if change != "rebound" { #expect(field.view.selectedRange() == moved) }
     #expect(!commands.hasUndo)
@@ -3650,7 +3665,7 @@ func autoClearsEditedResultUndoStatusAfterWrite(expire: Bool) async throws {
     commands.expireUndo()
   } else {
     field.keyboardEvents = { $0.type == .keyDown }
-    #expect(await commands.acceptDetection() == .unverified)
+    #expect(await commands.acceptDetection() == .selectionLeft)
     field.keyboardEvents = nil
   }
   #expect(await commands.undo() == .noUndo)

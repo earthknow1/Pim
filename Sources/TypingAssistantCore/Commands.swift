@@ -84,6 +84,21 @@ public enum CommandStatus: String, Error, Sendable {
   case keyboardElsewhere
   /// A terminal does not remove a Thai letter with marks the way Pim counts it.
   case terminalMarks
+  /// A web editor hides where its lines end. A write there could join two of them, or put the
+  /// Insertion point in the next one.
+  case lineBelow
+  /// The same field, and nothing was found below. A picture in the line can look like this.
+  case lineUnclear
+  /// The same field, but the text or the result has several lines.
+  case singleLineOnly
+  /// The same field, and the Insertion point is not behind the text.
+  case caretElsewhere
+  /// The same field, with a picture or a mention between the text and the Insertion point.
+  case objectInTheWay
+  /// The same field, and it did not answer in time.
+  case noFieldAnswer
+  /// The word that Pim selected can still be selected. The next key could replace it.
+  case selectionLeft
   /// The write was sent but the field never showed the result within the readback deadline.
   case unverified
   case noSmartFix
@@ -316,6 +331,8 @@ public enum WriteResult {
   case notStarted
   /// No text went out, but contradictory source evidence rules out any fallback.
   case sourceChanged
+  /// Nothing was sent, because a write here could join two lines. No other method may try.
+  case refused(CommandStatus)
 
   init(readback: TextSnapshot?) { self = readback.map(Self.written) ?? .unverified }
 }
@@ -339,10 +356,22 @@ public struct TextReadObserver {
   var isTerminal: Bool { get }
   /// Whether a panel of another app hides the field for now.
   var keyboardIsElsewhere: Bool { get }
+  /// Whether Pim asks nothing for a moment, because the app of the field did not answer. A read
+  /// that fails now says nothing about the text.
+  var isSilent: Bool { get }
   var keyboardID: String { get }
   /// Let an active write validate the context already queried by the adapter.
   func read(_ range: NSRange, in origin: UUID, checking: (TextContext?) -> Bool) -> String?
   func holds(_ snapshot: TextSnapshot) -> Bool
+  /// Why no write can keep the lines around this text apart, or nil. Reads no text.
+  func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus?
+  /// The same where the new text is known. It can prove more, so it refuses less.
+  func refusal(toReplace snapshot: TextSnapshot, with text: String) -> CommandStatus?
+  /// The same for a Paste over what is selected now.
+  func refusal(toPasteOver context: TextContext) -> CommandStatus?
+  /// Whether this selection or Insertion point is in its own line, where an index cannot tell.
+  /// Moves the ends of a selection there first.
+  func keepsLine(_ context: TextContext) async -> Bool
   func matches(_ snapshot: TextSnapshot) -> Bool
   func characterCount(in origin: UUID) -> Int?
   func characterCount(ifMatching expected: TextContext) -> Int?
@@ -533,6 +562,11 @@ enum ReplacementReadback {
 
 extension TextAccess {
   public var keyboardIsElsewhere: Bool { false }
+  public var isSilent: Bool { false }
+  public func refusal(toReplace snapshot: TextSnapshot) -> CommandStatus? { nil }
+  public func refusal(toReplace snapshot: TextSnapshot, with text: String) -> CommandStatus? { nil }
+  public func refusal(toPasteOver context: TextContext) -> CommandStatus? { nil }
+  public func keepsLine(_ context: TextContext) async -> Bool { true }
 
   public func replace(
     _ snapshot: TextSnapshot, with text: FieldText, caret: CaretTarget,
@@ -704,6 +738,26 @@ extension TextAccess {
 
   func matchesNativeParagraph(_ snapshot: TextSnapshot) -> Bool {
     snapshot.allowsParagraphStart(paragraphStart(in: snapshot.context.origin))
+  }
+
+  /// Whether a word that Pim selected can still be selected after a write that did not happen. It
+  /// asks the app once more, and only when the app missed the answer before.
+  func mayKeepSelection(of snapshot: TextSnapshot, evidence: ReplacementEvidence) -> Bool {
+    guard evidence.missedSelection, snapshot.context.selection.length == 0 else { return false }
+    // A missed answer can give the same field a new origin.
+    guard let selection = context?.selection else { return true }
+    return selection.length > 0 && NSMaxRange(selection) == NSMaxRange(snapshot.range)
+  }
+
+  /// Whether the word is still seen selected after a submission without a result. Pim only looks.
+  /// A slow page can take the key later, while its browser answers with the old text. Without the
+  /// selection that key would put the fix beside the word.
+  func stillSelects(_ snapshot: TextSnapshot) -> Bool {
+    guard snapshot.context.selection.length == 0, let current = context,
+      current.origin == snapshot.context.origin
+    else { return false }
+    return current.selection.length > 0
+      && NSMaxRange(current.selection) == NSMaxRange(snapshot.range)
   }
 
   /// An Undo record outlives Selection changes: the same Text origin still holds the result.
@@ -1315,6 +1369,7 @@ extension TextAccess {
   }
 
   public var hasCandidate: Bool { candidate != nil }
+  package var autoField: UUID? { candidate?.snapshot.context.origin }
   package var canRepeatLayout: Bool { undo?.restoring == false && undo?.repeatAction != nil }
   public var hasUndo: Bool { undo?.restoring == false && undo?.repeatAction != .redo }
   public var hasTypingRun: Bool { capture != nil }
@@ -1414,6 +1469,8 @@ extension TextAccess {
     }
     func unavailable() -> CommandStatus {
       guard current() else { return .stale }
+      // Copy and Paste would meet the same lines.
+      if let refusal = field.refusal(toPasteOver: context) { return refusal }
       onRefusal { _ in check(self.field.context) }
       return .unavailable
     }
@@ -1712,11 +1769,12 @@ extension TextAccess {
       return .stale
     }
     switch restored {
-    case .notStarted, .sourceChanged:
+    case .notStarted, .sourceChanged, .refused:
       if lifetime == undoLifetime {
         self.undo?.restoring = false
         if action == .redo && self.undo?.repeatAction == nil { self.undo = nil }
       }
+      if case .refused(let reason) = restored, isCurrent(token) { return reason }
       return isCurrent(token) && !evidence.isHeldBack ? .failed : .stale
     case .written, .unverified: break
     }
@@ -1725,7 +1783,9 @@ extension TextAccess {
     if undoLostToEdit?.lifetime == lifetime { undoLostToEdit = nil }
     guard isCurrent(token) else { return .stale }
     invalidate()
-    guard case .written(let after) = restored else { return .unverified }
+    guard case .written(let after) = restored else {
+      return field.stillSelects(source) ? .selectionLeft : .unverified
+    }
     if let action, !selection.moved || action == .redo {
       // A verified Redo still has a dedicated Undo when movement ended the repeat gesture.
       let inverse: RepeatAction = action == .undo ? .redo : .undo
@@ -1796,6 +1856,7 @@ extension TextAccess {
       mayBegin: authorized)
     let current = isCurrent(token)
     if case .sourceChanged = replacement { return .stale }
+    if case .refused(let reason) = replacement { return current ? reason : .stale }
     if case .notStarted = replacement {
       func stillCurrent(_ copied: String?) -> Bool {
         if let copied, snapshot.context.selection.length > 0,
@@ -1814,6 +1875,7 @@ extension TextAccess {
       guard authorized(snapshot.context.selection), stillCurrent(nil),
         recheck(snapshot, token: token, revision: revision)
       else { return .stale }
+      if let refusal = field.refusal(toPasteOver: snapshot.context) { return refusal }
       onRefusal(stillCurrent)
       return .failed
     }
@@ -1823,7 +1885,8 @@ extension TextAccess {
     else {
       // Even a cancelled readback supersedes the edit preceding a submitted write.
       if lifetime == undoLifetime { expireUndo() }
-      return current ? .unverified : .stale
+      guard current else { return .stale }
+      return field.stillSelects(source) ? .selectionLeft : .unverified
     }
     recordChange(
       before: snapshot.text, after: after, keyboard: originalKeyboard,
@@ -1846,12 +1909,18 @@ extension TextAccess {
         restoreSelection = nil
       }
     }
-    return await field.replace(source, with: text, caret: caret, evidence: evidence) { expected in
-      guard mayBegin(expected), !selection.moved else { return false }
+    let result = await field.replace(source, with: text, caret: caret, evidence: evidence) {
+      guard mayBegin($0), !selection.moved else { return false }
       if snapshot.isAutoCorrection { return true }
       selection.beginWrite(
         NSRange(location: snapshot.range.location, length: text.string.utf16.count), caret: caret)
       return true
+    }
+    switch result {
+    case .written, .unverified: return result
+    case .notStarted, .sourceChanged, .refused:
+      return field.mayKeepSelection(of: snapshot, evidence: evidence)
+        ? .refused(.selectionLeft) : result
     }
   }
 
