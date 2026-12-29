@@ -1389,8 +1389,10 @@ extension TextWorld {
     }
     let field = command.start?.field
     let isReadable = field?.habits.way.showsText == true
-    let isUnconfirmed =
-      command.status == .unverified || command.said.contains(CommandStatus.unverified.message)
+    // Both say that the write has no answer. One also says that the word is still selected.
+    let hasNoAnswer =
+      command.status == .unverified || (command.status == .selectionLeft && command.wrote)
+    let isUnconfirmed = hasNoAnswer || command.said.contains(CommandStatus.unverified.message)
     switch result {
     case .nothing:
       guard !unsure else { break }
@@ -1406,13 +1408,13 @@ extension TextWorld {
     case .whole(var change):
       change.madeAt = command.endedAt
       change.isRetype = command.retyped
-      if command.status == .unverified { change.verified = false }
+      if hasNoAnswer { change.verified = false }
       lastChange = change
       if command.status == .stale, command.wrote, !unsure, !change.undone {
         // Another app came forward or a key arrived after the write.
         known("a command calls itself cancelled after it has written", command)
-      } else if let status = command.status, !unsure,
-        ![.replaced, .undone, .unverified].contains(status), field?.habits.reply != .deniesAndWrites
+      } else if let status = command.status, !unsure, !hasNoAnswer,
+        ![.replaced, .undone].contains(status), field?.habits.reply != .deniesAndWrites
       {
         fault("H2", "\(command.name) says \(status) and the text has changed")
       }
@@ -1442,7 +1444,7 @@ extension TextWorld {
     if let field, field.selectedBy == .pim(command.number), field.selection.length > 0,
       !isFromUser(field.selection, in: field, for: command), !unsure, !command.interrupted
     {
-      if command.status == .unverified {
+      if hasNoAnswer {
         // A late write has to find the selection.
         known("a write without an answer", command)
       } else if !command.sawSelection {

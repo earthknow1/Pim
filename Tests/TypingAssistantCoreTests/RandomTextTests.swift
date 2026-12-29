@@ -332,13 +332,138 @@ extension TextScenario {
     case .keys: field.useKeyboardTransport()
     case .selectedText:
       field.axSetter = .init(
-        kind: .selectedText, isFront: { true },
+        kind: .selectedText, isFront: { [unowned field] in !field.keyboardIsElsewhere },
         write: { [unowned field] _, text in
           field.insert(text)
           return (.success, true)
         })
     }
     return (field, commands)
+  }
+
+  private enum AfterMiss: CaseIterable {
+    case sameField, differentField, otherSelection, editedWord, longerText, password, silent
+    case lengthChangedDuringRead, pendingKey, keyboardElsewhere, unavailableCount
+  }
+
+  @Test(arguments: Way.allCases, AfterMiss.allCases)
+  private func onlyAnOwnedSelectionIsRestoredAfterAMissedReply(way: Way, after: AfterMiss) async {
+    let (field, commands) = fixture("I said wmp", way)
+    let word = NSRange(location: 7, length: 3)
+    let caret = NSRange(location: 10, length: 0)
+    let other = NSRange(location: 2, length: 4)
+    var requests: [NSRange] = []
+    var keyPosts = 0
+    var interrupted = false
+    field.exposesCount = after != .unavailableCount
+    field.keyboardEvents = { _ in
+      keyPosts += 1
+      return false
+    }
+    field.setSelection = { [unowned field, unowned commands] range in
+      requests.append(range)
+      field.view.setSelectedRange(range)
+      guard range == word else { return }
+      field.exposesContext = false
+      field.afterContextRead = { [unowned field, unowned commands] in
+        field.afterContextRead = {}
+        field.exposesContext = after != .silent
+        switch after {
+        case .differentField: field.origin = UUID()
+        case .otherSelection: field.view.setSelectedRange(other)
+        case .editedWord, .longerText:
+          field.view.string = after == .editedWord ? "I said cat" : "I said wmp!"
+          field.view.setSelectedRange(word)
+        case .password: field.protected = true
+        case .lengthChangedDuringRead, .pendingKey, .keyboardElsewhere:
+          field.afterRead = { [unowned field, unowned commands] _ in
+            field.afterRead = nil
+            interrupted = true
+            if after == .pendingKey {
+              commands.pendingTypingUnits = { 1 }
+            } else if after == .keyboardElsewhere {
+              field.keyboardIsElsewhere = true
+            } else {
+              field.view.string = "I said wmp!"
+              field.view.setSelectedRange(word)
+            }
+          }
+        case .sameField, .silent, .unavailableCount: break
+        }
+      }
+    }
+    let status = await commands.perform(.layout, settings: .init())
+    #expect(status != .replaced && keyPosts == 0)
+    if after == .sameField || after == .otherSelection { #expect(status != .selectionLeft) }
+    if after == .silent { #expect(status == .selectionLeft) }
+    let expected =
+      switch after {
+      case .editedWord: "I said cat"
+      case .longerText, .lengthChangedDuringRead: "I said wmp!"
+      default: "I said wmp"
+      }
+    #expect(
+      interrupted == [.lengthChangedDuringRead, .pendingKey, .keyboardElsewhere].contains(after))
+    #expect(field.view.string == expected)
+    if after == .sameField {
+      #expect(requests == [word, caret])
+      #expect(field.view.selectedRange() == caret)
+      field.insert("x")
+      #expect(field.view.string == "I said wmpx")
+    } else {
+      #expect(requests == [word])
+      #expect(field.view.selectedRange() == (after == .otherSelection ? other : word))
+    }
+  }
+
+  /// The selection answer is good. The count or source text that follows it disappears.
+  @Test(arguments: Way.allCases, ["count", "text"])
+  private func losingAReadAfterSelectionWarnsBeforeTyping(way: Way, loss: String) async {
+    let (field, commands) = fixture("I said wmp", way)
+    let word = NSRange(location: 7, length: 3)
+    field.setSelection = { [unowned field] range in
+      field.view.setSelectedRange(range)
+      guard range == word else { return }
+      if loss == "text" { field.canReadRange = false } else { field.exposesCount = false }
+    }
+    #expect(await commands.perform(.layout, settings: .init()) == .selectionLeft)
+    #expect(field.view.string == "I said wmp" && field.view.selectedRange() == word)
+    field.setSelection = nil
+    field.exposesCount = true
+    field.canReadRange = true
+    field.view.setSelectedRange(word.endCaret)
+    field.insert("x")
+    #expect(field.view.string == "I said wmpx")
+  }
+
+  /// Both the selection and the source were reported. The very next context goes missing.
+  @Test(arguments: Way.allCases)
+  private func aMissingConfirmationAfterTheSourceReadStillWarns(way: Way) async {
+    let (field, commands) = fixture("I said wmp", way)
+    let word = NSRange(location: 7, length: 3)
+    field.afterRead = { [unowned field] range in
+      guard range == word, field.view.selectedRange() == word else { return }
+      field.afterRead = nil
+      field.exposesContext = false
+    }
+    #expect(await commands.perform(.layout, settings: .init()) == .selectionLeft)
+    #expect(field.view.string == "I said wmp" && field.view.selectedRange() == word)
+    #expect(!commands.hasUndo)
+  }
+
+  /// The old caret arrives first. The requested range appears just as the field stops answering.
+  @Test func theSecondSelectionReadCanAlsoGoMissing() async {
+    let (field, commands) = fixture("I said wmp", .keys)
+    let word = NSRange(location: 7, length: 3)
+    field.setSelection = { [unowned field] range in
+      field.afterContextRead = { [unowned field] in
+        field.afterContextRead = {}
+        field.view.setSelectedRange(range)
+        field.exposesContext = false
+      }
+    }
+    #expect(await commands.perform(.layout, settings: .init()) == .selectionLeft)
+    #expect(field.view.string == "I said wmp" && field.view.selectedRange() == word)
   }
 
   /// The app misses one answer right after Pim has selected the word. Pim changes nothing then, and
@@ -354,7 +479,8 @@ extension TextScenario {
     }
     field.afterContextRead = { [unowned field] in field.exposesContext = true }
     let status = await commands.perform(.layout, settings: .init())
-    #expect(status != .replaced)
+    // The word stays selected here, so at least the person has to hear about it.
+    #expect(status == .selectionLeft)
     #expect(field.view.string == "I said wmp")
     withKnownIssue("Pim takes a missed answer for another field and leaves the word selected") {
       #expect(field.view.selectedRange() == NSRange(location: 10, length: 0))

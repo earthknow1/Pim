@@ -158,6 +158,8 @@ import TypingAssistantCore
   /// Sixty seconds from the Replacement; typing, clicks and idle commands never restart it.
   private var undoExpiry: Timer?
   private var noticeRevision = 0
+  /// The last field in which Auto refused to edit and the reasons it has given there.
+  private var autoExplained: (field: UUID?, reasons: Set<CommandStatus>) = (nil, [])
   private var copyNoticeResultID: UUID?
   private var noticeKind = NoticeKind.problem
   private var noticeTask: Task<Void, Never>?
@@ -937,6 +939,16 @@ import TypingAssistantCore
     return reuse
   }
 
+  /// A new press or an uncertain write needs a fresh answer. Auto can hit the same
+  /// preflight or writer refusal at the end of every word in the same field.
+  private func shouldExplain(_ status: CommandStatus, autoField: UUID?) -> Bool {
+    guard let autoField, ![.replaced, .unverified, .selectionLeft].contains(status) else {
+      return true
+    }
+    if autoField != autoExplained.field { autoExplained = (autoField, []) }
+    return autoExplained.reasons.insert(status).inserted
+  }
+
   /// A nil action accepts the pending Auto detection.
   @discardableResult
   func handle(
@@ -1023,6 +1035,7 @@ import TypingAssistantCore
         return
       }
       let preflight = commands.layoutPreflight
+      let autoField = action == nil ? commands.autoField : nil
       let inspected = target(.init(action: action, drag: invocation.drag))
       let retypes = action == .layout && inspected?.retype == true
       let typed = retype?.typedText ?? ""
@@ -1037,10 +1050,13 @@ import TypingAssistantCore
       if let blocked = currentTarget.blocked, !retypes, !currentTarget.allowsClipboardFallback {
         trace.finish(blocked)
         count(action, currentTarget, blocked)
-        showNotice(blocked.message, anchor: anchor)
+        if shouldExplain(blocked, autoField: autoField) {
+          showNotice(blocked.message, anchor: anchor)
+        }
         return
       }
-      dismissNotice()
+      // Auto runs with every word, so it leaves a notice alone until it has something to show.
+      if action != nil { dismissNotice() }
       let noticeAtStart = noticeRevision
       let retypePID = retypes ? retype?.runPID : nil
       let (result, usedMethod): (CommandStatus, ReplacementMethod)
@@ -1097,11 +1113,13 @@ import TypingAssistantCore
       defer {
         emit(.refreshIndicator)
         if revision == layoutInputRevision { scheduleIdleExpiry() }
-        if result == .unverified {
+        if result == .unverified || result == .selectionLeft {
           // A queued command must not turn an uncertain edit into another write.
           cancelLayoutWaiters()
         }
       }
+      guard shouldExplain(result, autoField: autoField) else { return }
+      if action == nil, noticeRevision == noticeAtStart { dismissNotice() }
       // Another command may have shown a warning while the editor published this write.
       if isLayout, noticeRevision != noticeAtStart, noticeTask != nil { return }
       if result == .replaced || result == .undone {

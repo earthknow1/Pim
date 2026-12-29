@@ -610,6 +610,123 @@ import Testing
     #expect(refreshed.origin != original.origin)
   }
 
+  @Test func validSelectionReplyUsesTheConfirmedOriginAfterAWebNodeChange() throws {
+    let field = AccessibilityText()
+    let old = AXUIElementCreateApplication(999_961)
+    let active = focus(999_962, at: NSRange(location: 3, length: 3))
+    let original = try #require(FocusedElement.withInputBudget { field.context(after: active) })
+    let evidence = ReplacementEvidence()
+    let reply = field.firstSelectionContext(
+      after: active, in: old, origin: original.origin, evidence: evidence)
+    #expect(reply == original && evidence.mayPrepare)
+  }
+
+  @Test(arguments: [false, true])
+  func missingRangeOnTheFirstAXReadAllowsOnlyCaretCleanup(roleChanges: Bool) async throws {
+    let field = AccessibilityText()
+    let id: pid_t = 999_963
+    let element = AXUIElementCreateApplication(id)
+    let range = NSRange(location: 3, length: 3)
+    var selection = range.endCaret
+    var sameRole = true
+    var changedOnce = false
+    func current() -> TextContext? {
+      sameRole = !(roleChanges && !changedOnce && selection == range)
+      if !sameRole {
+        changedOnce = true
+        let changed = AccessibilityText.Field(
+          element: element, app: .current, role: kAXTextFieldRole, secure: false, enabled: true,
+          selection: selection)
+        return field.context(after: field.probe(changed))
+      }
+      return FocusedElement.withInputBudget { field.context(after: focus(id, at: selection)) }
+    }
+    let original = try #require(current())
+    var error = AXError.noValue
+    let missing = try #require(AXValueCreate(.axError, &error))
+    let reply = try #require(
+      AccessibilityText.field(
+        element, app: .current,
+        values: [kAXTextAreaRole as NSString, NSNull(), NSNumber(value: true), missing]))
+    let evidence = ReplacementEvidence()
+    var requests: [NSRange] = []
+    var reads = 0
+    let result = await AccessibilityText.replaceSelectedText(
+      TextSnapshot(context: original, range: range, text: "wmp"), with: "ไทย", caret: .endOfResult,
+      evidence: evidence, context: current,
+      firstSelectionRead: {
+        field.firstSelectionContext(
+          after: field.probe(reply), in: element, origin: original.origin, evidence: evidence)
+      },
+      sameSelectionTarget: { sameRole },
+      read: { requested, origin in
+        reads += 1
+        return requested == range && origin == original.origin ? "wmp" : nil
+      },
+      select: {
+        requests.append($0)
+        selection = $0
+        return true
+      }, characterCount: { 6 },
+      write: { _ in
+        Issue.record("A missed Selection reply must stop text submission")
+        return .failure
+      })
+    guard case .notStarted = result else {
+      Issue.record("The write must stop before submission")
+      return
+    }
+    #expect(!evidence.mayPrepare)
+    if roleChanges {
+      #expect(changedOnce && reads == 0 && requests == [range])
+      return
+    }
+    #expect(requests == [range, original.selection])
+    #expect(current() == original)
+
+    #expect(field.context(after: field.probe(reply)) == nil)
+    let refreshed = try #require(current())
+    #expect(refreshed.origin != original.origin)
+  }
+
+  @Test func missingSelectionDoesNotPreserveAnUnverifiedField() throws {
+    let id: pid_t = 999_964
+    let element = AXUIElementCreateApplication(id)
+    let other = AXUIElementCreateApplication(id + 1)
+    let field = AccessibilityText()
+    func current() -> TextContext? {
+      FocusedElement.withInputBudget { field.context(after: focus(id)) }
+    }
+    func reply(
+      _ target: AXUIElement, role: String = kAXTextAreaRole, subrole: AnyObject = NSNull(),
+      enabled: AnyObject = NSNumber(value: true), selection: AnyObject = NSNull()
+    ) -> AccessibilityText.Probe {
+      guard
+        let decoded = AccessibilityText.field(
+          target, app: .current, values: [role as NSString, subrole, enabled, selection])
+      else { return .none }
+      return field.probe(decoded)
+    }
+    for (probe, stale) in [
+      (reply(other), false), (reply(element, role: kAXTextFieldRole), false),
+      (reply(element, subrole: kAXSecureTextFieldSubrole as NSString), false),
+      (reply(element, enabled: NSNumber(value: false)), false),
+      (reply(element, enabled: NSNull()), false),
+      (reply(element, selection: "malformed" as NSString), false),
+      (.none, false), (reply(element), true),
+    ] {
+      let original = try #require(current())
+      let evidence = ReplacementEvidence()
+      let expected = stale ? UUID() : original.origin
+      #expect(
+        field.firstSelectionContext(
+          after: probe, in: element, origin: expected, evidence: evidence) == nil)
+      #expect(!evidence.mayPrepare)
+      let refreshed = try #require(current())
+      #expect(refreshed.origin != original.origin)
+    }
+  }
+
   /// A field of this process, told apart by its element alone.
   private func focus(
     _ element: pid_t, at selection: NSRange = NSRange(location: 6, length: 0)
@@ -666,7 +783,7 @@ import Testing
     #expect(field.support(after: focus(811_007)) == .unconfirmed)
 
     // Where nothing was sent, the last write is still the unconfirmed one.
-    for refused in [WriteResult.notStarted, .sourceChanged] {
+    for refused in [WriteResult.notStarted, .sourceChanged, .refused(.lineBelow)] {
       try await write(refused, to: 811_005, in: field)
       try await write(refused, to: 811_006, in: field)
       #expect(field.support(after: focus(811_005)) == .unconfirmed)
@@ -1217,6 +1334,8 @@ func aPanelDuringTheLastReadStopsTheWrite(rangeWriter: Bool, closes: Bool) async
   #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: true))
   #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, behindPanel: true))
   #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, behindPanel: false))
+  #expect(!AccessibilityText.shouldForgetFocus(sameUnprotectedApp: true, isSilent: true))
+  #expect(AccessibilityText.shouldForgetFocus(sameUnprotectedApp: false, isSilent: true))
 }
 
 /// macOS can be slow to name the focused app. A letter typed meanwhile would replace the source.
