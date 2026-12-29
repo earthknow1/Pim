@@ -61,6 +61,8 @@ import Testing
   private(set) var indexedSelections: [NSRange] = []
   private(set) var markerSelections = 0
   var markerSetter = MarkerSetter.works
+  /// What the page does when the caret has to go back. Nil for the same as with a word.
+  var caretSetter: MarkerSetter?
   var refusesKeys = false
   /// The page moves the caret to the start of the next line after the first typed piece.
   var movesCaretToNextLine = false
@@ -350,6 +352,7 @@ import Testing
 
   func select(from start: Spot, to end: Spot) -> Bool {
     markerSelections += 1
+    let markerSetter = start == end ? caretSetter ?? markerSetter : markerSetter
     guard markerSetter != .refuses else { return false }
     if markerSetter == .works { (self.start, self.end) = (start, end) }
     if markerSetter == .selectsPicture { (self.start, self.end) = (Spot(), end) }
@@ -992,6 +995,22 @@ func aMiddleWordNeedsTheMarkerSelectionToTakeEffect(setter: ChromePage.MarkerSet
   }
   #expect(page.lines == before && page.textBeforeCaret == "I said " + raw)
   #expect(page.selectedMarkers?.end.paragraph == 1 && page.context?.selection.length == 0)
+}
+
+/// One letter off, and then the caret does not come back. The next letter would replace the rest of
+/// the word, so the answer has to be the warning and not only a refusal.
+@Test(arguments: [ChromePage.MarkerSetter.works, .refuses, .doesNothing]) @MainActor
+func lettersThatStaySelectedAreNamed(caretSetter: ChromePage.MarkerSetter) async {
+  let page = ChromePage([["first"], ["I said " + raw], ["last"]])
+  page.placeCaret(1)
+  page.reportsMarkerSetter = true
+  page.markerSetter = .startsLate
+  page.caretSetter = caretSetter
+  let found = await fix(page)
+  let isBack = caretSetter == .works
+  #expect(found.status == (isBack ? .lineBelow : .selectionLeft) && found.undo == .noUndo)
+  #expect(page.context?.selection.length == (isBack ? 0 : raw.count - 1))
+  #expect(page.lines == ["first", "I said " + raw, "last"])
 }
 
 @Test @MainActor func aSharedIndexInTheNextParagraphIsNotASuccessfulFix() async {

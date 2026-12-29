@@ -222,6 +222,16 @@ import AppKit
               _ = field.select(
                 originalSelection, from: observed, maySelect: maySelect,
                 onMismatch: { _ in _ = evidence.confirm(false) })
+              // The page can refuse this too, or say yes and leave the letters selected. Only the
+              // caret itself proves that it is back.
+              let end = ContinuousClock.now.advanced(by: .milliseconds(100))
+              var delay = ReadbackDelay()
+              while field.context != target.context {
+                guard ContinuousClock.now < end, (try? await delay.wait(until: end)) != nil else {
+                  evidence.missedSelection = true
+                  break
+                }
+              }
               return .refused(.lineBelow)
             }
             replacement.updateSource(in: observed, preserving: prefix)
