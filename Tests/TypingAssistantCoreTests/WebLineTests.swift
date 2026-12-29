@@ -28,9 +28,17 @@ import Testing
   var textInFront = 0
   private var start = Spot()
   private var end = Spot()
+  /// A key that lands between a selection and the write.
+  var afterSelection: () -> Void = {}
   /// Chromium takes the first child without text at any index, not only at zero:
   /// `AXPosition::AsLeafTextPosition`.
   var picksTextlessChild = false
+  /// A chip that does not even name its place.
+  var hidesTextlessBounds = false
+  /// The page does not say what stands in a line.
+  var hidesSiblings = false
+  /// The last piece of each line is bold, so it has an element of its own around it.
+  var wrapsLastPiece = false
   /// Whether Pim may trust the markers. Off, the page behaves like the version before this check.
   var checksLines = true
   var fixesEveryLine = false
@@ -40,6 +48,7 @@ import Testing
   var usesKeyboardEvents = false
   var isForDictation = false
   var hidesText = false
+  private(set) var rangeCalls = 0
   var refusal: CommandStatus?
   /// How long the page takes for each question about its lines.
   var questionTime = Duration.zero
@@ -55,6 +64,8 @@ import Testing
   private(set) var indexedSelections: [NSRange] = []
   private(set) var markerSelections = 0
   var markerSetter = MarkerSetter.works
+  /// What the page does when the caret has to go back. Nil for the same as with a word.
+  var caretSetter: MarkerSetter?
   var refusesKeys = false
   /// The page moves the caret to the start of the next line after the first typed piece.
   var movesCaretToNextLine = false
@@ -290,21 +301,31 @@ import Testing
     return marker.isBetweenLines ? ownElement : [marker.paragraph, marker.element]
   }
 
-  func parent(of element: Element) -> Element? { element.isEmpty ? nil : element.dropLast() }
-
-  func firstChild(of element: Element) -> Element? {
-    guard let children = children(of: element), children.count > 0 else { return nil }
-    return element + [0]
+  /// The element around a bold piece has the name of the piece and one number more.
+  private func isWrapped(_ element: Element) -> Bool {
+    wrapsLastPiece && element.count == 2 && element[1] == paragraphs[element[0]].count - 1
   }
+
+  func parent(of element: Element) -> Element? {
+    if element.count == 3 { return [element[0]] }
+    if isWrapped(element) { return element + [0] }
+    return element.isEmpty ? nil : element.dropLast()
+  }
+
+  func firstChild(of element: Element) -> Element? { elements(in: element, asked: true)?.first }
 
   func children(of element: Element) -> (count: Int, last: Element?)? {
-    guard hasElements != false, element.count < 2 else { return (0, nil) }
-    let count = element.first.map { paragraphs[$0].count } ?? paragraphs.count
-    return (count, element + [count - 1])
+    elements(in: element, asked: true).map { ($0.count, $0.last) }
   }
 
-  func elements(in parent: Element) -> [Element]? {
-    children(of: parent).map { children in (0..<children.count).map { parent + [$0] } }
+  func elements(in parent: Element) -> [Element]? { elements(in: parent, asked: !hidesSiblings) }
+
+  private func elements(in parent: Element, asked: Bool) -> [Element]? {
+    guard asked else { return nil }
+    if parent.count == 3 { return [parent.dropLast()] }
+    guard hasElements != false, parent.count < 2 else { return [] }
+    let count = parent.first.map { paragraphs[$0].count } ?? paragraphs.count
+    return (0..<count).map { parent + [$0] }.map { isWrapped($0) ? $0 + [0] : $0 }
   }
 
   func isListMark(_ element: Element) -> Bool? { element.first.map(isListMark) }
@@ -317,6 +338,7 @@ import Testing
 
   func bounds(of element: Element) -> (start: Spot, end: Spot)? {
     guard element.count == 2 else { return nil }
+    if hidesTextlessBounds, paragraphs[element[0]][element[1]].isEmpty { return nil }
     let start = Spot(paragraph: element[0], element: element[1])
     var end = start
     end.offset = paragraphs[start.paragraph][start.element].utf16.count
@@ -333,6 +355,7 @@ import Testing
 
   func select(from start: Spot, to end: Spot) -> Bool {
     markerSelections += 1
+    let markerSetter = start == end ? caretSetter ?? markerSetter : markerSetter
     guard markerSetter != .refuses else { return false }
     if markerSetter == .works { (self.start, self.end) = (start, end) }
     if markerSetter == .selectsPicture { (self.start, self.end) = (Spot(), end) }
@@ -341,6 +364,7 @@ import Testing
       let moved = markerSetter == .startsLate ? marker(after: start) : marker(before: start)
       (self.start, self.end) = (start == end ? start : moved ?? start, end)
     }
+    if self.start != self.end { afterSelection() }
     return true
   }
 
@@ -394,6 +418,7 @@ import Testing
     if let change, range == change.selection {
       _ = select(from: change.selected.start, to: change.selected.end)
     }
+    if range.length > 0 { afterSelection() }
     _ = fallSilent(at: .afterSelection)
     return true
   }
@@ -536,6 +561,7 @@ import Testing
       matches: { mayBegin(snapshot.context.selection) && evidence.confirm(self.matches($0)) },
       matchesCount: { length.stillMatches(self.count) },
       write: { range, text in
+        self.rangeCalls += 1
         self.replaceIndexed(range, with: text)
         return (.success, true)
       },
@@ -746,12 +772,15 @@ func aWordIsFixedWhereTheLinesStayApart(test: LineCase, usesKeys: Bool) async {
   #expect(page.textBeforeCaret.hasSuffix(raw))
 }
 
-/// The first index belongs to the chip even when the caret is in another text run.
-@Test(arguments: [false, true], [false, true]) @MainActor
-func aChipBeforeASplitWordStays(hasChip: Bool, usesKeys: Bool) async {
+/// The first index belongs to the chip even when the caret is in another text run, and even when
+/// the chip does not name its place.
+@Test(arguments: ["", "chip", "nameless chip"], [false, true]) @MainActor
+func aChipBeforeASplitWordStays(chip: String, usesKeys: Bool) async {
+  let hasChip = !chip.isEmpty
   let parts = hasChip ? ["see ", "", "l;y", "lfu"] : ["see ", "l;y", "lfu"]
   let page = ChromePage([parts])
   page.picksTextlessChild = true
+  page.hidesTextlessBounds = chip == "nameless chip"
   page.usesKeyboardEvents = usesKeys
   page.placeCaret(0)
   let found = await fix(page)
@@ -798,6 +827,34 @@ func aPictureBetweenTwoWordsStays(isFirstLine: Bool, usesKeys: Bool) async {
     #expect(found.lines.last == (hasPicture ? raw + " 8iy[" : fixed + " ครับ"))
     #expect(found.undo == (hasPicture ? .noUndo : .undone))
     #expect(!hasPicture || page.paragraphs == above + [words])
+  }
+}
+
+/// A person can select the picture too, or the page does not say what stands between the words.
+/// Neither Pim nor a Paste may then write over it, because Undo has only the letters.
+@Test(
+  arguments: ["selection", "bold selection", "bold word", "silent page"], [false, true]) @MainActor
+func aPictureIsNotTakenAlong(way: String, usesKeys: Bool) async throws {
+  for hasPicture in [true, false] {
+    let words = hasPicture ? ["wm", "", "p"] : ["wm", "p"]
+    let page = ChromePage([words])
+    page.usesKeyboardEvents = usesKeys
+    page.wrapsLastPiece = way.hasPrefix("bold")
+    page.hidesSiblings = way == "silent page"
+    if way.hasSuffix("selection") { page.select(0) } else { page.placeCaret(0) }
+    let selected = try #require(page.context)
+    let found = await fix(page)
+    if way == "silent page" {
+      #expect(found.status == .noFieldAnswer && page.paragraphs == [words])
+    } else if hasPicture {
+      #expect(found.status == .objectInTheWay && page.paragraphs == [words])
+      #expect(found.undo == .noUndo)
+    } else {
+      #expect(found.status == .replaced && found.lines == ["ไทย"] && found.undo == .undone)
+    }
+    if way.hasSuffix("selection"), hasPicture {
+      #expect(page.refusal(toPasteOver: selected) == .objectInTheWay)
+    }
   }
 }
 
@@ -944,6 +1001,22 @@ func aMiddleWordNeedsTheMarkerSelectionToTakeEffect(setter: ChromePage.MarkerSet
   }
   #expect(page.lines == before && page.textBeforeCaret == "I said " + raw)
   #expect(page.selectedMarkers?.end.paragraph == 1 && page.context?.selection.length == 0)
+}
+
+/// One letter off, and then the caret does not come back. The next letter would replace the rest of
+/// the word, so the answer has to be the warning and not only a refusal.
+@Test(arguments: [ChromePage.MarkerSetter.works, .refuses, .doesNothing]) @MainActor
+func lettersThatStaySelectedAreNamed(caretSetter: ChromePage.MarkerSetter) async {
+  let page = ChromePage([["first"], ["I said " + raw], ["last"]])
+  page.placeCaret(1)
+  page.reportsMarkerSetter = true
+  page.markerSetter = .startsLate
+  page.caretSetter = caretSetter
+  let found = await fix(page)
+  let isBack = caretSetter == .works
+  #expect(found.status == (isBack ? .lineBelow : .selectionLeft) && found.undo == .noUndo)
+  #expect(page.context?.selection.length == (isBack ? 0 : raw.count - 1))
+  #expect(page.lines == ["first", "I said " + raw, "last"])
 }
 
 @Test @MainActor func aSharedIndexInTheNextParagraphIsNotASuccessfulFix() async {
@@ -1271,6 +1344,16 @@ func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
   }
 }
 
+@Test @MainActor func aWordInsideALabelledFirstLineKeepsItsRangeWriter() async {
+  let page = ChromePage.behindLabel([["I ", "said wmp now"]])
+  page.placeCaret(0, 10)
+  page.refusesKeys = true
+  page.afterSelection = { [weak page] in page?.type("x") }
+  let commands = CommandController(field: page)
+  #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+  #expect(page.lines == ["I said ไทย now"] && page.rangeCalls == 1)
+}
+
 /// Obsidian gives a bracket a piece of its own, and its first paragraph starts at the title.
 @Test @MainActor func wordsInTwoPiecesAtTheStartOfANoteAreFixed() async {
   let page = ChromePage.behindLabel([["l;ylfu 8iy", "["]])
@@ -1428,6 +1511,8 @@ func dictationStartsOnlyWhereItCanCorrectItself(before: [String], line: Int, sta
     controller.start(VoicePreferences(enabled: true, engine: .apple))
     #expect(
       !controller.isActive && failures == [line < before.count - 1 ? .lineBelow : .lineUnclear])
+    // The app adds general advice only where the field gave no reason.
+    #expect(controller.startFailure == failures.last)
     #expect(page.lines == before)
     return
   }

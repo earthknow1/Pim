@@ -84,11 +84,11 @@ import Foundation
       ownText: &ownText)
     if field.ranOut { return .refused(.noFieldAnswer) }
     // One word is in one piece of text nearly always, and then nothing more is asked.
-    if writer.refusal == nil, selection.length == 0, target.length > 0,
-      target.location < selection.location - ownText
-    {
-      let picture = hasPicture(inside: target, caret: selection.location, in: field)
-      if field.ranOut { return .refused(.noFieldAnswer) }
+    let caret = NSMaxRange(selection)
+    if writer.refusal == nil, target.length > 0, target.location < caret - ownText {
+      let picture = hasPicture(inside: target, caret: caret, in: field)
+      // No answer is not the same as no picture.
+      guard let picture, !field.ranOut else { return .refused(.noFieldAnswer) }
       if picture { return .refused(.objectInTheWay) }
     }
     guard writer == .refused(.lineUnclear), hasTextBelow(field) else { return writer }
@@ -214,35 +214,80 @@ import Foundation
   /// Whether a picture or a chip without text stands between two pieces of the text to replace. It
   /// has no index, so the text reads as if the words were side by side, and typing over them takes
   /// it along. Undo knows only the text. The caller checks the deadline after the walk.
+  ///
+  /// A piece right in front of the text that does not say how long it is counts as one too.
+  /// Nil when the field does not answer one of the questions.
   private static func hasPicture<Field: TextMarkers>(
     inside target: NSRange, caret: Int, in field: Limited<Field>
-  ) -> Bool {
-    guard var edge = field.selectedMarkers?.end else { return false }
+  ) -> Bool? {
+    guard var edge = field.selectedMarkers?.end else { return nil }
     var position = caret
     var next: Field.Element?
     while position > target.location {
       guard let inside = field.marker(before: edge), let piece = field.element(at: inside),
         let start = field.bounds(of: piece)?.start,
-        let length = field.length(from: start, to: edge), length > 0
-      else { return false }
-      // At the first index an empty sibling is selected before the first letter.
-      if position - length == target.location, let parent = field.parent(of: piece),
-        let all = field.elements(in: parent), let first = all.firstIndex(of: piece), first > 0,
-        let prior = field.bounds(of: all[first - 1]),
-        field.length(from: prior.start, to: prior.end) == 0
-      {
-        return true
+        let length = field.length(from: start, to: edge)
+      else { return nil }
+      guard length > 0 else { return true }
+      // At the first index a leaf without text is selected before the first letter.
+      if position - length == target.location {
+        switch leaf(before: piece, in: field) {
+        case .none: break
+        case .unknown: return nil
+        case .leaf(let prior):
+          guard let place = field.bounds(of: prior),
+            let shown = field.length(from: place.start, to: place.end), shown > 0
+          else { return true }
+        }
       }
-      if let next, position < NSMaxRange(target), let parent = field.parent(of: piece),
-        field.parent(of: next) == parent, let all = field.elements(in: parent),
-        let first = all.firstIndex(of: piece), let last = all.lastIndex(of: next), first < last,
-        all[(first + 1)..<last].contains(where: { !field.isTextRun($0) })
-      {
-        return true
+      if let next, position < NSMaxRange(target) {
+        guard let parent = field.parent(of: piece), let nextParent = field.parent(of: next)
+        else { return nil }
+        if nextParent == parent {
+          guard let all = field.elements(in: parent), let first = all.firstIndex(of: piece),
+            let last = all.lastIndex(of: next), first < last
+          else { return nil }
+          if all[(first + 1)..<last].contains(where: { !field.isTextRun($0) }) { return true }
+        } else {
+          // One of the two is bold or in a link, so they are no neighbours in one list.
+          guard case .leaf(let prior) = leaf(before: next, in: field) else { return nil }
+          if prior != piece, !field.isTextRun(prior) { return true }
+        }
       }
       (edge, position, next) = (start, position - length, piece)
     }
     return false
+  }
+
+  private enum Neighbour<Element> {
+    case none, unknown
+    case leaf(Element)
+  }
+
+  /// The last leaf of the field in front of this element.
+  private static func leaf<Field: TextMarkers>(
+    before piece: Field.Element, in field: Field
+  ) -> Neighbour<Field.Element> {
+    var element = piece
+    var leaf: Field.Element?
+    for _ in 0..<deepestElement where leaf == nil {
+      guard element != field.ownElement else { return .none }
+      guard let parent = field.parent(of: element), let first = field.firstChild(of: parent)
+      else { return .unknown }
+      if first != element {
+        guard let all = field.elements(in: parent), let place = all.firstIndex(of: element),
+          place > 0
+        else { return .unknown }
+        leaf = all[place - 1]
+      }
+      element = parent
+    }
+    for _ in 0..<deepestElement {
+      guard let last = leaf, let children = field.children(of: last) else { return .unknown }
+      guard children.count > 0 else { return .leaf(last) }
+      leaf = children.last
+    }
+    return .unknown
   }
 
   /// Answers nothing once the time is over, so that a long note cannot hold the main thread.

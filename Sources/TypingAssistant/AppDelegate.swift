@@ -366,7 +366,7 @@ import notify
       }
       voice.handle(action, preferences: Preferences.voice())
       if action == .edit { voiceUnderline.update(nil) }
-      if action.startsSession && !voice.isActive {
+      if action.startsSession && !voice.isActive && voice.startFailure == nil {
         session.showNotice(
           Localized(
             "วางเคอร์เซอร์ในช่องที่แก้ไขได้โดยไม่เลือกข้อความ",
