@@ -28,6 +28,8 @@ import Testing
   var textInFront = 0
   private var start = Spot()
   private var end = Spot()
+  /// A key that lands between a selection and the write.
+  var afterSelection: () -> Void = {}
   /// Chromium takes the first child without text at any index, not only at zero:
   /// `AXPosition::AsLeafTextPosition`.
   var picksTextlessChild = false
@@ -46,6 +48,7 @@ import Testing
   var usesKeyboardEvents = false
   var isForDictation = false
   var hidesText = false
+  private(set) var rangeCalls = 0
   var refusal: CommandStatus?
   /// How long the page takes for each question about its lines.
   var questionTime = Duration.zero
@@ -361,6 +364,7 @@ import Testing
       let moved = markerSetter == .startsLate ? marker(after: start) : marker(before: start)
       (self.start, self.end) = (start == end ? start : moved ?? start, end)
     }
+    if self.start != self.end { afterSelection() }
     return true
   }
 
@@ -414,6 +418,7 @@ import Testing
     if let change, range == change.selection {
       _ = select(from: change.selected.start, to: change.selected.end)
     }
+    if range.length > 0 { afterSelection() }
     _ = fallSilent(at: .afterSelection)
     return true
   }
@@ -556,6 +561,7 @@ import Testing
       matches: { mayBegin(snapshot.context.selection) && evidence.confirm(self.matches($0)) },
       matchesCount: { length.stillMatches(self.count) },
       write: { range, text in
+        self.rangeCalls += 1
         self.replaceIndexed(range, with: text)
         return (.success, true)
       },
@@ -1336,6 +1342,16 @@ func undoInATextBoxWorksFromAnyPlace(caret: Int) async {
     #expect(await commands.undo() == .undone)
     #expect(page.lines == lines)
   }
+}
+
+@Test @MainActor func aWordInsideALabelledFirstLineKeepsItsRangeWriter() async {
+  let page = ChromePage.behindLabel([["I ", "said wmp now"]])
+  page.placeCaret(0, 10)
+  page.refusesKeys = true
+  page.afterSelection = { [weak page] in page?.type("x") }
+  let commands = CommandController(field: page)
+  #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+  #expect(page.lines == ["I said ไทย now"] && page.rangeCalls == 1)
 }
 
 /// Obsidian gives a bracket a piece of its own, and its first paragraph starts at the title.
