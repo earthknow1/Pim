@@ -9,10 +9,8 @@ command -v cargo >/dev/null 2>&1 || {
   exit 1
 }
 target_dir="$PWD/.build/rust/target"
-if [ "$(uname -s)" = Darwin ]; then
-  # Match Package.swift; a newer precompiled standard library cannot be lowered by this flag.
-  export MACOSX_DEPLOYMENT_TARGET=14.0
-fi
+# Match Package.swift; a newer precompiled standard library cannot be lowered by this flag.
+export MACOSX_DEPLOYMENT_TARGET=14.0
 # Keep trailing blank lines visible through command substitution.
 sysroot=$("${RUSTC:-rustc}" --print sysroot 2>/dev/null && printf .) || sysroot=
 newline='
@@ -31,35 +29,33 @@ set -- --locked --offline --target-dir "$target_dir" \
   --config "build.rustflags=[\"--remap-path-prefix=$toml_sysroot=/rust\"]"
 if [ "$profile" = release ]; then set -- "$@" --release; fi
 cargo build "$@"
-if [ "$(uname -s)" = Darwin ]; then
-  # The pipeline reports awk's status. Send otool's success marker separately on fd 3.
-  inspected=$(
-    exec 3>&1
-    { xcrun otool -l "$target_dir/$profile/libtyping_assistant_core.a" && echo ok >&3; } |
-      awk '
-        $1 == "cmd" { legacy = ($2 == "LC_VERSION_MIN_MACOSX") }
-        $1 == "minos" || (legacy && $1 == "version") {
-          if ($2 !~ /^[0-9]+([.][0-9]+)?([.][0-9]+)?$/) invalid = 1
-          split($2, v, "[.]")
-          if (v[1] + 0 > 14 || (v[1] + 0 == 14 && (v[2] + 0 || v[3] + 0))) newer = 1
-          seen = 1
+# The pipeline reports awk's status. Send otool's success marker separately on fd 3.
+inspected=$(
+  exec 3>&1
+  { xcrun otool -l "$target_dir/$profile/libtyping_assistant_core.a" && echo ok >&3; } |
+    awk '
+      $1 == "cmd" { legacy = ($2 == "LC_VERSION_MIN_MACOSX") }
+      $1 == "minos" || (legacy && $1 == "version") {
+        if ($2 !~ /^[0-9]+([.][0-9]+)?([.][0-9]+)?$/) invalid = 1
+        split($2, v, "[.]")
+        if (v[1] + 0 > 14 || (v[1] + 0 == 14 && (v[2] + 0 || v[3] + 0))) newer = 1
+        seen = 1
+      }
+      END {
+        if (!seen || invalid) {
+          print "error: missing or invalid macOS deployment version in Rust library"
+          exit 1
         }
-        END {
-          if (!seen || invalid) {
-            print "error: missing or invalid macOS deployment version in Rust library"
-            exit 1
-          }
-          if (newer) {
-            print "error: Rust library requires macOS newer than 14; use the official rustup toolchain"
-            exit 1
-          }
+        if (newer) {
+          print "error: Rust library requires macOS newer than 14; use the official rustup toolchain"
+          exit 1
         }
-      ' >&2
-  )
-  if [ "$inspected" != ok ]; then
-    echo 'error: failed to inspect Rust library with otool' >&2
-    exit 1
-  fi
+      }
+    ' >&2
+)
+if [ "$inspected" != ok ]; then
+  echo 'error: failed to inspect Rust library with otool' >&2
+  exit 1
 fi
 # ponytail: one active Cargo profile; build Debug and Release sequentially.
 archive="$target_dir/$profile/libtyping_assistant_core.a"

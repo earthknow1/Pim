@@ -19,10 +19,8 @@ for name in issues model-benchmarks diagnostics bundle repo; do
 done
 check rustfmt cargo fmt --all -- --check
 check clippy cargo clippy --all-targets --locked --offline --quiet -- -D warnings
-if [ "$(uname -s)" = Darwin ]; then
-    check ui sh scripts/check-ui.sh
-    check format swift format lint --parallel --strict --recursive Package.swift Sources Tests scripts
-fi
+check ui sh scripts/check-ui.sh
+check format swift format lint --parallel --strict --recursive Package.swift Sources Tests scripts
 wait
 failed=0
 for command in "$out"/*.failed; do

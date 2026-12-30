@@ -1,5 +1,6 @@
 # Testing Pim
 
+Pim is for macOS only, so add no code, test or document for Linux. A Linux machine may still run checks and research.
 Run `sh scripts/test-local.sh` for non-interactive checks on the developer Mac.
 Keep full Swift tests, Settings, native panels, input switching, screen capture and keyboard automation on isolated macOS runners by default.
 Use GitHub Actions or `sh scripts/test-cloud.sh` from a clean, reviewed branch already on origin.

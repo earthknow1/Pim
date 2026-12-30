@@ -143,7 +143,7 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 
 - Found a problem? [Open an issue](https://github.com/earthknow1/Pim/issues/new/choose), in Thai or English. Please use made-up text, not real messages.
 - Found a security hole? Do not open an issue. Report it privately as described in [SECURITY.md](SECURITY.md).
-- Interested in the code? Read [CONTRIBUTING.md](CONTRIBUTING.md). The part that converts between keyboards is written in Rust and can be tested on Linux. Code you send comes under the [licence below](#licence).
+- Interested in the code? Read [CONTRIBUTING.md](CONTRIBUTING.md). The part that converts between keyboards is written in Rust and can be tested without Xcode. Code you send comes under the [licence below](#licence).
 
 ## Licence
 
