@@ -11,7 +11,7 @@ For a new feature or a large change, open an issue first, so that nobody builds 
 
 | You have | You can work on | Start with |
 | --- | --- | --- |
-| Linux, or a Mac without Xcode | The Rust engine, which converts between keyboards and decides whether a word was typed on the wrong one. You can edit Swift too, but only the pull request's CI can build and test it | [Test the engine](#test-the-engine) |
+| A Mac without Xcode | The Rust engine, which converts between keyboards and decides whether a word was typed on the wrong one. You can edit Swift too, but only the pull request's CI can build and test it | [Test the engine](#test-the-engine) |
 | A Mac with Xcode | Everything | [Build the app](#build-the-app) |
 
 Get the code. The clone is about 11 MB:
@@ -28,14 +28,14 @@ The language models (`*.lm`) are ordinary files in the repository.
 ## Test the engine
 
 You need Python 3, a C compiler and current stable Rust from [rustup](https://rustup.rs), which includes `rustfmt` and `clippy`.
-There are no crates to download. Rust 1.100 is the oldest version that was tried, and 1.101.0 is known to pass on Linux.
+There are no crates to download. Rust 1.100 is the oldest version that was tried.
 
 ```sh
 sh scripts/test-local.sh
 ```
 
 This runs the rules for code, documents and workflows, `cargo fmt`, `clippy`, the Rust tests, the tests against the real language models, and a small C program that calls the engine the way Swift does.
-On a Mac it also checks the rules for Swift and its formatting, which needs Xcode. Without Xcode, use `sh scripts/test-rust.sh` instead.
+The rules for Swift and its formatting need Xcode. Without Xcode, use `sh scripts/test-rust.sh` instead.
 It does not open windows, launch Pim or touch your settings.
 A successful run ends with `C ABI smoke passed`.
 
@@ -85,7 +85,7 @@ To undo what running Pim did to your Mac, follow [turning it off and removing it
 
 These tests open real windows, take keyboard focus and may switch your input source.
 **The easiest way is to let GitHub Actions run them.** A pull request, draft or not, runs the full set on macOS 26. Recent runs took about 20 to 30 minutes, and your first one may wait until the maintainer approves it.
-If you changed Swift on Linux, this is the only check there is, so say so in the pull request.
+If you changed Swift without Xcode, this is the only check there is, so say so in the pull request.
 
 | Command | What it does to your Mac |
 | --- | --- |

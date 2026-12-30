@@ -13,11 +13,7 @@ concurrency:
 jobs:
   checks:
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-26]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -31,19 +27,11 @@ jobs:
       - name: Rules
         run: sh scripts/lint.sh
       - name: Synthetic Voice Lab metrics and reviewed readings
-        if: runner.os == 'Linux'
         run: python3 -B scripts/voice-lab/test_voice.py Metrics ReviewedReadings
-      - name: Rust tests and C ABI
-        if: runner.os != 'macOS'
-        env:
-          TA_REQUIRE_MODELS: '1'
-        run: sh scripts/test-rust.sh
       - name: Prepare input sources and display for existing AppKit tests
-        if: runner.os == 'macOS'
         run: PIM_ISOLATED_MAC=1 sh scripts/prepare-test-display.sh
       - name: Swift integration, Voice regressions, Settings layout and UI rules
         id: swift_tests
-        if: runner.os == 'macOS'
         env:
           PIM_ISOLATED_MAC: '1'
           TA_REQUIRE_MODELS: '1'
@@ -51,14 +39,13 @@ jobs:
           TA_UI_RULES_CHECKED: '1'
         run: sh scripts/test.sh
       - name: Verify diagnostics cases completed in standard CI
-        if: runner.os == 'macOS'
         env:
           SWIFT_TEST_RESULTS: ${{ runner.temp }}/pim-ci
         run: |
           python3 scripts/check-diagnostics.py --swift-results \
             "$SWIFT_TEST_RESULTS/swift.jsonl" "$SWIFT_TEST_RESULTS/settings.jsonl"
       - name: Compare the unmodified base suite if integration fails
-        if: ${{ !cancelled() && runner.os == 'macOS' && steps.swift_tests.outcome == 'failure' && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && steps.swift_tests.outcome == 'failure' && github.event_name == 'pull_request' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -67,7 +54,6 @@ jobs:
           cd "$RUNNER_TEMP/typing-assistant-base"
           sh scripts/test.sh
       - name: Native picker, panel and scroll interactions
-        if: runner.os == 'macOS'
         run: |
           picker_report=$(mktemp -d "$RUNNER_TEMP/pim-picker.XXXXXX")/report.jsonl
           TA_QUICK_NATIVE=1 swift test --no-parallel --skip-build --filter nativePickersKeepTheSelection \
@@ -82,29 +68,27 @@ jobs:
             "$scroll_report" \
             "Tests/TypingAssistantCoreTests/AIResultAppearanceTests.swift#nativeLongResultScrollsAndClosesWithoutActivatingSource"
       - name: Script typechecks
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() }}
         run: |
           swiftc -typecheck scripts/native-smoke.swift
           swiftc -typecheck scripts/capture-settings.swift
       - name: Release version and tag
-        if: runner.os == 'macOS'
         run: sh scripts/test-release-version.sh
       - name: Rust-only incremental build regression
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() }}
         run: python3 scripts/test-rust-build.py
       - name: Cache bundled local model build
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .build/local-model
           key: ${{ runner.os }}-${{ runner.arch }}-local-model-${{ hashFiles('native/local-model/**', 'scripts/build-local-model.sh') }}
       - name: Release app link and packaging
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() }}
         env:
           ALLOW_ADHOC_SIGNING: '1'
         run: sh scripts/build-app.sh
       - name: Check packaged Voice permissions and run the native MLX worker without weights
-        if: runner.os == 'macOS'
         run: |
           contents=dist/Pim.app/Contents
           for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
@@ -120,7 +104,6 @@ jobs:
             "$contents/Helpers/PimLomasub" --self-test
           fi
       - name: Verify packaged OCR recovery with synthetic text
-        if: runner.os == 'macOS'
         run: |
           export TA_OCR_HELPER="$PWD/dist/Pim.app/Contents/Helpers/PimOCR"
           test -x "$TA_OCR_HELPER"

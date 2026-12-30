@@ -4,7 +4,7 @@
 usage: check-bundle.py [Pim.app]
 Without an app, only check that the notices were reviewed for every pinned version, that every
 licence file they promise is one that this script looks for in the app, and that no source file
-asks for the build folder. This part also runs on Linux and before each package.
+asks for the build folder. This part also runs with the other rules and before each package.
 """
 
 import os
