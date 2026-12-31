@@ -94,6 +94,8 @@ import Testing
     await type("อนุญาติแล้ว", showing: ["อนุญาติ"], at: desk)
     press(0, at: desk)
     #expect(await desk.wait { desk.monitor.editTicket.withLock { $0?.undo == true } })
+    // The row goes after Undo is there. The old row would answer the wait below too early.
+    #expect(await desk.wait { desk.spelling.rows.isEmpty })
     #expect(text(desk) == "อนุญาตแล้ว" && caret(desk) == 10)
     desk.press(22, [.maskControl, .maskAlternate, .maskCommand])
     #expect(await desk.wait { desk.spelling.words == ["อนุญาติ"] })
