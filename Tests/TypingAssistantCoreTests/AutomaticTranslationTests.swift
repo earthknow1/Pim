@@ -234,7 +234,7 @@ func writeChindaSessionFixture(to helper: URL) throws {
   fastAvailable: Bool, keepForRewrite: Bool
 ) async throws {
   let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-  let suite = "PimTests.delayed.\(UUID())"
+  let suite = TestSettings.suite("PimTests.delayed")
   let defaults = try #require(UserDefaults(suiteName: suite))
   let model = LocalModel.chinda4
   let helper = root.appending(path: "fixture")
@@ -323,7 +323,7 @@ func writeChindaSessionFixture(to helper: URL) throws {
 
 @Test @MainActor func recommendedRewriteTracesChindaSessionWithoutContent() async throws {
   let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  let suite = "rewrite.fixture.\(UUID())"
+  let suite = TestSettings.suite("rewrite.fixture")
   let defaults = try #require(UserDefaults(suiteName: suite))
   let model = LocalModel.chinda4
   let weights = Data("GGUFfixture".utf8)
@@ -379,7 +379,7 @@ func writeChindaSessionFixture(to helper: URL) throws {
   let store = LocalModelStore(
     directory: URL(fileURLWithPath: try #require(env["TA_LOCAL_MODEL_DIRECTORY"])),
     helperURL: URL(fileURLWithPath: try #require(env["TA_LOCAL_MODEL_HELPER"])))
-  let suite = "rewrite.\(UUID())"
+  let suite = TestSettings.suite("rewrite")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer {
     defaults.removePersistentDomain(forName: suite)

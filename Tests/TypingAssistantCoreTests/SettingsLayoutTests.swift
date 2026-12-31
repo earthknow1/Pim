@@ -10,11 +10,11 @@ import TypingAssistantCore
 {
   let shortcuts = ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
   let restore = preserveDefaults(
-    ["aiEnabled", "perAppKeyboards", "automaticModels", "voice"] + shortcuts)
+    ["perAppKeyboards", "automaticModels"] + featureKeys + shortcuts)
   defer { restore() }
   for key in shortcuts { UserDefaults.standard.removeObject(forKey: key) }
   Preferences.setVoice(VoicePreferences())
-  Preferences.setAIEnabled(true)
+  turnOn(.voice, .ai, .captureText)
   Preferences.setPerAppKeyboard(.english, for: "com.example.LongAppIdentifierForLayout")
   for language in [AppLanguage.thai, .english] {
     let restoreAppearance = overrideSettingsAppearance(language, mode: .recommended)
@@ -24,6 +24,8 @@ import TypingAssistantCore
     let window = fixture.window
     let minimum = window.contentMinSize
     #expect(minimum.height >= SettingsStyle.contentMinHeight)
+    var dropdownInsets: [CGFloat: CGFloat] = [:]
+    var dropdownHeight: CGFloat?
     for pane in SettingsPane.allCases {
       fixture.settings.restore(pane: pane)
       if pane == .ai {
@@ -108,9 +110,6 @@ import TypingAssistantCore
         let groups = fixture.settings.model.groups(for: pane)
         let headings = page.all.filter { $0.id.hasPrefix("settings.section.") }
         #expect(headings.map(\.name) == groups.map(\.title))
-        #expect(
-          headings.count
-            == (pane == .voice ? 2 : pane == .general ? 3 : pane == .permissions ? 1 : 4))
         if pane == .permissions {
           let setup = try #require(page.find("permissions.setup"))
           #expect(setup.role == "AXButton" && setup.name == S.openPermissionSetup.s)
@@ -156,8 +155,42 @@ import TypingAssistantCore
             #expect(page.frame.contains(button.frame), "\(context) \(command) is clipped")
           }
         }
+        func checkFormDropdowns(_ ids: [String], menuIDs: Set<String> = []) throws {
+          var pageInset: CGFloat?
+          for id in ids {
+            let picker = try #require(page.find(id), "\(context) missing \(id)")
+            let expectedRole = menuIDs.contains(id) ? "AXMenuButton" : "AXPopUpButton"
+            #expect(picker.role == expectedRole, "\(context) \(id) role \(picker.role)")
+            #expect(!picker.name.isEmpty, "\(context) unnamed \(id)")
+            let frame = picker.frame
+            if #available(macOS 26, *) {
+              #expect(
+                abs(frame.width - SettingsStyle.pickerWidth) <= 1, "\(context) \(id) \(frame)")
+            }
+            if let height = dropdownHeight {
+              #expect(abs(frame.height - height) <= 1, "\(context) \(id) \(frame)")
+            } else {
+              dropdownHeight = frame.height
+            }
+            let inset = page.frame.maxX - frame.maxX
+            if let expected = legacyScroller ? pageInset : dropdownInsets[size.width] {
+              #expect(abs(inset - expected) <= 1, "\(context) \(id) inset \(inset) vs \(expected)")
+            } else {
+              pageInset = inset
+              dropdownInsets[size.width] = inset
+            }
+          }
+        }
+        if pane == .general {
+          #expect(page.find("autoFix") == nil && page.find("suggestFix") == nil)
+          #expect(page.find("spelling.enabled") == nil)
+          try checkFormDropdowns(["typingMode", "spelling", "language"], menuIDs: ["spelling"])
+        }
+        if pane == .voice {
+          try checkFormDropdowns(["voice.engine", "voice.language", "voice.microphone"])
+        }
         if pane == .ai {
-          #expect(page.all.filter { $0.id.hasPrefix("settings.subsection.") }.count == 2)
+          #expect(page.all.filter { $0.id.hasPrefix("settings.subsection.") }.count == 3)
           let mode = try #require(page.find("ai.models.mode"))
           #expect(mode.role == "AXPopUpButton" && mode.value == ModelMode.recommended.title)
           #expect(page.frame.contains(mode.frame) && !mode.name.isEmpty)
@@ -170,23 +203,13 @@ import TypingAssistantCore
           #expect(
             translate.frame.maxY < rewrite.frame.minY && rewrite.frame.maxY < manage.frame.minY)
           #expect(page.frame.contains(manage.frame), "\(context) \(page.frame) \(manage.frame)")
-          let position = try #require(page.find("ai.resultPosition"))
-          if #available(macOS 26, *) {
-            #expect(abs(position.frame.width - SettingsStyle.aiPickerWidth) <= 1)
-          }
-          for id in [
+          try checkFormDropdowns([
+            "ai.models.mode",
+            "ai.resultPosition",
             "ai.resultMode.rewrite",
             "ai.comparison.translation", "ai.comparison.rewrite",
             "ai.rewriteTone", "ai.translationTarget",
-          ] {
-            let picker = try #require(page.find(id))
-            if #available(macOS 26, *) {
-              #expect(
-                abs(picker.frame.minX - position.frame.minX) <= 1,
-                "\(context) \(id) \(picker.frame) vs \(position.frame)")
-            }
-            #expect(abs(picker.frame.maxX - position.frame.maxX) <= 1, "\(context) \(id)")
-          }
+          ])
         }
         for header in page.all where header.id.hasPrefix("settings.section.") {
           #expect(header.role == "AXHeading")
@@ -219,8 +242,9 @@ import TypingAssistantCore
 }
 
 @MainActor func settingsSearchRevealsRowsAndHistoryRestoresPanes() throws {
-  let restore = preserveDefaults(["appLanguage"] + modelPreferenceKeys)
+  let restore = preserveDefaults(["appLanguage"] + modelPreferenceKeys + featureKeys)
   defer { restore() }
+  turnOn(.ai)
   Preferences.setLanguage(.english)
   let fixture = SettingsFixture()
   defer { fixture.window.close() }
@@ -283,7 +307,7 @@ import TypingAssistantCore
   #expect(try fixture.tree().title == SettingsPane.ai.title)
   fixture.settings.focusSidebar()
   fixture.key(125, characters: "\u{f701}", modifiers: [.function, .numericPad])
-  #expect(try fixture.tree().title == SettingsPane.localModels.title)
+  #expect(try fixture.tree().title == SettingsPane.captureText.title)
   fixture.key(126, characters: "\u{f700}", modifiers: [.function, .numericPad])
   #expect(try fixture.tree().title == SettingsPane.ai.title)
 
@@ -428,8 +452,9 @@ import TypingAssistantCore
 }
 
 @MainActor private func screenPermissionRowRecoversAfterDenial() throws {
-  let restore = preserveDefaults(["appLanguage", "requestedScreenAccess"])
+  let restore = preserveDefaults(["appLanguage", "requestedScreenAccess"] + featureKeys)
   defer { restore() }
+  turnOn(.ai, .captureText)
   for language in [AppLanguage.thai, .english] {
     UserDefaults.standard.removeObject(forKey: "requestedScreenAccess")
     Preferences.setLanguage(language)
@@ -502,8 +527,9 @@ import TypingAssistantCore
   let keys = [
     "appLanguage", "perAppKeyboards", "appOverrides", "appModes", "lastUsedKeyboards", "appAI",
   ]
-  let restore = preserveDefaults(keys)
+  let restore = preserveDefaults(keys + featureKeys)
   defer { restore() }
+  turnOn(.ai)
   Preferences.setLanguage(language)
   for key in keys.dropFirst() { UserDefaults.standard.removeObject(forKey: key) }
   let fixture = SettingsFixture()
@@ -746,15 +772,16 @@ import TypingAssistantCore
   try screenPermissionRowRecoversAfterDenial()
   try settingsManageAppsInASearchableSheet()
   try statisticsShowCommandAndApplicationTotalsBeforeConfirmingReset()
-  try smartFixAndExceptionsAreAvailableWithoutAIMode()
+  try hiddenSmartFixAndExceptionsWithoutAIMode()
   try statusMenuAndSettingsToggleTheSameSelectionButton()
   try aiDefaultsAreEditableInSettingsWithoutOverridingPerCommandComparison()
   try glossarySheetAcceptsAndRemovesTerms()
 }
 
 @MainActor private func glossarySheetAcceptsAndRemovesTerms() throws {
-  let restore = preserveDefaults(["appLanguage", "personalGlossary"])
+  let restore = preserveDefaults(["appLanguage", "personalGlossary"] + featureKeys)
   defer { restore() }
+  turnOn(.ai)
   for language in [AppLanguage.thai, .english] {
     let entry = GlossaryEntry("Orchid Team", "ทีมกล้วยไม้")
     try #require(!PersonalGlossary.shared.overlaps(entry))
@@ -847,20 +874,19 @@ import TypingAssistantCore
   }
 }
 
-@MainActor private func smartFixAndExceptionsAreAvailableWithoutAIMode() throws {
+@MainActor private func hiddenSmartFixAndExceptionsWithoutAIMode() throws {
   let keys = ["smartFix", "layoutExceptions", "appLanguage", "aiEnabled"]
   let restore = preserveDefaults(keys)
   defer { restore() }
   for language in [AppLanguage.thai, .english] {
-    UserDefaults.standard.removeObject(forKey: "smartFix")
+    UserDefaults.standard.set(true, forKey: "smartFix")
     UserDefaults.standard.removeObject(forKey: "layoutExceptions")
     Preferences.setLanguage(language)
     Preferences.setAIEnabled(false)
     let fixture = SettingsFixture()
     defer { fixture.window.close() }
     try fixture.search("Smart Fix")
-    #expect(try fixture.tree().find("smartFix")?.value == "0")
-    try fixture.press("smartFix")
+    #expect(try fixture.tree().find("smartFix") == nil)
     #expect(Preferences.layoutSettings().smartFix)
     try fixture.press("exceptions.open")
     fixture.settle(0.3)
@@ -890,11 +916,13 @@ import TypingAssistantCore
 @MainActor private func aiDefaultsAreEditableInSettingsWithoutOverridingPerCommandComparison()
   throws
 {
-  let restore = preserveDefaults([
-    "appLanguage", "rewriteTone", "translationTarget",
-    "comparison.rewrite", "comparison.translation",
-  ])
+  let restore = preserveDefaults(
+    [
+      "appLanguage", "rewriteTone", "translationTarget",
+      "comparison.rewrite", "comparison.translation",
+    ] + featureKeys)
   defer { restore() }
+  turnOn(.ai)
   UserDefaults.standard.set("fr", forKey: "translationTarget")
   Preferences.setLanguage(.english)
   let fixture = SettingsFixture()

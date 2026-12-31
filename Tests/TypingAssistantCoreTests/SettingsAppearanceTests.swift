@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import TypingAssistantCore
 
 @testable import TypingAssistant
 
@@ -110,8 +111,9 @@ import Testing
 }
 
 @Test @MainActor func screenPermissionChecksNeverPromptOrResumeInput() {
-  let restore = preserveDefaults(["requestedScreenAccess"])
+  let restore = preserveDefaults(["requestedScreenAccess"] + featureKeys)
   defer { restore() }
+  turnOn(.captureText)
   UserDefaults.standard.removeObject(forKey: "requestedScreenAccess")
   let model = SettingsModel()
   var granted = false
@@ -147,18 +149,23 @@ import Testing
 }
 
 @Test @MainActor func settingsGroupsAndControlNamesAreStableInBothLanguages() {
-  let restore = preserveDefaults(["appLanguage"])
+  let restore = preserveDefaults(["appLanguage"] + featureKeys)
   defer { restore() }
+  turnOn(.voice, .ai, .captureText)
   for language in [AppLanguage.thai, .english] {
     Preferences.setLanguage(language)
     let model = SettingsModel()
     for pane in SettingsPane.allCases {
       let groups = model.groups(for: pane)
       let rows = groups.flatMap(\.items)
-      #expect(
-        groups.count
-          == (pane == .voice || pane == .localModels
-            ? 2 : pane == .general ? 3 : pane == .permissions ? 1 : 4))
+      let expectedGroups =
+        switch pane {
+        case .permissions, .captureText: 1
+        case .voice, .localModels: 2
+        case .general: 3
+        case .ai, .shortcuts, .labs: 4
+        }
+      #expect(groups.count == expectedGroups, "\(language) \(pane)")
       #expect(groups.allSatisfy { !$0.title.isEmpty && !$0.items.isEmpty })
       #expect(Set(rows.map(\.id)).count == rows.count)
       #expect(Set(rows.map(\.id.rowID)).count == rows.count)
@@ -174,14 +181,15 @@ import Testing
     let general = model.groups(for: .general)
     #expect(general.count == 3 && general.last?.title == S.systemGroup.s)
     // Layout correction is the main job, so it comes before the keyboard's own setting.
-    #expect(general.first?.items.map(\.id) == [.auto, .shortcuts, .tutorial, .caps])
+    #expect(general.first?.items.map(\.id) == [.auto, .spelling, .shortcuts, .tutorial, .caps])
     #expect(
       !general.flatMap(\.items).contains {
         $0.id == .permission || $0.id == .screenPermission
       })
     let ai = model.groups(for: .ai)
     #expect(ai.first?.items.map(\.id) == [.modelMode, .ai, .manageModels, .modelName])
-    #expect(ai[2].items.compactMap(\.subsection).count == 2)
+    #expect(ai[2].items.compactMap(\.subsection).count == 3)
+    #expect(ai[2].items.last?.id == .checkEnglish && !model.checksEnglish)
     model.query = "ChindaMT"
     model.submitSearch()
     #expect(
@@ -227,8 +235,9 @@ import Testing
 }
 
 @Test @MainActor func modelLibraryAlwaysShowsRetainedModelsAndHidesRetiredFiles() throws {
-  let restore = preserveDefaults(["appLanguage"])
+  let restore = preserveDefaults(["appLanguage"] + featureKeys)
   defer { restore() }
+  turnOn(.ai)
   let root = try makeTemporaryDirectory()
   defer { try? FileManager.default.removeItem(at: root) }
   let retiredIDs =
@@ -265,8 +274,9 @@ import Testing
 
 @Test(arguments: [true, false]) @MainActor
 func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
-  let restore = preserveDefaults(["modelMode"])
+  let restore = preserveDefaults(["modelMode"] + featureKeys)
   defer { restore() }
+  turnOn(.ai)
   UserDefaults.standard.set(ModelMode.custom.rawValue, forKey: "modelMode")
   let model = SettingsModel()
   model.select(.ai)
@@ -325,11 +335,16 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 }
 
 @MainActor func generalSwitchesReportModeAndAssistanceChangesSeparately() throws {
-  let restore = preserveDefaults(["appLanguage", "layoutMode", "aiEnabled", "capsNoDelay"])
+  let restore = preserveDefaults(
+    [
+      "appLanguage", "layoutMode", "capsNoDelay", LabsRecord.switchKey, LabsRecord.spellingKey,
+      LabsRecord.englishSpellingKey,
+    ] + featureKeys)
   defer { restore() }
   Preferences.setLanguage(.english)
   Preferences.selectMode("Manual")
-  Preferences.setAIEnabled(true)
+  Preferences.setVoice(VoicePreferences())
+  turnOn(.ai, .captureText)
   UserDefaults.standard.removeObject(forKey: "capsNoDelay")
   let fixture = SettingsFixture()
   defer { fixture.window.close() }
@@ -340,41 +355,128 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 
   #expect(Preferences.capsLockNoDelay)
   #expect(try fixture.tree().find("capsNoDelay")?.value == "1")
-  #expect(try fixture.tree().find("autoFix")?.value == "0")
-  try fixture.press("autoFix")
+  let labs = fixture.settings.model.labs
+  let original = labs.isOn
+  defer { labs.setOn(original) }
+  labs.setOn(false)
+  fixture.settle()
+  let initialTree = try fixture.tree()
+  #expect(initialTree.find("autoFix") == nil && initialTree.find("suggestFix") == nil)
+  let typingMode = try #require(initialTree.find("typingMode"))
+  #expect(typingMode.role == "AXPopUpButton" && typingMode.value == "Off")
+  #expect(fixture.settings.model.typingMode == .off)
+  try fixture.chooseMenu("Suggest", in: "typingMode", options: ["Auto", "Suggest", "Off"])
+  #expect(labs.isOn && Preferences.mode == "Manual")
+  #expect(fixture.settings.model.typingMode == .suggest)
+  #expect(try fixture.tree().find("typingMode")?.value == "Suggest")
+  modeChanges = 0
+  try fixture.chooseMenu("Auto", in: "typingMode")
   #expect(Preferences.mode == "Auto")
-  #expect(try fixture.tree().find("autoFix")?.value == "1")
+  #expect(!labs.isOn && fixture.settings.model.typingMode == .auto)
   #expect(changes == 0 && modeChanges == 1)
-  try fixture.press("autoFix")
-  #expect(Preferences.mode == "Manual")
+  try fixture.chooseMenu("Auto", in: "typingMode")
+  #expect(Preferences.mode == "Auto" && !labs.isOn && fixture.settings.model.typingMode == .auto)
+  #expect(changes == 0 && modeChanges == 1)
+  try fixture.chooseMenu("Off", in: "typingMode")
+  #expect(Preferences.mode == "Manual" && !labs.isOn && fixture.settings.model.typingMode == .off)
   #expect(changes == 0 && modeChanges == 2)
+  #expect(fixture.settings.model.enabled(.layout) && Preferences.commandEnabled(.layout))
+  let originalSpelling = labs.spellingLanguages
+  defer {
+    for language in SpellingLanguage.allCases {
+      labs.setSpelling(language, enabled: originalSpelling.contains(language))
+    }
+  }
+  for language in SpellingLanguage.allCases { labs.setSpelling(language, enabled: false) }
+  fixture.settle()
+  let spellingTree = try fixture.tree()
+  #expect(spellingTree.find("spelling.enabled") == nil)
+  let spellingMenu = try #require(spellingTree.find("spelling"))
+  #expect(
+    spellingMenu.role == "AXMenuButton" && spellingMenu.name == S.spelling.s
+      && spellingMenu.value == "0 of 2 on")
+  #expect(spellingTree.find("row.spelling")?.find("row.detail")?.name == S.spellingDetail.s)
+  try fixture.chooseMenu("Thai", in: "spelling", options: ["Thai", "English"])
+  #expect(
+    labs.spellingLanguages == [.thai] && labs.spellingEnabled && !labs.isOn
+      && Preferences.mode == "Manual" && fixture.settings.model.typingMode == .off)
+  #expect(changes == 0 && modeChanges == 3)
+  let thaiSpellingTree = try fixture.tree()
+  #expect(thaiSpellingTree.find("spelling")?.value == "1 of 2 on")
+  let thaiDetail = try #require(thaiSpellingTree.find("row.spelling")?.find("row.detail")?.name)
+  #expect(thaiDetail.contains("Thai") && !thaiDetail.contains("English"))
+  try fixture.chooseMenu("English", in: "spelling")
+  #expect(
+    labs.spellingLanguages == [.thai, .english] && labs.spellingEnabled && !labs.isOn
+      && Preferences.mode == "Manual" && fixture.settings.model.typingMode == .off)
+  #expect(changes == 0 && modeChanges == 4)
+  let bothSpellingTree = try fixture.tree()
+  #expect(bothSpellingTree.find("spelling")?.value == "2 of 2 on")
+  let bothDetail = try #require(bothSpellingTree.find("row.spelling")?.find("row.detail")?.name)
+  #expect(bothDetail.contains("Thai") && bothDetail.contains("English"))
+  try fixture.chooseMenu("Thai", in: "spelling")
+  #expect(labs.spellingLanguages == [.english] && labs.spellingEnabled)
+  #expect(changes == 0 && modeChanges == 5)
+  let englishSpellingTree = try fixture.tree()
+  #expect(englishSpellingTree.find("spelling")?.value == "1 of 2 on")
+  let englishDetail = try #require(
+    englishSpellingTree.find("row.spelling")?.find("row.detail")?.name)
+  #expect(englishDetail.contains("English") && !englishDetail.contains("Thai"))
+  try fixture.chooseMenu("English", in: "spelling")
+  #expect(labs.spellingLanguages.isEmpty && !labs.spellingEnabled)
+  #expect(changes == 0 && modeChanges == 6)
+  #expect(try fixture.tree().find("spelling")?.value == "0 of 2 on")
 
   #expect(try fixture.tree().find("aiEnabled") == nil)
   try fixture.select(.ai)
   #expect(try fixture.tree().find("aiEnabled")?.value == "1")
   try fixture.press("aiEnabled")
   #expect(!Preferences.aiEnabled())
-  #expect(changes == 1 && modeChanges == 2)
+  #expect(changes == 1 && modeChanges == 6)
   let inactive = try fixture.tree()
-  #expect(inactive.find("settings.aiDisabled") != nil)
-  #expect(inactive.find("ai.selectionButton")?.enabled == false)
-  #expect(inactive.find("ai.modelName")?.enabled == false)
-  #expect(inactive.find("ai.translationTarget")?.enabled == true)
-  #expect(inactive.find("notice.enabled") == nil)
+  let page = try #require(inactive.find("settings.page.ai"))
+  #expect(
+    page.all.filter { $0.id.hasPrefix("row.") && $0.role == "AXGroup" }.map(\.id) == ["row.ai"])
+  #expect(page.find("aiEnabled")?.value == "0" && page.find("row.detail")?.name == S.aiPurpose.s)
+  #expect(inactive.find(SettingsPane.localModels.sidebarID) == nil)
+  try fixture.press("aiEnabled")
+  #expect(try fixture.tree().find("ai.translationTarget")?.enabled == true)
+  #expect(try fixture.tree().find(SettingsPane.localModels.sidebarID) != nil)
+  try fixture.press("aiEnabled")
   try fixture.select(.general)
   #expect(try fixture.tree().find("notice.enabled")?.enabled == true)
   try fixture.press("general.shortcuts")
-  #expect(try fixture.tree().find("settings.aiDisabled") != nil)
-  #expect(try fixture.tree().find("quickActions")?.enabled == false)
-  #expect(try fixture.tree().find("translation")?.enabled == false)
-  #expect(try fixture.tree().find("rewrite")?.enabled == false)
-  #expect(try fixture.tree().find("screenshot")?.enabled == false)
+  for command in ["quickActions", "translation", "rewrite", "screenshot"] {
+    #expect(try fixture.tree().find(command) == nil, "\(command)")
+  }
   #expect(try fixture.tree().find("captureText")?.enabled == true)
+
+  try fixture.select(.captureText)
+  #expect(try fixture.tree().find("captureText.enabled")?.value == "1")
+  try fixture.press("captureText.shortcut")
+  #expect(fixture.settings.model.pane == .shortcuts)
+  #expect(fixture.settings.model.reveal == .shortcut(.captureText))
+  try fixture.select(.captureText)
+  try fixture.press("captureText.enabled")
+  #expect(!Preferences.commandEnabled(.captureText))
+  #expect(try fixture.tree().find("captureText.shortcut") == nil)
+  try fixture.select(.shortcuts)
+  #expect(try fixture.tree().find("captureText") == nil)
+  #expect(try fixture.tree().find("layout")?.enabled == true)
 }
 
 @Test(arguments: [
   (SettingsPane.general, SettingsItem.ID.auto, "auto-correct"),
   (.general, .auto, "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ"),
+  (.general, .auto, "Manual"), (.general, .auto, "Suggest"), (.general, .auto, "แนะนำ"),
+  (.general, .auto, "Off"), (.general, .auto, "ปิด"), (.general, .auto, "แก้อัตโนมัติ"),
+  (.general, .spelling, "ตรวจคำสะกดไทย"), (.general, .spelling, "Check Thai spelling"),
+  (.general, .spelling, "ตรวจคำสะกดอังกฤษ"), (.general, .spelling, "Check English spelling"),
+  (.general, .spelling, "ตรวจคำสะกด"), (.general, .spelling, "Check spelling"),
+  (.general, .language, "App language"), (.general, .language, "ภาษาของแอป"),
+  (.general, .language, "Follow macOS"), (.general, .language, "ตาม macOS"),
+  (.general, .language, "Thai"), (.general, .language, "ไทย"),
+  (.general, .language, "English"), (.general, .language, "อังกฤษ"),
   (.general, .apps, "ผู้ช่วย"), (.general, .apps, "Assistant"), (.general, .apps, "assistance"),
   (.ai, .modelMode, "Default (Apple)"), (.ai, .modelMode, "ค่าเริ่มต้น (Apple)"),
   (.ai, .modelMode, "Recommended"), (.ai, .modelMode, "แนะนำ"),
@@ -382,6 +484,9 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 @MainActor func settingsSearchFindsItemsByTheirOldNames(
   pane: SettingsPane, item: SettingsItem.ID, name: String
 ) {
+  let restoreFeatures = preserveDefaults(featureKeys)
+  defer { restoreFeatures() }
+  turnOn(.ai)
   for language in [AppLanguage.thai, .english] {
     let restoreAppearance = overrideSettingsAppearance(language, mode: .apple)
     defer { restoreAppearance() }
@@ -390,13 +495,12 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
   }
 }
 
-@Test @MainActor func settingsScreenCaptureShortcutsStayAvailableWithoutAI() throws {
-  let keys = ["aiEnabled", "voice"] + ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
+@Test @MainActor func settingsNamesTheScreenCaptureShortcuts() throws {
+  let keys = featureKeys + ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
   let restore = preserveDefaults(keys)
   defer { restore() }
   for key in keys { UserDefaults.standard.removeObject(forKey: key) }
-  Preferences.setAIEnabled(false)
-  Preferences.setVoice(VoicePreferences())
+  turnOn(.voice, .ai, .captureText)
   for language in [AppLanguage.thai, .english] {
     let restoreAppearance = overrideSettingsAppearance(language, mode: .apple)
     defer { restoreAppearance() }
@@ -421,46 +525,102 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
     #expect(screenshot.help.contains(language == .thai ? "บันทึกหน้าจอ" : "Screen Recording"))
     #expect(capture.id.systemSymbol == "text.viewfinder")
     #expect(screenshot.id.systemSymbol == "viewfinder")
-    #expect(model.enabled(.captureText))
-    #expect(model.enabled(.layout) && model.enabled(.undo))
-    #expect(!model.enabled(.screenshot))
-    #expect(
-      !model.enabled(.translation) && !model.enabled(.rewrite) && !model.enabled(.quickActions))
     #expect(capture.keywords.contains("⌃⌥⌘7"))
     #expect(screenshot.keywords.contains("⌃⌥⌘5"))
     #expect(S.screenPermissionDetail.s.contains(language == .thai ? "คัดลอกข้อความ" : "copy text"))
   }
-  Preferences.setAIEnabled(true)
-  #expect(SettingsModel().enabled(.screenshot))
 }
 
 @MainActor func settingsLanguagePickerSetsLanguageAndNotifiesOwner() throws {
-  let restore = preserveDefaults(["appLanguage"])
+  let restore = preserveDefaults([
+    "appLanguage", "layoutMode", LabsRecord.switchKey, LabsRecord.spellingKey,
+    LabsRecord.englishSpellingKey,
+  ])
   defer { restore() }
   Preferences.setLanguage(.english)
+  Preferences.selectMode("Manual")
   let fixture = SettingsFixture()
   defer { fixture.window.close() }
+  let labs = fixture.settings.model.labs
+  let original = labs.isOn
+  defer { labs.setOn(original) }
+  labs.setOn(false)
   var changes = 0
   var languageChanges = 0
   fixture.settings.model.onChange = { changes += 1 }
   fixture.settings.model.onLanguageChange = { languageChanges += 1 }
-  #expect(try fixture.tree().find("language")?.selectedTitle == "English")
-  try fixture.choose("Thai", in: "language")
+
+  try fixture.search("Follow macOS")
+  #expect(fixture.settings.model.pane == .general && fixture.settings.model.reveal == .language)
+  fixture.settle(0.25)
+  let englishLanguage = try #require(try fixture.tree().find("language"))
+  #expect(englishLanguage.role == "AXPopUpButton" && englishLanguage.value == "English")
+  try fixture.chooseMenu("Thai", in: "language", options: ["Follow macOS", "Thai", "English"])
   #expect(Preferences.language == .thai)
   #expect(changes == 1 && languageChanges == 1)
+
+  let thai = SettingsFixture()
+  defer { thai.window.close() }
+  try thai.search("ปิด")
+  #expect(thai.settings.model.pane == .general && thai.settings.model.reveal == .auto)
+  thai.settle(0.25)
+  let thaiMode = try #require(try thai.tree().find("typingMode"))
+  #expect(thaiMode.role == "AXPopUpButton" && thaiMode.value == "ปิด")
+  try thai.chooseMenu("แนะนำ", in: "typingMode", options: ["แก้อัตโนมัติ", "แนะนำ", "ปิด"])
+  #expect(thai.settings.model.typingMode == .suggest)
+  #expect(try thai.tree().find("typingMode")?.value == "แนะนำ")
+  try thai.chooseMenu("ปิด", in: "typingMode")
+  #expect(thai.settings.model.typingMode == .off)
+
+  let thaiLabs = thai.settings.model.labs
+  let originalSpelling = thaiLabs.spellingLanguages
+  defer {
+    for language in SpellingLanguage.allCases {
+      thaiLabs.setSpelling(language, enabled: originalSpelling.contains(language))
+    }
+  }
+  for language in SpellingLanguage.allCases { thaiLabs.setSpelling(language, enabled: false) }
+  thai.settle()
+  let thaiSpelling = try #require(try thai.tree().find("spelling"))
+  #expect(thaiSpelling.role == "AXMenuButton" && thaiSpelling.value == "เปิด 0 จาก 2")
+  try thai.chooseMenu("ไทย", in: "spelling", options: ["ไทย", "อังกฤษ"])
+  #expect(thaiLabs.spellingLanguages == [.thai])
+  #expect(try thai.tree().find("spelling")?.value == "เปิด 1 จาก 2")
+  try thai.chooseMenu("อังกฤษ", in: "spelling")
+  #expect(thaiLabs.spellingLanguages == [.thai, .english])
+  #expect(try thai.tree().find("spelling")?.value == "เปิด 2 จาก 2")
+  try thai.chooseMenu("ไทย", in: "spelling")
+  #expect(thaiLabs.spellingLanguages == [.english])
+  #expect(try thai.tree().find("spelling")?.value == "เปิด 1 จาก 2")
+  try thai.chooseMenu("อังกฤษ", in: "spelling")
+  #expect(thaiLabs.spellingLanguages.isEmpty)
+  #expect(try thai.tree().find("spelling")?.value == "เปิด 0 จาก 2")
+
+  try thai.search("ตาม macOS")
+  #expect(thai.settings.model.pane == .general && thai.settings.model.reveal == .language)
+  thai.settle(0.25)
+  let thaiLanguage = try #require(try thai.tree().find("language"))
+  #expect(thaiLanguage.role == "AXPopUpButton" && thaiLanguage.value == "ไทย")
+  try thai.chooseMenu("อังกฤษ", in: "language", options: ["ตาม macOS", "ไทย", "อังกฤษ"])
+  #expect(Preferences.language == .english)
+}
+
+/// VoiceOver reads words where the button shows a dash.
+@MainActor private func spokenTitle(_ shortcut: Shortcut) -> String {
+  shortcut == .unassigned ? "Not set" : shortcut.title
 }
 
 @MainActor func shortcutsRecordRejectCancelAndResetThroughTheirVisibleButtons()
   throws
 {
   let keys =
-    ["appLanguage", "aiEnabled", "voice"]
+    ["appLanguage"] + featureKeys
     + ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
   let restore = preserveDefaults(keys)
   defer { restore() }
   Preferences.setLanguage(.english)
-  Preferences.setAIEnabled(true)
-  for key in keys.dropFirst(2) { UserDefaults.standard.removeObject(forKey: key) }
+  for key in keys.dropFirst() { UserDefaults.standard.removeObject(forKey: key) }
+  turnOn(.voice, .ai, .captureText, .check)
   let defaults = ShortcutAction.allCases.map(\.defaultShortcut)
   let fixture = SettingsFixture()
   defer { fixture.window.close() }
@@ -472,7 +632,7 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
   for action in ShortcutAction.allCases {
     let buttons = root.all.filter { $0.id == action.rawValue }
     #expect(buttons.count == 1)
-    #expect(buttons.first?.value == Preferences.shortcut(action).title)
+    #expect(buttons.first?.value == spokenTitle(Preferences.shortcut(action)))
   }
   try fixture.press("layout")
   #expect(Preferences.isRecording)
@@ -559,7 +719,7 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
   #expect(Preferences.voice().shortcuts == VoiceShortcuts())
   for (action, expected) in zip(ShortcutAction.allCases, defaults) {
     #expect(Preferences.shortcut(action) == expected)
-    #expect(try fixture.tree().find(action.rawValue)?.value == expected.title)
+    #expect(try fixture.tree().find(action.rawValue)?.value == spokenTitle(expected))
   }
   try fixture.press("layout")
   fixture.window.close()
@@ -715,7 +875,7 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 }
 
 @Test @MainActor func editingTaskModelKeepsDifferentLegacyRoutesAfterReopen() throws {
-  let suite = "task-models.\(UUID())"
+  let suite = TestSettings.suite("task-models")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   let rewriteLegacy =
@@ -768,11 +928,12 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 
 @Test @MainActor func localModelsSearchRevealsModelsByLocalizedStatus() throws {
   let root = try makeTemporaryDirectory()
-  let restore = preserveDefaults(modelPreferenceKeys + ["appLanguage"])
+  let restore = preserveDefaults(modelPreferenceKeys + ["appLanguage"] + featureKeys)
   defer {
     restore()
     try? FileManager.default.removeItem(at: root)
   }
+  turnOn(.ai)
   let partial = root.appending(path: "\(LocalModel.chinda4.id).gguf")
   try Data("GG".utf8).write(to: partial)
   let model = SettingsModel(models: LocalModelStore(directory: root))
@@ -805,8 +966,9 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 }
 
 @Test @MainActor func localModelsSearchFindsVisibleSpeechDescriptions() {
-  let restore = preserveDefaults(["appLanguage"])
+  let restore = preserveDefaults(["appLanguage"] + featureKeys)
   defer { restore() }
+  turnOn(.voice)
   for language in [AppLanguage.english, .thai] {
     Preferences.setLanguage(language)
     let model = SettingsModel()
@@ -821,8 +983,9 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
 
 @Test @MainActor func localModelsIsASearchableSidebarDestination() {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  let restore = preserveDefaults(["appLanguage"])
+  let restore = preserveDefaults(["appLanguage"] + featureKeys)
   defer { restore() }
+  turnOn(.ai)
   for (language, title) in [(AppLanguage.english, "Local Models"), (.thai, "โมเดลในเครื่อง")] {
     Preferences.setLanguage(language)
     let model = SettingsModel(models: LocalModelStore(directory: root))
@@ -831,7 +994,8 @@ func leavingCustomModeSkipsRemovedLanguagePagesInHistory(goingBack: Bool) {
     CommandTrace.$current.withValue(trace) {
       #expect(
         SettingsPane.allCases.map(\.rawValue) == [
-          "general", "voice", "ai", "localModels", "shortcuts", "permissions",
+          "general", "voice", "ai", "captureText", "localModels", "shortcuts", "permissions",
+          "labs",
         ])
       model.select(.ai)
       model.revealRow(.model(LocalModel.chinda4.id))

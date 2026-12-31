@@ -10,7 +10,8 @@ import os
 }
 
 @Test @MainActor func capsLockNoDelayDefaultsToEnabledForFreshDefaults() {
-  #expect(Preferences.capsLockNoDelay(defaults: UserDefaults(suiteName: "CapsDelay.\(UUID())")!))
+  let defaults = UserDefaults(suiteName: TestSettings.suite("CapsDelay"))!
+  #expect(Preferences.capsLockNoDelay(defaults: defaults))
 }
 
 @Test @MainActor func capsLockReapplyWaitsForKeyboardAndRetriesFailedApply() async {
@@ -36,7 +37,7 @@ private final class CapsLockMac: Sendable {
     var accepts = true
   }
   private let state: OSAllocatedUnfairLock<State>
-  let name = "CapsLockMac.\(UUID())"
+  let name = TestSettings.suite("CapsLockMac")
 
   init(_ value: Int?) { state = .init(initialState: State(value: value)) }
 

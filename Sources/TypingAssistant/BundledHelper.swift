@@ -1,6 +1,7 @@
 import Foundation
 import LightweightCodeRequirements
 import Security
+import TypingAssistantCore
 
 /// The programs Pim ships in its own bundle. They receive text, images and speech, so each must
 /// carry Pim's signature before it starts.
@@ -8,18 +9,47 @@ enum BundledHelper: String, CaseIterable {
   case ocr = "PimOCR"
   case localModel = "TypingAssistantModel"
   case lomasub = "PimLomasub"
+  case keyboard = "Pim Keyboard.app/Contents/MacOS/PimKeyboard"
 
   struct Mismatch: Error {}
 
   var url: URL { Bundle.main.bundleURL.appending(path: "Contents/Helpers/\(rawValue)") }
 
-  /// `scripts/build-app.sh` and `scripts/build-voice.sh` sign with these.
+  /// The app, keyboard and voice packaging scripts sign with these.
   var identifier: String {
     switch self {
     case .ocr: "dev.earthknow.TypingAssistant.OCR"
     case .localModel: "dev.earthknow.TypingAssistant.LocalModel"
     case .lomasub: "dev.earthknow.TypingAssistant.Lomasub"
+    case .keyboard: Keyboard.pimInputSourceID
     }
+  }
+
+  // A process that registered an input method can retain a stale TIS enabled list.
+  // Run the signed copy in Pim's bundle without starting its input server.
+  static func keyboardStatus() async -> Keyboard.InputMenuStatus {
+    guard team != nil else { return .unavailable }
+    let process = Process()
+    process.executableURL = keyboard.url
+    process.arguments = [Keyboard.InputMenuStatus.argument]
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    do {
+      try keyboard.run(process)
+      for _ in 0..<80 where process.isRunning {
+        try await Task.sleep(for: .milliseconds(25))
+      }
+    } catch {
+      if process.isRunning { process.terminate() }
+      return .unavailable
+    }
+    if process.isRunning {
+      process.terminate()
+      return .unavailable
+    }
+    guard process.terminationReason == .exit else { return .unavailable }
+    return Keyboard.InputMenuStatus(rawValue: process.terminationStatus) ?? .unavailable
   }
 
   /// Tests pass their own executables, which are not Pim's to vouch for.
@@ -46,6 +76,10 @@ enum BundledHelper: String, CaseIterable {
 
   /// macOS before 14.4 has no launch requirement, so Pim reads the signature itself.
   func check(_ file: URL, team: String?) throws {
+    try Self.check(file, identifier: identifier, team: team)
+  }
+
+  static func check(_ file: URL, identifier: String, team: String?) throws {
     var code: SecStaticCode?
     var requirement: SecRequirement?
     var information: CFDictionary?

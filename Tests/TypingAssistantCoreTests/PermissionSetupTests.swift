@@ -4,7 +4,7 @@ import Testing
 @testable import TypingAssistant
 
 @Test @MainActor func permissionSetupOnlyGuidesTheFirstLaunch() throws {
-  let suite = "Pim.permissions.\(UUID())"
+  let suite = TestSettings.suite("Pim.permissions")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   var events = [DiagnosticEvent]()
@@ -56,12 +56,13 @@ import Testing
 @MainActor func permissionSetupWindowReflectsLiveGrants() throws {
   for language in [AppLanguage.thai, .english] {
     let restore = overrideSettingsAppearance(language, mode: .apple)
-    let restoreRequest = preserveDefaults(["requestedScreenAccess"])
+    let restoreRequest = preserveDefaults(["requestedScreenAccess"] + featureKeys)
     defer {
       restoreRequest()
       restore()
     }
     UserDefaults.standard.removeObject(forKey: "requestedScreenAccess")
+    turnOn(.voice, .captureText)
     let fixture = SettingsFixture()
     defer { fixture.window.close() }
     let setup = fixture.settings.permissionSetup
@@ -162,7 +163,7 @@ import Testing
 @Test @MainActor func voicePermissionsFollowTheSelectedRecognizerWithoutRecording() {
   let restore = preserveDefaults(["voice"])
   defer { restore() }
-  Preferences.setVoice(VoicePreferences(engine: .apple))
+  Preferences.setVoice(VoicePreferences(enabled: true, engine: .apple))
   let model = SettingsModel()
   var status = VoiceAccess.Status.notDetermined
   model.readVoiceAccess = { _ in status }

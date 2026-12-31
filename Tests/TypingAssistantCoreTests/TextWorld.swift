@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreMedia
 
 @testable import TypingAssistant
 @testable import TypingAssistantCore
@@ -19,6 +20,17 @@ enum TextEvent: Equatable {
   case holdModifiers, releaseModifiers
   case press(ShortcutAction)
   case pressReplace
+  /// The main thread did not answer the event tap in time. The press does nothing and Pim says so,
+  /// unless a correction that is under way explains the wait.
+  case pressWhileBusy
+  /// Presses the keys with these English letters, whatever layout is on.
+  case keys(String)
+  /// The hands rest long enough for the suggestion line.
+  case rest
+  case clickLine
+  case dictate, stopDictating, cancelDictation
+  /// The decoder has heard more words, and with `isLast` it is done.
+  case hear(String, isLast: Bool)
   // The app
   case appInserts(String, atStart: Bool)
   case appClears
@@ -35,6 +47,8 @@ enum TextEvent: Equatable {
   case otherCopy(ClipboardEntry)
   case poll
   case minutePasses
+  /// A minute for the suggestion line, and its own check has not run since.
+  case offerRunsOut
   /// The user waits long enough for Auto.
   case pause
 
@@ -87,7 +101,15 @@ struct TextScenario: CustomStringConvertible {
   var answersInPlace = true
   /// Turns of the main queue that pass before a key reaches the session.
   var slowMain = 0
+  /// Nil: only the commands run, without the suggestion line and voice.
+  var others: OtherWriters?
   var steps: [TextStep] = []
+
+  struct OtherWriters: Equatable {
+    var line: DetectionMode?
+    /// How Pim can change the second field of the app.
+    var secondWay = AppHabits.Way.range
+  }
 
   var description: String {
     """
@@ -95,7 +117,7 @@ struct TextScenario: CustomStringConvertible {
       app: \(habits.difference)
       text: \(text.debugDescription), selected \(selection.location)+\(selection.length), \
     keyboard \(keyboard == .thai ? "Thai" : "English"), clipboard \(clipboard.rawValue)\
-    \(automatic ? ", Auto" : "")\(slowMain > 0 ? ", main queue \(slowMain) turns behind" : "")\
+    \(automatic ? ", Auto" : "")\(others.map { ", line \($0.line.map { "\($0)" } ?? "off"), second field \($0.secondWay.rawValue)" } ?? "")\(slowMain > 0 ? ", main queue \(slowMain) turns behind" : "")\
     \(steps.contains { $0.event == .press(.rewrite) } ? ", answer \(answer.debugDescription)\(answersInPlace ? "" : " in a card")" : "")
     \(steps.map { "  - \($0)" }.joined(separator: "\n"))
     """
@@ -123,9 +145,17 @@ struct TextScenario: CustomStringConvertible {
       var version: Int
     }
 
+    enum Writer { case command, line, voice }
+
     let number: Int
-    /// Nil for a correction that Auto makes.
+    /// Nil for a correction that Auto makes, and for words that voice writes.
     let action: ShortcutAction?
+    fileprivate(set) var writer: Writer
+    /// The words of voice belong to one dictation, and an edit in between starts a new part of it.
+    fileprivate(set) var dictation: Dictation?
+    var line: SuggestionOutcome?
+    /// What the line put in the place of its range.
+    fileprivate var lineText: String?
     fileprivate(set) var keyboard: String
     /// The press, and from the start of the work the time that counts.
     var started = ContinuousClock.now
@@ -143,6 +173,7 @@ struct TextScenario: CustomStringConvertible {
     var acted = false
     var wrote = false
     var pieces = 0
+    var axWrites: [TestField.AXSetter.Kind] = []
     var arrows = 0
     /// When Pim asked for its selection, and if it could read it soon after.
     var askedForSelection: ContinuousClock.Instant?
@@ -163,19 +194,60 @@ struct TextScenario: CustomStringConvertible {
     var inApp = 0
     var judged = false
 
-    init(number: Int, action: ShortcutAction?, keyboard: String, heldModifiers: Bool) {
+    init(
+      number: Int, action: ShortcutAction?, keyboard: String, heldModifiers: Bool,
+      writer: Writer = .command
+    ) {
+      self.writer = writer
       self.number = number
       self.action = action
       self.keyboard = keyboard
       self.heldModifiers = heldModifiers
     }
 
-    var name: String { "command \(number) (\(action?.rawValue ?? "auto"))" }
+    var name: String {
+      let kind = action?.rawValue ?? (writer == .voice ? "words" : "auto")
+      return "command \(number) (\(writer == .command ? "" : "\(writer) ")\(kind))"
+    }
+  }
+
+  /// One dictation as the person and the event tap see it.
+  @MainActor final class Dictation {
+    fileprivate var id: UUID?
+    /// The tap still sends the edits of the user to it.
+    fileprivate var isHeard = true
+    fileprivate var isFinishing = false
+    fileprivate var latestEdit: CMTime?
+    fileprivate var field: SimulatedField?
+    /// The words since the last edit, and every state of them that the decoder has reported.
+    fileprivate var words = ""
+    fileprivate var heard: [String] = []
+    /// Counts the edits, as the decoder starts again behind each of them.
+    fileprivate var segment = 0
+    /// The commands that wrote these words.
+    fileprivate var authors: Set<Int> = []
   }
 
   struct Fault: Equatable {
     let rule: String
     let text: String
+  }
+
+  /// What one reader of Pim knows of the apps. The commands and voice have a field each, as in the
+  /// app, and the suggestion line has a reader.
+  @MainActor private final class Eye {
+    let field = TestField("")
+    var isHolding = false
+    /// The element that `AccessibilityText` would keep.
+    var saved: SimulatedField?
+    var savedNode = 0
+    var told: [ObjectIdentifier: Int] = [:]
+    var toldFocus = 0
+    var toldSecret = 0
+    var toldFront = 0
+    var writeOrigin = UUID()
+    var writeTarget: SimulatedField?
+    var writePID: pid_t = 0
   }
 
   private struct Waiting {
@@ -186,13 +258,31 @@ struct TextScenario: CustomStringConvertible {
   }
 
   let scenario: TextScenario
-  let field = TestField("")
+  private let commandEye = Eye()
+  /// The one that asks now.
+  private lazy var eye = commandEye
+  /// The field of the commands. It also knows the keyboard of the Mac.
+  var field: TestField { commandEye.field }
   let board = MemoryCompatibilityPasteboard()
   let app = App(pid: 42_424)
   let other = App(pid: 42_425)
   let main: SimulatedField
   let second: SimulatedField
   private let elsewhere: SimulatedField
+  private let voiceEye = Eye()
+  private let lineEye = Eye()
+  private var eyes: [Eye] { voice == nil ? [commandEye] : [commandEye, voiceEye] }
+  private var voice: VoiceSession!
+  private var dictation: Dictation?
+  private var line: WorldLine?
+  private var lineFields: [String: PretendField] = [:]
+  /// Presses that the event tap has taken and not delivered.
+  private var presses: [Command] = []
+  private var knownKeyboard = ""
+  /// Two writers of Pim were at work in the same moment.
+  private(set) var overlaps = 0
+  private var voiceFailures: [VoiceSpeechError] = []
+  private var busyNotices = 0
   private var fields: [SimulatedField] { [main, second, elsewhere] }
   private(set) var session: CommandSession!
   private var commands: CommandController!
@@ -223,22 +313,11 @@ struct TextScenario: CustomStringConvertible {
   private var userWorkInApp = 0
   private var missingAnswers = 0
   private var lateInputAnswers = 0
-  private var isHolding = false
-  /// The element that `AccessibilityText` would keep.
-  private var saved: SimulatedField?
-  private var savedNode = 0
-  private var told: [ObjectIdentifier: Int] = [:]
   /// Counts moves of the focus inside an app, and of the keyboard between apps and panels.
   private var focusVersion = 0
-  private var toldFocus = 0
   /// The same for a field that turned into a password field. The same element can be both.
   private var secretVersion = 0
-  private var toldSecret = 0
   private var frontVersion = 0
-  private var toldFront = 0
-  private var writeOrigin = UUID()
-  private var writeTarget: SimulatedField?
-  private var writePID: pid_t = 0
   private var timers: [(timer: Timer, action: () -> Void)] = []
   private var copies = 0
   /// What the user or another app put on the clipboard last.
@@ -261,7 +340,7 @@ struct TextScenario: CustomStringConvertible {
   private struct Change {
     let before: String
     let after: String
-    let author: Int
+    let authors: Set<Int>
     let undone: Bool
     /// Pim read the result, so the same key may take it back.
     var verified: Bool
@@ -292,7 +371,7 @@ struct TextScenario: CustomStringConvertible {
     second = SimulatedField(
       "second field", pid: 910_002, text: "second l;ylfu",
       selection: NSRange(location: 13, length: 0),
-      habits: AppHabits(way: scenario.habits.way))
+      habits: AppHabits(way: scenario.others?.secondWay ?? scenario.habits.way))
     elsewhere = SimulatedField(
       "other app", pid: 910_003, text: "other 8iy[", selection: NSRange(location: 10, length: 0),
       habits: AppHabits())
@@ -308,81 +387,95 @@ struct TextScenario: CustomStringConvertible {
       }
       if !isLooking, board.holdsProtectedCopy { fault("C2", "Pim reads a protected clipboard") }
     }
-    connectField()
+    connect(commandEye)
     connectSession()
+    if let others = scenario.others { connect(others) }
   }
 
   // MARK: Wiring
 
-  private func connectField() {
+  /// Everything that happens inside belongs to the reader that asks.
+  private func through<Answer>(_ eye: Eye, _ ask: () -> Answer) -> Answer {
+    let last = self.eye
+    self.eye = eye
+    defer { self.eye = last }
+    return ask()
+  }
+
+  private func connect(_ eye: Eye) {
+    let field = eye.field
     field.keyboardID = scenario.keyboard.rawValue
-    field.onContextRead = { [unowned self] in readContext() }
+    field.onContextRead = { [unowned self] in through(eye) { readContext() } }
     field.afterContextRead = { [unowned self] in question() }
     field.onCountRead = { [unowned self] in
-      question("count \(saved?.shown.count.map(String.init) ?? "-")")
-      load()
+      through(eye) {
+        question("count \(eye.saved?.shown.count.map(String.init) ?? "-")")
+        load()
+      }
     }
     field.readCharacterCount = { [unowned self] in
-      saved.flatMap { isInFront($0) ? $0.shown.count : nil }
+      eye.saved.flatMap { isInFront($0) ? $0.shown.count : nil }
     }
-    field.rangeContext = { [unowned self] in
-      guard field.readsSavedField || isHolding else { return field.context }
-      question()
-      guard let saved, isInFront(saved) else { return nil }
-      load()
-      return TextContext(origin: field.origin, selection: saved.shown.selection)
+    field.rangeContext = { [unowned self, unowned field] in
+      through(eye) {
+        guard field.readsSavedField || eye.isHolding else { return field.context }
+        question()
+        guard let saved = eye.saved, isInFront(saved) else { return nil }
+        load()
+        return TextContext(origin: field.origin, selection: saved.shown.selection)
+      }
     }
-    field.mayRead = { [unowned self] range in
+    field.mayRead = { range in
       guard let places = Range(range) else { return false }
-      return saved?.shown.unreadable.intersects(integersIn: places) != true
+      return eye.saved?.shown.unreadable.intersects(integersIn: places) != true
     }
     field.afterRead = { [unowned self] in question("after reading \($0)") }
-    field.beforeHolds = { [unowned self] in isHolding = true }
-    field.afterHolds = { [unowned self] in isHolding = false }
-    field.onKeyboardQuestion = { [unowned self] in
+    field.beforeHolds = { eye.isHolding = true }
+    field.afterHolds = { eye.isHolding = false }
+    field.onKeyboardQuestion = { [unowned self, unowned field] in
       question()
-      field.keyboardIsElsewhere = panelIsOpen || front.pid != writePID
-      toldFront = frontVersion
+      field.keyboardIsElsewhere = panelIsOpen || front.pid != eye.writePID
+      eye.toldFront = frontVersion
     }
     field.afterKeyboardQuestion = { [unowned self] in question() }
     field.keyboardModifiers = { [unowned self] in askModifiers() }
-    field.canDispatch = { [unowned self] evidence in
+    field.canDispatch = { [unowned self, unowned field] evidence in
       evidence.permitsKeyboardPost(
-        secureInput: hidesKeys, origin: field.origin, expectedOrigin: writeOrigin,
-        foregroundPID: front.pid, destination: writePID)
+        secureInput: hidesKeys, origin: field.origin, expectedOrigin: eye.writeOrigin,
+        foregroundPID: front.pid, destination: eye.writePID)
     }
-    field.willReplace = { [unowned self] in
-      writeOrigin = field.origin
-      writeTarget = saved
-      writePID = front.pid
-      let habits = saved?.habits ?? .init()
+    field.willReplace = { [unowned self, unowned field] in
+      eye.writeOrigin = field.origin
+      eye.writeTarget = eye.saved
+      eye.writePID = front.pid
+      let habits = eye.saved?.habits ?? .init()
       field.rejectsSelect = habits.way == .arrowKeys
       field.axSetter =
         switch habits.way {
-        case .range: setter(.range)
-        case .selectedText, .terminal: setter(.selectedText)
+        case .range: setter(.range, of: eye)
+        case .selectedText, .terminal: setter(.selectedText, of: eye)
         default: nil
         }
     }
-    field.setSelection = { [unowned self] range in select(range) }
+    field.setSelection = { [unowned self] range in through(eye) { select(range) } }
     field.keyboardEvents = { [unowned self] event in
       guard event.type == .keyDown else { return true }
-      receive(event, in: writePID)
+      through(eye) { receive(event, in: eye.writePID) }
       return true
     }
   }
 
-  private func setter(_ kind: TestField.AXSetter.Kind) -> TestField.AXSetter {
+  private func setter(_ kind: TestField.AXSetter.Kind, of eye: Eye) -> TestField.AXSetter {
     .init(
-      kind: kind, isFront: { [unowned self] in !hidesKeys && front.pid == writePID },
-      write: { [unowned self] range, text in write(kind, range, text) })
+      kind: kind, isFront: { [unowned self] in !hidesKeys && front.pid == eye.writePID },
+      write: { [unowned self] range, text in through(eye) { write(kind, range, text) } })
   }
 
   private func focusedElement() -> AXUIElement? {
     question()
     // A terminal that hides its cursor says nothing about its panes either.
     guard let focused = front.focused, focused.habits.way != .prompt else { return nil }
-    toldFocus = focusVersion
+    eye.toldFocus = focusVersion
     return focused.element
   }
 
@@ -390,17 +483,17 @@ struct TextScenario: CustomStringConvertible {
     ReplacementEnvironment(
       processTrusted: { true },
       secureInputEnabled: { [unowned self] in
-        if hidesKeys { toldSecret = secretVersion }
+        if hidesKeys { eye.toldSecret = secretVersion }
         return hidesKeys
       },
       frontmostPID: { [unowned self] in
         question()
-        toldFront = frontVersion
+        eye.toldFront = frontVersion
         return panelIsOpen ? nil : front.pid
       },
       frontAppPID: { [unowned self] in
         question()
-        toldFront = frontVersion
+        eye.toldFront = frontVersion
         return front.pid
       },
       focusedElement: { [unowned self] _ in focusedElement() },
@@ -408,7 +501,7 @@ struct TextScenario: CustomStringConvertible {
       focusedWindow: { [unowned self] _ in front.window },
       subrole: { [unowned self] element in
         question()
-        toldSecret = secretVersion
+        eye.toldSecret = secretVersion
         let field = front.focused.flatMap { CFEqual($0.element, element) ? $0 : nil }
         return field?.isPassword == true
           ? (.success, kAXSecureTextFieldSubrole) : (.attributeUnsupported, nil)
@@ -426,6 +519,53 @@ struct TextScenario: CustomStringConvertible {
         guard event.type == .keyDown else { return }
         receive(event, in: pid)
       })
+  }
+
+  private func connect(_ others: TextScenario.OtherWriters) {
+    connect(voiceEye)
+    voiceEye.field.forDictation = true
+    voice = VoiceSession(
+      field: voiceEye.field,
+      mayWrite: { [unowned self] in dictation?.isHeard == true && front === app && !hidesKeys },
+      latestEdit: { [unowned self] in dictation?.latestEdit })
+    knownKeyboard = field.keyboardID
+    guard let mode = others.line else { return }
+    let line = WorldLine(
+      mode,
+      view: .init(
+        focused: { [unowned self] in lineField() },
+        front: { [unowned self] in panelIsOpen ? nil : front.pid },
+        hidesKeys: { [unowned self] in hidesKeys },
+        keyboard: { [unowned self] in field.keyboardID },
+        select: { [unowned self] in field.selectKeyboard($0) },
+        ask: { [weak self] ask in Self.onMain { if self != nil { ask() } } }),
+      commands: commands,
+      outcome: { Press.command?.line = $0 })
+    self.line = line
+  }
+
+  /// The reader of the line has a thread of its own, and the world lives on the main one. The
+  /// question still belongs to the press that the reader works for.
+  private nonisolated static func onMain(_ ask: @escaping @MainActor @Sendable () -> Void) {
+    let pressed = Press.command
+    DispatchQueue.main.sync {
+      MainActor.assumeIsolated { Press.$command.withValue(pressed) { ask() } }
+    }
+  }
+
+  private func openLine() async {
+    guard let line else { return }
+    await line.open()
+    let take = line.monitor.onSentenceCommand
+    line.monitor.onSentenceCommand = { [unowned self] id in
+      guard !presses.isEmpty else { return fault("B2", "the line takes a press that nobody made") }
+      let command = presses.removeFirst()
+      lineWorks(on: command) { take(id) }
+    }
+    line.monitor.onAction = { [unowned self] action in
+      guard !presses.isEmpty else { return fault("B2", "\(action) without a press") }
+      deliver(presses.removeFirst(), action)
+    }
   }
 
   private func connectSession() {
@@ -488,11 +628,21 @@ extension TextWorld {
     isAsking = true
     defer { isAsking = false }
     questions += 1
-    workApps()
-    fireDue()
-    publish()
-    field.protected = isSecure
-    field.keyboardIsElsewhere = panelIsOpen
+    through(commandEye) {
+      workApps()
+      fireDue()
+      publish()
+    }
+    for eye in eyes {
+      eye.field.protected = isSecure
+      eye.field.keyboardIsElsewhere = panelIsOpen
+    }
+    guard let line else { return }
+    line.setHidesKeys(hidesKeys)
+    if field.keyboardID != knownKeyboard {
+      knownKeyboard = field.keyboardID
+      toMain(nil) { line.session?.layoutChanged() }
+    }
   }
 
   private func workApps() {
@@ -508,7 +658,7 @@ extension TextWorld {
   private func publish() {
     for field in fields {
       let seen = field.publish(at: questions)
-      guard field === saved, let delay = field.habits.notifiesAfter else { continue }
+      guard field === commandEye.saved, let delay = field.habits.notifiesAfter else { continue }
       if seen.text { notify(after: delay) { $0.textDidChange(valueChanged: true) } }
       if seen.selection { notify(after: delay) { $0.textDidChange() } }
     }
@@ -526,53 +676,101 @@ extension TextWorld {
 
   private func readContext() {
     question(
-      "context \(saved.map { "\($0.shown.selection) \($0.shown.text.debugDescription)" } ?? "-")")
+      "context \(eye.saved.map { "\($0.shown.selection) \($0.shown.text.debugDescription)" } ?? "-")"
+    )
     // A panel hides the field and leaves it known, but not from Pim's own write.
-    guard !panelIsOpen || field.isWriting else { return }
+    guard !panelIsOpen || eye.field.isWriting else { return }
     if lateInputAnswers > 0, FocusedElement.isInputQuery {
       lateInputAnswers -= 1
       _ = FocusedElement.withTimeoutThresholds(command: .zero, input: .zero) {
         FocusedElement.query(AXUIElementCreateApplication(999_991)) { .cannotComplete }
       }
-      field.exposesContext = false
+      eye.field.exposesContext = false
       return
     }
     let now = front.focused
-    (toldFocus, toldFront, toldSecret) = (focusVersion, frontVersion, secretVersion)
+    (eye.toldFocus, eye.toldFront, eye.toldSecret) = (focusVersion, frontVersion, secretVersion)
     let answers = missingAnswers == 0
     if !answers {
       missingAnswers -= 1
       active?.missedAnswer = true
     }
     guard answers, let now, !now.isPassword, now.habits.way.showsText else {
-      field.exposesContext = false
-      field.origin = UUID()
-      saved = nil
+      eye.field.exposesContext = false
+      eye.field.origin = UUID()
+      eye.saved = nil
       return
     }
-    if saved !== now || savedNode != now.node {
-      field.origin = UUID()
-      saved = now
-      savedNode = now.node
+    if eye.saved !== now || eye.savedNode != now.node {
+      eye.field.origin = UUID()
+      eye.saved = now
+      eye.savedNode = now.node
     }
-    field.exposesContext = true
-    field.isTerminal = now.habits.way == .terminal && now === main
+    eye.field.exposesContext = true
+    eye.field.isTerminal = now.habits.way == .terminal && now === main
     load()
+  }
+
+  /// The field with the focus, as the reader of the line gets it.
+  private func lineField() -> WorldApp.Focused {
+    question("focus for the line")
+    guard missingAnswers == 0 else {
+      missingAnswers -= 1
+      return (.cannotComplete, nil)
+    }
+    guard let focused = front.focused else { return (.noValue, nil) }
+    (lineEye.toldFocus, lineEye.toldFront) = (focusVersion, frontVersion)
+    let node = focused.node
+    let name = "\(focused.name) \(node)"
+    if let known = lineFields[name] { return (.success, known) }
+    let view = PretendField(identity: lineFields.count + 1)
+    lineFields[name] = view
+    view.edit {
+      $0.beforeAnswer = { [weak self, weak focused] in
+        Self.onMain { if let self, let focused { self.show(focused, node: node, in: view) } }
+      }
+      $0.takesReplacement = { [weak self, weak focused] range, text in
+        Self.onMain { if let self, let focused { self.lineWrites(range, text, in: focused) } }
+      }
+    }
+    return (.success, view)
+  }
+
+  private func show(_ field: SimulatedField, node: Int, in view: PretendField) {
+    question()
+    let isSilent = missingAnswers > 0 || node != field.node
+    if missingAnswers > 0 { missingAnswers -= 1 }
+    let shown = field.shown
+    let (isPassword, showsText) = (field.isPassword, field.habits.way.showsText)
+    let hasKeyboard = front.focused === field && !panelIsOpen && !hidesKeys
+    let isWritable = field.habits.way == .range
+    lineEye.toldSecret = secretVersion
+    if hasKeyboard { (lineEye.toldFocus, lineEye.toldFront) = (focusVersion, frontVersion) }
+    if !isSilent { lineEye.told[ObjectIdentifier(field)] = shown.version }
+    view.edit {
+      $0.text = shown.text
+      ($0.caret, $0.selected) = (shown.selection.location, shown.selection.length)
+      $0.role = showsText ? "AXTextArea" : "AXGroup"
+      $0.isProtected = isPassword
+      $0.isSilent = isSilent
+      $0.hasKeyboard = hasKeyboard
+      $0.canReplace = isWritable
+    }
   }
 
   /// Copies what the AX tree shows of the saved field into the text view of the double.
   private func load() {
-    guard let saved else { return }
+    guard let saved = eye.saved else { return }
     let shown = saved.shown
-    if field.view.string != shown.text { field.view.string = shown.text }
-    field.reportedSelection = shown.selection
+    if eye.field.view.string != shown.text { eye.field.view.string = shown.text }
+    eye.field.reportedSelection = shown.selection
     if let current = active, shown.selection.length > 0, saved.selectedBy == .pim(current.number),
       current.inApp == 0, saved.isSettled, let asked = current.askedForSelection,
       asked.duration(to: .now) < .milliseconds(80)
     {
       current.sawSelection = true
     }
-    told[ObjectIdentifier(saved)] = shown.version
+    eye.told[ObjectIdentifier(saved)] = shown.version
   }
 
   private func askModifiers() -> CGEventFlags {
@@ -583,10 +781,10 @@ extension TextWorld {
   private func target(_ request: CommandSession.TargetRequest) -> CommandSession.Target? {
     let command = begin(request.action)
     question()
-    (toldFront, toldSecret) = (frontVersion, secretVersion)
+    (eye.toldFront, eye.toldSecret) = (frontVersion, secretVersion)
     let focused = front.focused
     // A terminal says nothing about its panes.
-    if focused?.habits.way != .prompt || !command.acted { toldFocus = focusVersion }
+    if focused?.habits.way != .prompt || !command.acted { eye.toldFocus = focusVersion }
     if !command.acted { command.start = snapshot(focused) }
     if panelIsOpen {
       return .init(method: .clipboardFree, blocked: .keyboardElsewhere, bundle: "app")
@@ -634,6 +832,7 @@ extension TextWorld {
 
   private func show(_ effect: CommandSession.Effect) {
     switch effect {
+    case .showNotice(S.busyShortcut.s, _, _): busyNotices += 1
     case .showNotice(let text, _, _): active?.said.append(text)
     case .showAIResult(let result): shownAnswer = result
     case .hideAIResult, .showAIFailure: shownAnswer = nil
@@ -644,24 +843,27 @@ extension TextWorld {
 
 // MARK: What Pim does
 
+/// Every task that the session starts for a press inherits it. Auto has none.
+/// Outside the class, because Swift 6.3 gives the macro's storage in there the main actor.
+private enum Press {
+  @TaskLocal static var command: TextWorld.Command?
+}
+
 extension TextWorld {
   private enum Act { case select, extend, move, write, copy, paste, undo }
 
-  /// Every task that the session starts for a press inherits it. Auto has none.
-  @TaskLocal private static var pressed: Command?
-
   /// The command that works now.
-  private var active: Command? { Self.pressed ?? current }
+  private var active: Command? { Press.command ?? current }
 
   private func begin(_ action: ShortcutAction?) -> Command {
     // Pim asks for the target again around a Retype and for an answer in a card.
-    if let pressed = Self.pressed, pressed.hasBegun { return pressed }
+    if let pressed = Press.command, pressed.hasBegun { return pressed }
     let command =
-      Self.pressed
+      Press.command
       ?? Command(
         number: records.count + 1, action: action, keyboard: field.keyboardID,
         heldModifiers: !modifiers.isEmpty)
-    if Self.pressed == nil { records.append(command) }
+    if Press.command == nil { records.append(command) }
     // The session waits for one command before it looks at the next.
     if let current { end(current) }
     clock += 1
@@ -673,6 +875,57 @@ extension TextWorld {
     current = command
     command.start = snapshot(front.focused)
     return command
+  }
+
+  /// The line and voice begin without asking for a target, and nobody waits for them.
+  private func start(_ command: Command, by writer: Command.Writer) {
+    clock += 1
+    command.writer = writer
+    command.beganAt = clock
+    command.started = .now
+    command.keyboard = field.keyboardID
+    command.start = snapshot(front.focused)
+  }
+
+  private func made(_ writer: Command.Writer, _ action: ShortcutAction?) -> Command {
+    let command = Command(
+      number: records.count + 1, action: action, keyboard: field.keyboardID,
+      heldModifiers: !modifiers.isEmpty, writer: writer)
+    records.append(command)
+    return command
+  }
+
+  /// A press or a click that the line has taken.
+  private func lineWorks(on command: Command, _ take: () -> Void) {
+    start(command, by: .line)
+    Press.$command.withValue(command) { take() }
+    endWithLine(command)
+  }
+
+  private func endWithLine(_ command: Command) {
+    Task { @MainActor [self] in
+      await line?.session?.work?.value
+      end(command)
+    }
+  }
+
+  private func lineWrites(_ range: NSRange, _ text: String, in target: SimulatedField) {
+    through(lineEye) {
+      let command: Command
+      if let pressed = Press.command, pressed.writer == .line, pressed.ended == nil {
+        command = pressed
+      } else {
+        command = made(.line, nil)
+        start(command, by: .line)
+        endWithLine(command)
+      }
+      // The tap can note a key between the last look of the line and its write.
+      if keyOrClickWaits { command.raced = true }
+      lineEye.writeTarget = target
+      lineEye.writePID = front.pid
+      command.lineText = text
+      _ = Press.$command.withValue(command) { write(.range, range, text) }
+    }
   }
 
   private func snapshot(_ field: SimulatedField?) -> Command.Start {
@@ -706,7 +959,17 @@ extension TextWorld {
       command.start = snapshot(field)
     }
     let first = act == .write && !command.wrote || [.extend, .copy, .paste, .undo].contains(act)
-    if first || act == .select, keyOrClickWaits {
+    for other in records where other !== command && other.ended == nil && other.wrote {
+      guard other.writer != command.writer,
+        target?.edits.contains(where: { $0.author == .pim(other.number) }) == true
+      else { continue }
+      overlaps += 1
+      (other.raced, command.raced) = (true, true)
+      note("  \(other.name) is still at work")
+    }
+    if first || act == .select, keyOrClickWaits, command.writer == .voice, command.action == .undo {
+      known("Undo of a dictation does not look for waiting keys", command)
+    } else if first || act == .select, keyOrClickWaits, command.writer != .line {
       fault("S4", "\(act) of \(command.name) while a key or click waits")
     }
     let hadWritten = command.wrote
@@ -728,14 +991,16 @@ extension TextWorld {
       movedBeforeLook = false
     }
     if let target {
-      let knows = told[ObjectIdentifier(target)] ?? -1
+      let knows = eye.told[ObjectIdentifier(target)] ?? -1
       // Pim's own change before this command can also be missing from what the app shows.
       let last = hadWritten && act != .undo ? target.disturbed : target.version
       if target.habits.way.showsText, last > knows, act != .move { command.raced = true }
       if hadWritten, target.habits.reply == .deniesAndWrites, target.version > knows {
         known("the app says no, writes and shows it too late", command)
       }
-      if toldFocus < focusVersion || toldFront < frontVersion || toldSecret < secretVersion {
+      if eye.toldFocus < focusVersion || eye.toldFront < frontVersion
+        || eye.toldSecret < secretVersion
+      {
         command.raced = true
       }
       if target.isPassword {
@@ -784,7 +1049,7 @@ extension TextWorld {
 
   /// AXSelectedTextRange. It goes to the field that Pim read last.
   private func select(_ shown: NSRange) {
-    let target = field.isWriting ? writeTarget ?? saved : saved
+    let target = eye.field.isWriting ? eye.writeTarget ?? eye.saved : eye.saved
     guard let target else { return }
     let isUsers =
       shown.length == 0
@@ -800,7 +1065,7 @@ extension TextWorld {
   private func write(_ kind: TestField.AXSetter.Kind, _ range: NSRange, _ text: String)
     -> (status: AXError, accepted: Bool?)
   {
-    guard let target = writeTarget else { return (.invalidUIElement, nil) }
+    guard let target = eye.writeTarget else { return (.invalidUIElement, nil) }
     let reply = target.habits.reply
     guard let command = act(.write, on: target) else { return (.failure, nil) }
     if target.habits.way == .terminal, text.unicodeScalars.contains(where: { $0.value < 32 }) {
@@ -808,12 +1073,15 @@ extension TextWorld {
     }
     note("  AX write \(text.debugDescription) over \(range), \(reply.rawValue)")
     if reply.writes {
+      command.axWrites.append(kind)
       command.pieces += 1
       let seen = target.disturbed
       toApp(command) { [unowned self] in
         if target.disturbed > seen { command.raced = true }
         let place = kind == .range ? target.place(range) : target.selection
-        target.replace(place, with: text, by: .pim(command.number), isTyped: false)
+        target.replace(
+          place, with: text, by: .pim(command.number), isTyped: false,
+          takesCaret: command.writer != .line)
         afterChange(of: target)
       }
     } else if reply == .refuses {
@@ -834,6 +1102,8 @@ extension TextWorld {
   }
 
   private func receive(_ event: CGEvent, in pid: pid_t) {
+    // What Pim posts comes through its own tap again.
+    line?.monitor.note(.interruption)
     let code = event.getIntegerValueField(.keyboardEventKeycode)
     let app = pid == app.pid ? app : other
     let target = app.focused
@@ -929,7 +1199,7 @@ extension TextWorld {
       if !text.isEmpty, text.last?.isNewline != true { text += "\n" }
     }
     guard !text.isEmpty else { return }
-    told[ObjectIdentifier(field)] = field.version
+    eye.told[ObjectIdentifier(field)] = field.version
     let revision = board.changeCount
     let isWaiting = compatibility.clipboardCaptureInFlight
     let isLate =
@@ -997,15 +1267,134 @@ extension TextWorld {
     hop(scenario.slowMain)
   }
 
+  /// What the event tap makes of an input. Voice follows the caret after a plain edit, and every
+  /// other key ends the dictation.
+  private enum Tapped {
+    case edit(UInt16)
+    case click, drag, other
+  }
+
+  private func tap(_ input: Tapped) {
+    guard voice != nil, !hidesKeys else { return }
+    switch input {
+    case .edit(let key):
+      editDictation()
+      line?.key(key)
+    case .click:
+      editDictation()
+      line?.click()
+    case .drag:
+      editDictation()
+      interruptDictation()
+      line?.click()
+    case .other:
+      interruptDictation()
+      line?.monitor.note(.interruption)
+    }
+  }
+
+  private func editDictation() {
+    guard let dictation, dictation.isHeard else { return }
+    dictation.latestEdit = CMClockGetTime(CMClockGetHostTimeClock())
+    toMain(nil) { [unowned self] in
+      guard dictation.isHeard, voice.isActive else { return }
+      guard !dictation.isFinishing else {
+        let command = made(.voice, nil)
+        command.dictation = dictation
+        start(command, by: .voice)
+        voiceWorks(on: command) { await $0.validateFinalEdit() }
+        return
+      }
+      if voice.followCaret() { note("words are left out") }
+      closeDictation()
+      // The decoder starts again behind the edit.
+      dictation.segment += 1
+      dictation.words = ""
+      dictation.heard = []
+      dictation.authors = []
+    }
+  }
+
+  private func interruptDictation() {
+    guard let dictation, dictation.isHeard else { return }
+    dictation.isHeard = false
+    toMain(nil) { [unowned self] in
+      voice.interrupt()
+      closeDictation()
+    }
+  }
+
+  private func closeDictation() {
+    guard let dictation, !voice.isActive else { return }
+    dictation.isHeard = false
+    self.dictation = nil
+    if let failure = voice.failure { voiceFailures.append(failure) }
+  }
+
+  /// As `AppDelegate` and `VoiceController` start a dictation.
+  private func dictate() {
+    guard voice != nil, !hidesKeys, dictation == nil, front === app, !panelIsOpen else { return }
+    let dictation = Dictation()
+    self.dictation = dictation
+    line?.monitor.note(.interruption)
+    toMain(nil) { [unowned self] in
+      guard dictation.isHeard, session.prepareForVoice() else {
+        dictation.isHeard = false
+        self.dictation = nil
+        return
+      }
+      clock += 1
+      forgotAt.append(clock)
+      dictation.field = front.focused
+      dictation.id = voice.begin(engine: .apple)
+      closeDictation()
+    }
+  }
+
+  private func hear(_ words: String, isLast: Bool) {
+    guard let dictation else { return }
+    if isLast { dictation.isFinishing = true }
+    toMain(nil) { [unowned self] in
+      guard self.dictation === dictation, let id = dictation.id else { return }
+      dictation.words += words
+      let words = dictation.words
+      dictation.heard.append(words)
+      let command = made(.voice, nil)
+      command.dictation = dictation
+      start(command, by: .voice)
+      let segment = dictation.segment
+      voiceWorks(on: command) {
+        // As `VoiceController`: words from before an edit have lost their place.
+        guard dictation.segment == segment else { return }
+        await $0.receive(isLast ? .final(words) : .partial(words), for: id)
+      }
+    }
+  }
+
+  private func voiceWorks(
+    on command: Command, _ work: @escaping @MainActor (VoiceSession) async -> Void
+  ) {
+    Press.$command.withValue(command) {
+      Task { @MainActor [self] in
+        await work(voice)
+        end(command)
+        closeDictation()
+      }
+    }
+  }
+
   /// A key or a click. The tap of Pim sees it before the app does.
-  private func input(_ work: (() -> Void)?) {
+  private func input(_ tapped: Tapped, _ work: (() -> Void)?) {
+    tap(tapped)
     noteInterruption()
     current?.movedOn = true
     typedInRun = []
     movedBeforeLook = false
     clock += 1
     touchedAt.append(clock)
-    if !hidesKeys { toMain(\.input) { [unowned self] in session.contextChanged() } }
+    if !hidesKeys {
+      toMain(\.input) { [unowned self] in MovedOn.elsewhere(voice: voice, session: session) }
+    }
     if let work { fromUser(work) }
   }
 
@@ -1047,42 +1436,70 @@ extension TextWorld {
     lastFired = questions
     switch step.event {
     case .type(let text): for scalar in text.unicodeScalars { type(String(scalar)) }
-    case .backspace: edit { $0.backspace(by: .user) }
-    case .arrowLeft: edit { $0.left(extending: false, by: .user) }
+    case .keys(let letters):
+      for unit in letters.utf16 {
+        type(
+          WorldLine.text(
+            ofKeys: String(decoding: [unit], as: UTF16.self),
+            in: KeyboardLayout(sourceID: field.keyboardID)))
+      }
+    case .rest: toMain(nil) { [unowned self] in line?.pass(.milliseconds(850)) }
+    case .clickLine: clickLine()
+    case .dictate: dictate()
+    case .stopDictating: dictation?.isFinishing = true
+    case .cancelDictation:
+      guard let dictation, dictation.isHeard else { return }
+      dictation.isHeard = false
+      toMain(nil) { [unowned self] in
+        voice.cancel()
+        closeDictation()
+      }
+    case .hear(let words, let isLast): hear(words, isLast: isLast)
+    case .backspace: edit(.edit(51)) { $0.backspace(by: .user) }
+    case .arrowLeft: edit(.edit(123)) { $0.left(extending: false, by: .user) }
     case .click(let percent):
-      edit { $0.select(NSRange(location: $0.units.count * percent / 100, length: 0), by: .user) }
+      edit(.click) {
+        $0.select(NSRange(location: $0.units.count * percent / 100, length: 0), by: .user)
+      }
     case .select(let from, let to):
-      edit {
+      edit(.drag) {
         let start = $0.units.count * min(from, to) / 100
         let end = $0.units.count * max(from, to) / 100
         $0.select(NSRange(location: start, length: end - start), by: .user)
       }
     case .selectAgain:
-      edit { [scenario] in $0.select(scenario.selection, by: .user) }
+      edit(.drag) { [scenario] in $0.select(scenario.selection, by: .user) }
     case .copy:
       let isHere = front === app && !panelIsOpen
-      input { [unowned self] in if isHere { copySelection(in: app, for: nil) } }
+      input(.other) { [unowned self] in if isHere { copySelection(in: app, for: nil) } }
     case .scroll:
       noteInterruption()
       current?.movedOn = true
-      toMain(\.scrolls) { [unowned self] in if !session.isWriting { session.contextChanged() } }
+      if !hidesKeys { line?.scroll() }
+      toMain(\.scrolls) { [unowned self] in
+        guard !session.isWriting else { return }
+        MovedOn.elsewhere(voice: voice, session: session)
+      }
     case .switchApp:
-      input(nil)
+      input(.other, nil)
       bringForward(other)
     case .switchBack:
-      input(nil)
+      input(.other, nil)
       bringForward(app)
     case .openPanel:
-      input(nil)
+      input(.other, nil)
       movePanel(true)
     case .closePanel:
-      input(nil)
+      input(.other, nil)
       movePanel(false)
     case .panelComesForward: movePanel(true)
     case .holdModifiers: modifiers = [.maskControl, .maskAlternate, .maskCommand]
     case .releaseModifiers: modifiers = []
     case .press(let action): press(action)
     case .pressReplace: pressReplace()
+    case .pressWhileBusy:
+      let press = ContinuousClock.now
+      toMain(nil) { [unowned self] in if !keyOrClickWaits { session.setBusyNotice(press) } }
     case .appInserts(let text, let atStart):
       let place = NSRange(location: atStart ? 0 : main.units.count, length: 0)
       disturb { $0.replace(place, with: text, by: .app) }
@@ -1105,6 +1522,12 @@ extension TextWorld {
     case .anotherAppComesForward: bringForward(other)
     case .otherCopy(let entry): copyByOther(entry)
     case .poll:
+      if dictation != nil {
+        toMain(nil) { [unowned self] in
+          FocusedElement.withInputBudget { voice.validateContext() }
+          closeDictation()
+        }
+      }
       guard session.mayNeedContextValidation else { return }
       toMain(nil) { [unowned self] in
         FocusedElement.withInputBudget { session.validateContext() }
@@ -1116,6 +1539,9 @@ extension TextWorld {
       let due = timers.filter(\.timer.isValid)
       timers = []
       for timer in due { timer.action() }
+      voice?.invalidateUndo()
+      line?.pass(.seconds(61))
+    case .offerRunsOut: line?.skip(.seconds(61))
     case .pause: break
     }
   }
@@ -1126,15 +1552,18 @@ extension TextWorld {
     touchedAt.append(clock)
     let target = front
     let focus = focusVersion
+    if voice != nil, !hidesKeys {
+      interruptDictation()
+      for unit in text.utf16 { line?.type(unit, in: KeyboardLayout(sourceID: field.keyboardID)) }
+    }
     if !hidesKeys {
       let layout =
         KeyboardLayout.inferred(for: text, activeKeyboardID: field.keyboardID)
       toMain(\.typing, units: text.utf16.count) { [unowned self] in
         if focusVersion != focus { movedBeforeLook = true }
-        FocusedElement.withInputBudget {
-          session.typed(
-            text, layout: layout, mode: scenario.automatic ? "Auto" : "Manual", asynchronous: true)
-        }
+        MovedOn.typed(
+          text, layout: layout, mode: scenario.automatic ? "Auto" : "Manual",
+          line: line?.session, voice: voice, session: session)
         if waiting.typing == 0 { commands.typingQueueDrained() }
       }
     }
@@ -1144,14 +1573,14 @@ extension TextWorld {
       userSelection(over: now)
       insert(text, in: now, by: .user)
       typedInRun.insert(ObjectIdentifier(now))
-      told[ObjectIdentifier(now)] =
-        now.habits.way.showsText ? told[ObjectIdentifier(now)] : now.version
+      eye.told[ObjectIdentifier(now)] =
+        now.habits.way.showsText ? eye.told[ObjectIdentifier(now)] : now.version
     }
   }
 
-  private func edit(_ change: @escaping (SimulatedField) -> Void) {
+  private func edit(_ tapped: Tapped, _ change: @escaping (SimulatedField) -> Void) {
     let isHere = front === app && !panelIsOpen
-    input { [unowned self] in
+    input(tapped) { [unowned self] in
       guard isHere, let now = app.focused else { return }
       userSelection(over: now)
       change(now)
@@ -1170,14 +1599,15 @@ extension TextWorld {
     // A terminal says nothing about its panes.
     if scenario.habits.way == .prompt { hasLostTrack = true }
     lookAgain()
+    if let line, let delay = scenario.habits.notifiesAfter {
+      notifications.append(
+        (questions + delay, { [unowned self] in toMain(nil) { line.moveFocus() } }))
+    }
+    let saved = commandEye.saved
     guard let delay = scenario.habits.notifiesAfter, saved === main || saved === second else {
       return
     }
-    notify(after: delay) { [unowned self] session in
-      session.focusChanged()
-      _ = self.field.context
-      session.textDidChange(checkingUndo: true)
-    }
+    notify(after: delay) { $0.focusChanged() }
   }
 
   /// The focus moved in the moment of the press. No one can say which field was meant.
@@ -1203,7 +1633,15 @@ extension TextWorld {
     panelIsOpen = false
     frontVersion += 1
     lookAgain()
-    toMain(nil) { [unowned self] in session.invalidate(preservingAIResult: true) }
+    toMain(nil) { [unowned self] in
+      line?.monitor.activateApp(enabled: true, bundle: "test.app")
+      if voice != nil {
+        dictation?.isHeard = false
+        voice.interrupt()
+        closeDictation()
+      }
+      session.invalidate(preservingAIResult: true)
+    }
   }
 
   private func copyByOther(_ entry: ClipboardEntry) {
@@ -1222,23 +1660,58 @@ extension TextWorld {
   }
 
   private func press(_ action: ShortcutAction) {
+    // macOS gives the tap no key at all then.
+    if voice != nil, hidesKeys { return }
     noteInterruption(leavesPlace: true)
-    let command = Command(
-      number: records.count + 1, action: action, keyboard: field.keyboardID,
-      heldModifiers: !modifiers.isEmpty)
-    records.append(command)
-    toMain(\.shortcuts) { [unowned self] in
-      if shownAnswer != nil { command.start = snapshot(front.focused) }
-      let settings =
-        action == .layout ? Settings() : Settings(ai: AIOptions())
-      let task = Self.$pressed.withValue(command) {
-        session.handle(action, settings: settings, invocation: .shortcut)
-      }
-      Task { @MainActor [self] in
-        await task.value
-        end(command)
-      }
+    if voice != nil { interruptDictation() }
+    let command = made(.command, action)
+    guard let line, !action.isAI else {
+      if voice != nil { line?.monitor.note(.interruption) }
+      return toMain(\.shortcuts) { [unowned self] in deliver(command, action) }
     }
+    presses.append(command)
+    line.press(action)
+    toMain(\.shortcuts) { [unowned self] in
+      // Another app came forward before the main thread got the press.
+      guard let index = presses.firstIndex(where: { $0 === command }) else { return }
+      presses.remove(at: index)
+      note("\(command.name) is discarded")
+      end(command)
+    }
+  }
+
+  private func deliver(_ command: Command, _ action: ShortcutAction) {
+    if shownAnswer != nil { command.start = snapshot(front.focused) }
+    let task = Press.$command.withValue(command) { run(action, for: command) }
+    Task { @MainActor [self] in
+      await task?.value
+      end(command)
+    }
+  }
+
+  private func run(_ action: ShortcutAction, for command: Command) -> Task<Void, Never>? {
+    let settings = action == .layout ? Settings() : Settings(ai: AIOptions())
+    guard let voice, !action.isAI else {
+      return session.handle(action, settings: settings, invocation: .shortcut)
+    }
+    switch CorrectionRoute.send(
+      action, settings: settings, bundle: "app", line: line?.session, voice: voice, session: session
+    )
+    {
+    case .line:
+      start(command, by: .line)
+      return line?.session?.work
+    case .voice(let work):
+      start(command, by: .voice)
+      return work
+    case .command(let work): return work
+    }
+  }
+
+  private func clickLine() {
+    guard let line, line.display.content?.buttons.isEmpty == false else { return }
+    let command = made(.line, .layout)
+    toMain(nil) { [unowned self] in lineWorks(on: command) { line.display.onPress(0) } }
   }
 
   private func pressReplace() {
@@ -1247,7 +1720,7 @@ extension TextWorld {
       number: records.count + 1, action: .rewrite, keyboard: field.keyboardID,
       heldModifiers: !modifiers.isEmpty)
     records.append(command)
-    Self.$pressed.withValue(command) {
+    Press.$command.withValue(command) {
       _ = begin(.rewrite)
       Task { @MainActor [self] in
         await session.replaceAIResult()
@@ -1261,16 +1734,25 @@ extension TextWorld {
 
 extension TextWorld {
   func run() async {
+    await openLine()
     let started = ContinuousClock.now
+    var lineIsDone = line == nil
     while faults.isEmpty {
+      if !lineIsDone, !isRunning, isSettled, steps.first?.wait != 0 {
+        await line?.settle()
+        lineIsDone = true
+        continue
+      }
       if let step = steps.first, !isRunning, step.wait == 0 || isSettled {
         steps.removeFirst()
+        lineIsDone = line == nil
         fire(step)
         fireDue()
         if step.event == .pause { try? await Task.sleep(for: .milliseconds(300)) }
         continue
       }
       if !isRunning, steps.isEmpty, isSettled { break }
+      if isRunning { lineIsDone = line == nil }
       let before = questions
       if isRunning { try? await Task.sleep(for: .milliseconds(3)) } else { await Task.yield() }
       quiet = questions == before ? quiet + 1 : 0
@@ -1292,7 +1774,30 @@ extension TextWorld {
     }
     judgeFinished()
     checkClipboard()
+    voice?.interrupt()
     session.invalidate()
+    line?.close()
+  }
+
+  /// What a person would see at the end, on one line. The same seed has to end the same way after a
+  /// change that is not meant to change anything.
+  var ending: String {
+    let commands = records.map { command in
+      let status = command.status.map { "\($0)" } ?? "no word"
+      let line = command.line.map { ", \($0.rawValue)" } ?? ""
+      let said = command.said.isEmpty ? "" : ", said \(command.said)"
+      return "\(command.name) \(status)\(line)\(said)"
+    }
+    let texts = fields.map { "\($0.name) \($0.string.debugDescription) \($0.selection)" }
+    let copy = board.string(forType: .string) ?? "nothing"
+    return
+      ([
+        "seed \(scenario.seed)", "keyboard \(field.keyboardID)",
+        "clipboard \(copy.debugDescription)",
+      ] + texts + commands + voiceFailures.map { "voice \($0.rawValue)" }
+      + (busyNotices > 0 ? ["says \(busyNotices)x that it is busy"] : [])
+      + ((line?.warnings ?? 0) > 0 ? ["the line is not sure, \(line!.warnings)"] : [])
+      + faults.map { "fault \($0.rule) \($0.text)" }).joined(separator: " | ")
   }
 
   private var isSettled: Bool {
@@ -1317,7 +1822,11 @@ extension TextWorld {
         if command.hasBegun { break } else { continue }
       }
       command.judged = true
-      judge(command)
+      if command.writer == .voice, command.action == nil {
+        judgeWords(command)
+      } else {
+        judge(command)
+      }
     }
     if board.holdsProtectedCopy, board.reads != readsBeforeSecret {
       fault("C2", "Pim reads a protected clipboard")
@@ -1354,6 +1863,58 @@ extension TextWorld {
     case wrong(String)
     /// The user or the app has changed the result since.
     case open
+  }
+
+  /// Voice may write only what was heard, and it may replace only its own words.
+  private func judgeWords(_ command: Command) {
+    guard let dictation = command.dictation else { return }
+    let took = command.started.duration(to: command.ended ?? .now)
+    if took > .seconds(10) { fault("B1", "\(command.name) took \(took)") }
+    if command.raced { races += 1 }
+    var result = Net.nothing
+    for field in fields {
+      let numbers = field.edits.indices.filter { field.edits[$0].author == .pim(command.number) }
+      guard let last = numbers.last else { continue }
+      dictation.authors.insert(command.number)
+      let isOwn = { (author: TextAuthor) in author.command.map(dictation.authors.contains) == true }
+      let foreign = numbers.flatMap { field.edits[$0].removed }.filter { !isOwn($0.author) }
+      let written = field.units(afterEdit: last).filter { isOwn($0.author) }.string
+      let words = written.replacing("\u{A0}", with: " ")
+      if field !== dictation.field {
+        result = .wrong("words went to the \(field.name)")
+      } else if !foreign.isEmpty {
+        result = .wrong("words took the place of \(foreign.string.debugDescription)")
+      } else if dictation.heard.contains(words) {
+        result = .whole(
+          Change(
+            before: "", after: written, authors: dictation.authors, undone: false, verified: true,
+            madeAt: command.endedAt))
+      } else if dictation.heard.contains(where: { $0.hasPrefix(words) }) {
+        result = .part(words)
+      } else {
+        result = .open
+      }
+    }
+    record(command, result)
+    let unsure = command.raced || command.known != nil || hasLostTrack
+    if unsure, command.wrote { hasLostTrack = true }
+    switch result {
+    case .whole(let change): lastChange = change
+    case .part(let words):
+      lastChange = nil
+      if !unsure, !command.interrupted, voice.failure == nil {
+        fault("T2", "\(command.name) without any interruption: \(words.debugDescription)")
+      }
+    case .wrong(let text):
+      lastChange = nil
+      if !unsure { fault("T1", "\(command.name): \(text)") }
+    case .open:
+      lastChange = nil
+      if !unsure { fault("T1", "\(command.name): words that nobody said") }
+    case .nothing:
+      // The time to take the words back starts when the decoder is done.
+      if lastChange?.authors == dictation.authors { lastChange?.madeAt = command.endedAt }
+    }
   }
 
   private func judge(_ command: Command) {
@@ -1396,12 +1957,17 @@ extension TextWorld {
     switch result {
     case .nothing:
       guard !unsure else { break }
-      if [.replaced, .undone].contains(command.status), isReadable {
+      // The second press while the words of a dictation still go away gets the same answer.
+      let repeats = records.contains {
+        $0 !== command && command.writer == .voice && $0.writer == .voice && $0.action == .undo
+          && ($0.beganAt ?? 0) < command.endedAt && $0.endedAt > (command.beganAt ?? 0)
+      }
+      if [.replaced, .undone].contains(command.status), isReadable, !repeats {
         fault("H1", "\(command.name) says \(command.status!) and nothing changed")
       }
       if self.field.keyboardID != command.keyboard,
         isReadable || ![.replaced, .undone].contains(command.status),
-        command.hasBegun, command === current, !isRunning
+        command.hasBegun, command === current, !isRunning, command.writer == .command
       {
         fault("K1", "\(command.name) changed only the keyboard language")
       }
@@ -1413,6 +1979,12 @@ extension TextWorld {
       if command.status == .stale, command.wrote, !unsure, !change.undone {
         // Another app came forward or a key arrived after the write.
         known("a command calls itself cancelled after it has written", command)
+      } else if command.writer == .voice, !unsure,
+        [.undoTextChanged, .failed].contains(command.status)
+      {
+        // `VoiceSession.undo` says only yes or no, also when the app took the words out and did not
+        // answer in time.
+        known("Undo of a dictation says no after it has worked", command)
       } else if let status = command.status, !unsure, !hasNoAnswer,
         ![.replaced, .undone].contains(status), field?.habits.reply != .deniesAndWrites
       {
@@ -1468,7 +2040,10 @@ extension TextWorld {
       case .open: "open"
       }
     let status = command.status.map { "\($0)" } ?? "no word"
-    outcomes["\(command.action?.rawValue ?? "auto") \(status), \(name)", default: 0] += 1
+    let kind = command.writer == .command ? "" : "\(command.writer) "
+    let action = command.action?.rawValue ?? (command.writer == .voice ? "words" : "auto")
+    let said = command.line?.rawValue ?? status
+    outcomes["\(kind)\(action) \(said), \(name)", default: 0] += 1
     note("\(command.name) ends: \(status), \(name)\(command.raced ? ", raced" : "")")
   }
 
@@ -1527,6 +2102,15 @@ extension TextWorld {
     _ start: Command.Start
   ) -> Net {
     func plain(_ text: String) -> String { text.replacing("\u{A0}", with: " ") }
+    if command.writer == .line, command.action != .undo, old.count == new.count,
+      let text = command.lineText, new.string.contains(text),
+      zip(old, new).allSatisfy({ $0.value == $1.value || WorldLine.isSameKey($0.value, $1.value) })
+    {
+      return .whole(
+        Change(
+          before: old.string, after: new.string, authors: [command.number], undone: false,
+          verified: true))
+    }
     var part: String?
     // Pim may write the letter before a leading mark again.
     let same = zip(old, new).prefix { $0.value == $1.value }.count
@@ -1543,7 +2127,7 @@ extension TextWorld {
           return .whole(
             Change(
               before: source.dropFirst(same).string, after: after.dropFirst(same).string,
-              author: command.number, undone: change.undone, verified: change.verified))
+              authors: [command.number], undone: change.undone, verified: change.verified))
         }
         if source.string == change.before
           ? wanted.hasPrefix(actual) || actual.isEmpty
@@ -1586,12 +2170,13 @@ extension TextWorld {
     var result: [Change] = []
     func allow(_ before: String, _ after: String, undone: Bool = false, verified: Bool = true) {
       result.append(
-        Change(before: before, after: after, author: 0, undone: undone, verified: verified))
+        Change(before: before, after: after, authors: [], undone: undone, verified: verified))
     }
     let isWhole = source.string == lastChange?.after
     let began = command.beganAt ?? 0
     if let last = lastChange,
-      source.isEmpty || source.allSatisfy({ $0.author == .pim(last.author) }),
+      source.isEmpty
+        || source.allSatisfy({ $0.author.command.map(last.authors.contains) == true }),
       !forgotAt.contains(where: { $0 > last.madeAt && $0 < began })
     {
       let mayRepeat =

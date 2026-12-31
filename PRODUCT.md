@@ -13,6 +13,8 @@ adaptive
 ## Product Purpose
 
 Pim (อ่านว่า พิมพ์) เป็นแอปบนเมนูบาร์ของ macOS 14+ ที่แก้ข้อความพิมพ์ผิดแป้นและแปลหรือเรียบเรียงข้อความใหม่บนเครื่อง.
+ครั้งแรกเปิดเฉพาะการแก้ผิดแป้นแบบแนะนำ ส่วนการตรวจสะกดไทยเลือกเปิดได้ในหน้าเดียวกันและแก้เฉพาะคำที่ผู้ใช้คลิก.
+การพิมพ์ด้วยเสียง คำสั่ง AI และการคัดลอกข้อความจากจอเปิดแยกกันได้จากหน้าของแต่ละฟีเจอร์.
 รองรับ Selection ข้อความหรือรูปที่ผู้ใช้ป้อนใน Quick Actions และการคัดลอกหรือแปลข้อความจากพื้นที่หน้าจอที่ลากเลือก.
 Capture Text to Clipboard คัดลอกข้อความต้นฉบับบน Mac ได้แม้ปิด AI Mode และแจ้งผลเฉพาะที่เมนูบาร์.
 แปลจากหน้าจอเริ่มแปลทันที ส่วนรูปที่วางเปิดให้ตรวจและคัดลอกข้อความก่อนเรียก AI.
@@ -20,13 +22,13 @@ Capture Text to Clipboard คัดลอกข้อความต้นฉบ
 ## Positioning
 
 ประมวลผลเฉพาะข้อความที่ผู้ใช้สั่งบนเครื่องตาม[ขอบเขตข้อมูลของ Quick Actions](docs/adr/0015-quick-actions-explicit-input.md).
-ไม่มี telemetry หรือ cloud fallback และไม่เก็บรูปหรือข้อความจากช่องที่พิมพ์หรือวางในค่าตั้ง ไฟล์ หรือ log.
+ไม่มี telemetry หรือ cloud fallback และไม่เก็บรูปหรือข้อความจากช่องที่พิมพ์หรือวางในค่าตั้ง ไฟล์ หรือ log ยกเว้นคำที่ผู้ใช้อนุญาตให้เก็บในหน้า[ทดลอง](PRIVACY.md#ทดลอง).
 ผู้ใช้ตั้งคำยกเว้นเองได้ และเลือกให้จำรหัสภาษาคีย์บอร์ดล่าสุดเป็นรายแอปได้.
 
 ## Operating Context
 
 - ทำงานจากเมนูบาร์และใช้สิทธิ์ Accessibility เพื่อเข้าถึงช่องข้อความที่รองรับในแอปอื่น.
-- พื้นผิว UI แบ่งเป็นสองกลุ่มหลัก ได้แก่ พื้นผิวลอยชั่วคราวเหนือแอปอื่น (`SelectionButton`, Command Popover, `AIResultWindow`, Notice pill) ที่ต้องเป็น non-activating panel เพื่อรักษา selection และ caret ของแอปปลายทาง กับหน้าต่าง `Settings` แบบ native SwiftUI/AppKit (`General`, `Voice`, `Translate & Rewrite`, `Local Models`, `Shortcuts`, `Permissions`).
+- พื้นผิว UI แบ่งเป็นสองกลุ่มหลัก ได้แก่ พื้นผิวลอยเหนือแอปอื่น เช่น รายการคำแนะนำและหน้าต่างผล ที่ต้องเป็น non-activating panel เพื่อรักษา selection และ caret ของแอปปลายทาง กับหน้าต่าง `Settings` แบบ native SwiftUI/AppKit (`General`, `Voice`, `Translate & Rewrite`, `Capture Text`, `Local Models`, `Shortcuts`, `Permissions`, `Labs`).
 
 ## Capabilities and Constraints
 

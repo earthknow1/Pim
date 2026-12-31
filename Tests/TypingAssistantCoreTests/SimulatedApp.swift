@@ -220,8 +220,11 @@ struct AppHabits: Equatable {
 
   // MARK: The true text
 
+  /// A range that is replaced away from the caret leaves the caret in its text. Whoever types or
+  /// replaces the selection takes it along.
   func replace(
-    _ range: NSRange, with text: String, by author: TextAuthor, isTyped: Bool = true
+    _ range: NSRange, with text: String, by author: TextAuthor, isTyped: Bool = true,
+    takesCaret: Bool = true
   ) {
     let start = min(range.location, units.count)
     let bounds = start..<min(NSMaxRange(range), units.count)
@@ -235,7 +238,7 @@ struct AppHabits: Equatable {
         selection: selection))
     units.replaceSubrange(bounds, with: inserted)
     let end = start + inserted.count
-    if author == .app {
+    if author == .app || !takesCaret {
       selection = moved(selection, over: bounds, by: inserted.count - bounds.count)
     } else if habits.way != .prompt || selection.length == 0 {
       // A terminal keeps its highlighted output while a person types.

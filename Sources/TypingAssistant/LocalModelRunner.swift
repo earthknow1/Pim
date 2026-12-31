@@ -18,7 +18,7 @@ enum LocalModelRunner {
       source ?? (command == .rewrite ? TranslationRules.sourceLanguage(for: text) : nil)
     let instruction = command == .rewrite ? tone.instructions(for: language) : nil
     switch command {
-    case .layout: throw CommandStatus.modelFailed
+    case .layout, .check: throw CommandStatus.modelFailed
     case .rewrite:
       if instruction != nil && profile != .chinda4 {
         operation = "custom-rewrite"

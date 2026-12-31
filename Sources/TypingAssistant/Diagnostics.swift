@@ -107,7 +107,8 @@ struct DiagnosticEvent: Codable, Sendable {
     }
     if let method, ReplacementMethod(rawValue: method) == nil { copy.method = nil }
     if let status, status != "validated", CommandStatus(rawValue: status) == nil,
-      CommandTrace.Outcome(rawValue: status) == nil, VoiceSpeechError(rawValue: status) == nil
+      CommandTrace.Outcome(rawValue: status) == nil, SuggestionOutcome(rawValue: status) == nil,
+      VoiceSpeechError(rawValue: status) == nil
     {
       copy.status = nil
     }
@@ -161,6 +162,14 @@ struct DiagnosticEvent: Codable, Sendable {
     self.record = record
     event = DiagnosticEvent(
       stage: stage, action: action?.rawValue ?? "auto", app: app, traceID: UUID(), origin: origin)
+  }
+
+  static func line(app: String?, record: @escaping Recorder)
+    -> @MainActor (SuggestionOutcome) -> Void
+  {
+    let trace = CommandTrace(.layout, app: app, record: record)
+    trace.event.method = ReplacementMethod.clipboardFree.rawValue
+    return { trace.write($0.rawValue) }
   }
 
   /// Time each operation independently. Do not carry a prior failure or model into a new stage.

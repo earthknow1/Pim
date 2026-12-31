@@ -22,7 +22,7 @@ import Testing
   for pack in [LocalModel.chinda4] {
     try #require(models.state(of: pack) == .installed, "Missing \(pack.title)")
   }
-  let suite = "screenshot-smoke.\(UUID())"
+  let suite = TestSettings.suite("screenshot-smoke")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   models.setMode(.recommended, defaults: defaults)

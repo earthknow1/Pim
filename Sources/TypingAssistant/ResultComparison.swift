@@ -1,6 +1,7 @@
 import AppKit
 import NaturalLanguage
 import Observation
+import TypingAssistantCore
 
 enum ComparisonMode: String, CaseIterable {
   case off, onDemand, always
@@ -40,13 +41,13 @@ enum ComparisonMode: String, CaseIterable {
   }
 
   var label: String? {
-    guard original != nil else { return nil }
+    guard original != nil, action != .check else { return nil }
     return (expanded ? "Hide " : "Show ") + (action == .translation ? "Original" : "Changes")
   }
 
   init(
     action: ShortcutAction, original: String?, answer: String, mode: ComparisonMode,
-    target: TranslationLanguage? = nil
+    target: TranslationLanguage? = nil, mistakes: [GrammarCheck.Mistake] = []
   ) {
     self.action = action
     review =
@@ -54,9 +55,18 @@ enum ComparisonMode: String, CaseIterable {
       && original.map {
         TranslationReview.needsReview(source: $0, answer: answer, target: target)
       } == true
-    isUnchanged = action == .rewrite && mode != .off && original == answer
-    self.original = (mode == .off && !review) || isUnchanged ? nil : original
+    isUnchanged =
+      original == answer && (action == .check || (action == .rewrite && mode != .off))
     self.answer = answer
+    if action == .check {
+      // The reasons are the point of the command, so there is no view without them.
+      self.original = original
+      cache = Cache(answer)
+      cache.comparison = Self.reasons(for: mistakes, in: original ?? answer, corrected: answer)
+      expanded = true
+      return
+    }
+    self.original = (mode == .off && !review) || isUnchanged ? nil : original
     cache = Cache(answer)
     expanded = mode == .always || review
     prepareImmediateContent()
@@ -130,6 +140,37 @@ enum ComparisonMode: String, CaseIterable {
     guard !Task.isCancelled, cache.comparison == nil else { return false }
     cache.comparison = Self.highlight(changes)
     return true
+  }
+
+  /// The text with its marks, then each change with its reason. The card is English, the reasons
+  /// follow the App language.
+  private static func reasons(
+    for mistakes: [GrammarCheck.Mistake], in source: String, corrected: String
+  ) -> (NSAttributedString, NSRange?) {
+    guard source != corrected else {
+      return (prose("No mistakes found. Pim can miss some.\n\n" + corrected), nil)
+    }
+    let (text, first) = highlight(RewriteChanges.compare(source, corrected))
+    let body = NSMutableAttributedString(attributedString: text)
+    for mistake in mistakes {
+      let change =
+        mistake.wrong.isEmpty
+        ? "+ " + mistake.right
+        : mistake.right.isEmpty ? "− " + mistake.wrong : "\(mistake.wrong) → \(mistake.right)"
+      let title = prose("\n\n" + change)
+      title.addAttribute(
+        .font, value: NSFont.systemFont(ofSize: 14, weight: .semibold),
+        range: NSRange(location: 0, length: title.length))
+      body.append(title)
+      guard let kind = mistake.kind else { continue }
+      let why = mistake.rule.map { ": " + $0.reason.s } ?? ""
+      let reason = prose("\n" + kind.title.s + why)
+      reason.addAttributes(
+        [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor],
+        range: NSRange(location: 0, length: reason.length))
+      body.append(reason)
+    }
+    return (body, first)
   }
 
   private static func highlight(_ changes: RewriteChanges) -> (NSAttributedString, NSRange?) {

@@ -285,9 +285,9 @@ private actor HeldRecognition {
 func captureTextRejectedBeforeSelectionDoesNotDismissADraftOnFastEscape(
   action: ShortcutAction
 ) async throws {
-  let restore = preserveDefaults(["aiEnabled"])
+  let restore = preserveDefaults(featureKeys)
   defer { restore() }
-  Preferences.setAIEnabled(true)
+  turnOn(.ai, .captureText)
   let monitor = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
   monitor.quickMode = .editor
   monitor.onDismissAI = {
@@ -336,9 +336,9 @@ func captureTextRejectedBeforeSelectionDoesNotDismissADraftOnFastEscape(
 @MainActor func captureTextFastEscapeTargetsTheRestartInsteadOfTheOldRead(
   action: ShortcutAction
 ) async throws {
-  let restore = preserveDefaults(["aiEnabled"])
+  let restore = preserveDefaults(featureKeys)
   defer { restore() }
-  Preferences.setAIEnabled(true)
+  turnOn(.ai, .captureText)
   let monitor = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
   let old = UUID()
   monitor.trackScreenCapture(old, copiesText: true)
@@ -366,7 +366,7 @@ func captureTextRejectedBeforeSelectionDoesNotDismissADraftOnFastEscape(
 }
 
 @Test @MainActor func usageCountsCaptureTextOnlyAtTheTerminalOutcome() async throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let board = NSPasteboard.withUniqueName()
@@ -420,7 +420,7 @@ func captureTextRejectedBeforeSelectionDoesNotDismissADraftOnFastEscape(
 }
 
 @Test @MainActor func usageCountsScreenshotOCRFailureAndRecoveryOnce() async throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let image = try captureFixture()
@@ -464,7 +464,7 @@ func captureTextRejectedBeforeSelectionDoesNotDismissADraftOnFastEscape(
 }
 
 @Test @MainActor func usageCountsCaptureTextAndTranslationFailuresBeforeOCR() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   var events: [DiagnosticEvent] = []

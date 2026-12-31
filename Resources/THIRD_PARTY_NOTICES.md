@@ -1,6 +1,7 @@
 # Third-party notices
 
 The Pim app contains or uses the works below.
+Pim Keyboard includes the typing engine and its data. The llama.cpp and MLX helpers and their licences ship only with the main app.
 Each one stays under its own licence.
 Pim's own code is under the Apache License 2.0, see `LICENSE` and `NOTICE`.
 The English word list and the two letter models are data, and `DATA-NOTICE.md` says what is known about where they come from.
@@ -16,6 +17,7 @@ Read the licences of the new version before changing this table.
 | llama.cpp and ggml | `scripts/build-local-model.sh` | commit `1579b02545274244eb159d204218d8dfab37baf0`, archive SHA-256 `4dbb399c78926173db017bf6305c2293193d6701def327ecb886790ec8016862` |
 | MLX | `scripts/build-voice.sh` | `0.32.5`, wheel SHA-256 `c662c3543b9c5da2cbe121269cdf099d14447a48dac2d4d3e96965df3629c787` |
 | langslip | `scripts/build-langslip.sh` | commit `47c0f46fb1ea3b1d0207695eb256147960c7e5cd`, archive SHA-256 `3c30014c07c3462b2d97a7d75577d12f8b4d3ead688d5c4c7203c31376da053b` |
+| Rust crates | `Cargo.lock` | aho-corasick 1.1.5, memchr 2.8.4, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12 |
 | Rust standard library | not pinned | the notices of the toolchain that built the app are copied beside this file |
 
 ## Files beside this one
@@ -28,6 +30,7 @@ Read the licences of the new version before changing this table.
 | `MLX-LICENSE.txt` | MLX, only in the build for Apple silicon |
 | `Rust-COPYRIGHT-library.html` | the Rust standard library and the crates inside it |
 | `Langslip/LICENSE.txt` and `Langslip/NOTICE.md`, inside `TypingAssistant_TypingAssistantCore.bundle` | langslip, Unicode ICU and CLDR data, 12dicts |
+| `LayoutEngine/NOTICE.txt`, inside `TypingAssistant_TypingAssistantCore.bundle` | the data of the Auto and Suggest engine, and the word breaker and the lists inside it |
 | `DATA-NOTICE.md`, inside `TypingAssistant_TypingAssistantCore.bundle` | the word list `en_words.txt`, which is under CC BY-SA 4.0, and what is known about `layout-thai.lm` and `layout-english.lm` |
 | `RightType-LICENSE.txt`, inside `TypingAssistant_TypingAssistantCore.bundle` | RightType, the project through which the word list reached Pim. It does not cover the list itself |
 
@@ -95,7 +98,13 @@ The [Rust standard library](https://github.com/rust-lang/rust) is linked into th
 Copyright The Rust Project Developers, MIT or Apache-2.0.
 It contains other crates.
 `Rust-COPYRIGHT-library.html` holds the notices for all of them, copied from the toolchain that built this app.
-Pim's own Rust engine uses no other crate.
+Pim's own Rust engine uses these crates besides, from the copies in `rust/vendor`:
+
+| Work | Used for | Copyright | Licence |
+| --- | --- | --- | --- |
+| [aho-corasick](https://github.com/BurntSushi/aho-corasick) 1.1.5 | finding many words at once | Copyright (c) 2015 Andrew Gallant | Unlicense or MIT. Used here under MIT |
+| [memchr](https://github.com/BurntSushi/memchr) 2.8.4 | finding bytes | Copyright (c) 2015 Andrew Gallant | Unlicense or MIT. Used here under MIT |
+| [regex](https://github.com/rust-lang/regex) 1.13.2, with regex-automata 0.4.19 and regex-syntax 0.8.12 | patterns in the Auto and Suggest engine | Copyright (c) 2014 The Rust Project Developers | MIT or Apache-2.0. Used here under MIT |
 
 ## Works named only as a reference
 

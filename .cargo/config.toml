@@ -1,0 +1,6 @@
+# The few third-party crates are kept in the repository, so every build works offline.
+[source.crates-io]
+replace-with = "vendored"
+
+[source.vendored]
+directory = "rust/vendor"

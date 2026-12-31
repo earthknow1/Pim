@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/Preferences.swift",
+  "boundary": "Seed a new installation with Suggest enabled and both spelling languages, Voice, AI commands and Capture Text disabled. Preserve the choices on later launches. Use the current switches to filter commands, shortcuts, permissions, search results and models.",
+  "noLogReason": "Settings state and feature choices are visible in the UI. Recording feature adoption, shortcut assignments or previously enabled modes would expose user preferences without helping recovery.",
+  "metadata": [],
+  "privacy": "The switches are stored locally. Disabling an optional command must prevent work and permission prompts without exporting model choices, application names or text.",
+  "test": "Tests/TypingAssistantCoreTests/PreferencesTests.swift#aFreshMacStartsWithSuggestAloneAndEveryOptionalFeatureOff",
+  "verification": "On an isolated fresh profile complete the keyboard tutorial. Check the two keyboard controls in General. Verify that each optional page shows only its main switch and purpose. Toggle each feature independently, confirm the relevant controls and shortcuts appear and disappear, then reopen Settings."
+}

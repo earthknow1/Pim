@@ -37,6 +37,28 @@ public struct TypingRun {
 
 @MainActor
 public enum Keyboard {
+  nonisolated package static let pimInputSourceID = "dev.earthknow.inputmethod.PimKeyboard"
+
+  package enum InputMenuStatus: Int32 {
+    case enabled = 20
+    case disabled
+    case unavailable
+    case selected
+
+    package static let argument = "--pim-input-menu-status"
+  }
+
+  package static func inputMenuStatus() -> InputMenuStatus {
+    let filter = [
+      kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String
+    ]
+    let sources = listSources(filter as CFDictionary, false)
+    let ids = sources.compactMap(id)
+    guard !ids.isEmpty, ids.count == sources.count else { return .unavailable }
+    guard let index = ids.firstIndex(of: pimInputSourceID) else { return .disabled }
+    return isSelected(sources[index]) ? .selected : .enabled
+  }
+
   private static let enabledSourcesObserver = DistributedNotificationCenter.default().addObserver(
     forName: .init(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
     object: nil, queue: .main
@@ -61,8 +83,8 @@ public enum Keyboard {
     }
   }
 
-  /// Lets Pim show a correction before both keyboards are turned on. Never use it for text of
-  /// other apps, where the person could not go on typing in the missing one.
+  /// The tutorial and Pim Keyboard supply their own input. The event tap may only switch to
+  /// layouts the user has enabled in macOS.
   public static func withShippedLayouts<Result>(_ body: () -> Result) -> Result {
     guard !missingLayouts.isEmpty else { return body() }
     let enabled = cache
@@ -75,9 +97,32 @@ public enum Keyboard {
     return body()
   }
 
+  package static var pimInputSource: TISInputSource? {
+    let filter = [
+      kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as String,
+      kTISPropertyInputSourceID as String: pimInputSourceID,
+    ]
+    let sources = listSources(filter as CFDictionary, true)
+    return sources.count == 1 ? sources.first : nil
+  }
+
   public static var currentID: String? {
-    guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return nil }
-    return id(current)
+    currentID(reported: TISCopyCurrentKeyboardInputSource()?.takeRetainedValue())
+  }
+
+  static func currentID(reported: TISInputSource?) -> String? {
+    if let reported, isSelected(reported) { return id(reported) }
+    // After registration, a running app can still see the old layout even though
+    // macOS has already marked the new input method as selected.
+    if let pim = pimInputSource, isSelected(pim) { return pimInputSourceID }
+    return reported.flatMap(id)
+  }
+
+  private static func isSelected(_ source: TISInputSource) -> Bool {
+    guard let flag = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsSelected) else {
+      return false
+    }
+    return Unmanaged<AnyObject>.fromOpaque(flag).takeUnretainedValue() as? Bool == true
   }
 
   /// Selects this source, or an equal one when the person has removed it since.

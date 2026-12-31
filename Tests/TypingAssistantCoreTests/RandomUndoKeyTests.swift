@@ -110,7 +110,7 @@ private enum TypingStep: CustomStringConvertible, Sendable {
     input = InputMonitor(
       secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
       readCapsLock: { false }, keyboardID: { box.field?.keyboardID }, mayRunTap: { true },
-      restoreCapsLock: { _ in })
+      restoreCapsLock: { _ in }, keyTable: testKeyTable)
     h = SessionHarness("", input: input)
     box.field = h.field
     h.field.origin = apps[0].origin

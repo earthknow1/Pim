@@ -103,7 +103,7 @@ extension LayoutDetection {
 
   static var isAvailable: Bool { ta_engine_available(handle.pointer) != 0 }
 
-  private static func resource(_ name: String, extension suffix: String) -> Data {
+  nonisolated static func resource(_ name: String, extension suffix: String) -> Data {
     guard let url = resourceBundle.url(forResource: name, withExtension: suffix) else {
       return Data()
     }

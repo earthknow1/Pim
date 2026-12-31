@@ -48,7 +48,7 @@ import Testing
 }
 
 @Test @MainActor func retiredModelDefaultsResolveToAppleWithoutChangingOtherChoices() throws {
-  let name = "PimTests.retiredPacks.\(UUID())"
+  let name = TestSettings.suite("PimTests.retiredPacks")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let store = LocalModelStore(directory: URL.temporaryDirectory.appending(path: name))

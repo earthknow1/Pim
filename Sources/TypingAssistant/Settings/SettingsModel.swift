@@ -5,7 +5,7 @@ import TypingAssistantCore
 import UniformTypeIdentifiers
 
 enum SettingsPane: String, CaseIterable {
-  case general, voice, ai, localModels, shortcuts, permissions
+  case general, voice, ai, captureText, localModels, shortcuts, permissions, labs
 
   private var sidebar: (title: Localized, symbol: String) {
     switch self {
@@ -13,8 +13,10 @@ enum SettingsPane: String, CaseIterable {
     case .permissions: (S.permissionsPane, "hand.raised")
     case .voice: (S.voicePane, "mic")
     case .ai: (S.aiPane, "character.bubble")
+    case .captureText: (S.captureTextPane, "text.viewfinder")
     case .localModels: (Localized("โมเดลในเครื่อง", "Local Models"), "internaldrive")
     case .shortcuts: (S.shortcuts, "keyboard")
+    case .labs: (Localized("ทดลอง", "Labs"), "flask")
     }
   }
 
@@ -25,11 +27,11 @@ enum SettingsPane: String, CaseIterable {
   var searchNames: [String] {
     let aliases: [String] =
       switch self {
-      case .general, .shortcuts: []
+      case .general, .captureText, .shortcuts, .labs: []
       case .permissions:
         [
           "สิทธิ์", S.macOSAccessGroup.en, S.macOSAccessGroup.th, S.permissionGroup.en,
-          S.permissionGroup.th, S.screenPermission.en, S.screenPermission.th,
+          S.permissionGroup.th,
         ]
       case .voice: ["Dictation"]
       case .ai: ["AI และหน้าต่างผล", "AI และผลลัพธ์", "AI & Results"]
@@ -42,7 +44,8 @@ enum SettingsPane: String, CaseIterable {
 
 struct SettingsItem: Identifiable {
   enum ID: Hashable {
-    case caps, auto, ai, shortcuts, apps, selectionButton, modelName, resultPosition
+    case caps, auto, spelling, ai, captureText, captureShortcut, shortcuts, apps, selectionButton,
+      modelName, resultPosition
     case resultMode(ShortcutAction)
     case comparison(ShortcutAction)
     case noticesMaster
@@ -51,7 +54,8 @@ struct SettingsItem: Identifiable {
     case modelMode, manageModels, appleModelInfo
     case model(String)
     case lomasubModel
-    case login, language, permission, screenPermission, usage, smartFix, exceptions, glossary, tone
+    case login, language, permission, screenPermission, usage, exceptions, glossary, tone
+    case checkEnglish, countMistakes, mistakes
     case translationTarget
     case voiceEnabled, voiceEngine, voiceModelName, voiceLanguage, voiceMicrophone, voiceAssets
     case voiceShortcuts
@@ -59,6 +63,8 @@ struct SettingsItem: Identifiable {
     case voiceShortcut(VoiceGesture)
     case shortcut(ShortcutAction)
     case tutorial, reset
+    case labsPimKeyboard, labsStatus, labsWebEditors, labsCorrections, labsCounts,
+      labsFile
   }
 
   let id: ID
@@ -116,7 +122,10 @@ struct SettingsItem: Identifiable {
     else { return nil }
     return failure.model.id
   }
+  let labs: LabsRecord
+  private(set) var keyboardLab: KeyboardLab
   var onModeChange: () -> Void = {}
+  var copyCorrection: (String) -> Bool = { _ in false }
   var onEnable: () -> String = { "" }
   @ObservationIgnored var inputStatus: () -> (running: Bool, paused: Bool) = { (true, false) }
   @ObservationIgnored var readAccess: () -> ControlAccess = { ControlAccess.current }
@@ -189,9 +198,11 @@ struct SettingsItem: Identifiable {
   private(set) var capsSetting = CapsLockSetting()
   var caps: Bool { capsSetting.enabled }
   private(set) var auto = Preferences.mode == "Auto"
-  private(set) var smartFix = Preferences.layoutSettings().smartFix
   private(set) var exceptions = Preferences.layoutSettings().exceptions.words
   private(set) var ai = Preferences.aiEnabled()
+  private(set) var captureText = Preferences.featureEnabled(.captureText)
+  private(set) var checksEnglish = Preferences.checksEnglish()
+  private(set) var countsMistakes = MistakeCount.isOn()
   var voice: VoicePreferences { libraryState.voice }
   private(set) var showsVoiceModelName = Preferences.showsVoiceModelName()
   var appleDictationUsesDoubleFn = false
@@ -210,6 +221,24 @@ struct SettingsItem: Identifiable {
     if pane == .voice { refreshVoiceAccess() }
     onChange()
   }
+
+  func setVoiceEnabled(_ enabled: Bool) {
+    stopRecording()
+    if !enabled { voiceAssets.pause() }
+    editVoice { $0.enabled = enabled }
+    dropUnreachable()
+  }
+
+  func isOn(_ feature: OptionalFeature) -> Bool {
+    switch feature {
+    case .voice: voice.enabled
+    case .ai: ai
+    case .captureText: captureText
+    case .check: ai && checksEnglish
+    }
+  }
+
+  var usesScreen: Bool { ai || captureText }
 
   func setShowsVoiceModelName(_ enabled: Bool) {
     UserDefaults.standard.set(enabled, forKey: Preferences.voiceModelNameKey)
@@ -254,8 +283,11 @@ struct SettingsItem: Identifiable {
 
   init(
     models: LocalModelStore = LocalModelStore(), apple: AppleServices = AppleServices(),
-    voiceAssets: VoiceAssets = .shared
+    voiceAssets: VoiceAssets = .shared, labs: LabsRecord = .shared,
+    keyboardLab: KeyboardLab = KeyboardLab()
   ) {
+    self.labs = labs
+    self.keyboardLab = keyboardLab
     self.apple = apple
     self.models = models
     self.voiceAssets = voiceAssets
@@ -320,20 +352,8 @@ struct SettingsItem: Identifiable {
 
   func setModelMode(_ mode: ModelMode) {
     models.setMode(mode)
-    if mode != .custom {
-      if destination == .languages { restore(.ai) }
-      func coalesced(_ stack: [Destination]) -> [Destination] {
-        var result: [Destination] = []
-        for item in stack where item != .languages {
-          if result.last != item { result.append(item) }
-        }
-        if result.last == destination { result.removeLast() }
-        return result
-      }
-      back = coalesced(back)
-      forward = coalesced(forward)
-    }
     aiRevision += 1
+    dropUnreachable()
     onChange()
   }
 
@@ -406,9 +426,9 @@ struct SettingsItem: Identifiable {
   }
 
   func refreshModelLibrary() async {
-    models.refreshInventory()
-    voiceAssets.refresh()
-    await refreshAppleServices()
+    if ai { models.refreshInventory() }
+    if voice.enabled { voiceAssets.refresh() }
+    if ai { await refreshAppleServices() }
   }
 
   func removeVoiceAssets() async {
@@ -435,14 +455,39 @@ struct SettingsItem: Identifiable {
 
   func select(_ next: SettingsPane) { navigate(to: .root(next)) }
 
+  var panes: [SettingsPane] { SettingsPane.allCases.filter { canReach(.root($0)) } }
+
+  private func canReach(_ destination: Destination) -> Bool {
+    switch destination {
+    case .languages: ai && modelMode == .custom
+    case .root(.localModels): ai || voice.enabled
+    case .root: true
+    }
+  }
+
+  private func dropUnreachable() {
+    guard !([destination] + back + forward).allSatisfy(canReach) else { return }
+    if !canReach(destination) { restore(destination == .languages ? .ai : .general) }
+    func coalesced(_ stack: [Destination]) -> [Destination] {
+      var result: [Destination] = []
+      for item in stack where canReach(item) && result.last != item { result.append(item) }
+      if result.last == destination { result.removeLast() }
+      return result
+    }
+    back = coalesced(back)
+    forward = coalesced(forward)
+  }
+
   func navigate(to next: Destination) {
-    guard destination != next, next != .languages || modelMode == .custom else { return }
+    guard destination != next, canReach(next) else { return }
     back.append(destination)
     forward.removeAll()
     display(next)
   }
 
-  func restore(_ next: SettingsPane) { display(.root(next)) }
+  func restore(_ next: SettingsPane) {
+    if canReach(.root(next)) { display(.root(next)) }
+  }
 
   private func display(_ next: Destination) {
     stopRecording()
@@ -453,6 +498,7 @@ struct SettingsItem: Identifiable {
 
   func restoreNavigation(from previous: SettingsModel) {
     capsSetting = previous.capsSetting
+    keyboardLab = previous.keyboardLab
     // An in-flight removal can finish after the language change rebuilds this window.
     libraryState = previous.libraryState
     back = previous.back
@@ -476,8 +522,8 @@ struct SettingsItem: Identifiable {
 
   var matchingPanes: [SettingsPane] {
     let term = searchTerm
-    guard !term.isEmpty else { return SettingsPane.allCases }
-    return SettingsPane.allCases.filter { pane in
+    guard !term.isEmpty else { return panes }
+    return panes.filter { pane in
       pane.searchNames.contains { $0.localizedCaseInsensitiveContains(term) }
         || groups(for: pane, forSearch: true).contains { group in
           group.title.localizedCaseInsensitiveContains(term)
@@ -524,7 +570,7 @@ struct SettingsItem: Identifiable {
     case .model, .appleModelInfo, .lomasubModel:
       select(.localModels)
     case .aiModel:
-      if modelMode == .custom {
+      if canReach(.languages) {
         navigate(to: .languages)
       } else {
         select(.ai)
@@ -542,13 +588,15 @@ struct SettingsItem: Identifiable {
   func clearReveal() { reveal = nil }
 
   func refreshAssistance() {
-    smartFix = Preferences.layoutSettings().smartFix
     exceptions = Preferences.layoutSettings().exceptions.words
     tone = Preferences.aiOptions().tone
     translationTarget = Preferences.translationTarget()
     capsSetting.enabled = Preferences.capsLockNoDelay
     auto = Preferences.mode == "Auto"
     ai = Preferences.aiEnabled()
+    captureText = Preferences.featureEnabled(.captureText)
+    checksEnglish = Preferences.checksEnglish()
+    countsMistakes = MistakeCount.isOn()
     libraryState.voice = Preferences.voice()
     showsVoiceModelName = Preferences.showsVoiceModelName()
     selectionButton = Preferences.showsSelectionButton()
@@ -557,12 +605,14 @@ struct SettingsItem: Identifiable {
     noticesEnabled = Preferences.noticesEnabled()
     aiRevision += 1
     shortcutRevision += 1
+    dropUnreachable()
   }
 
   func refreshSystem() {
     readAppSettings()
     recheck()
     refreshLogin()
+    keyboardLab.refresh()
   }
 
   func setCaps(_ enabled: Bool) {
@@ -570,16 +620,75 @@ struct SettingsItem: Identifiable {
     onChange()
   }
 
-  func setAuto(_ enabled: Bool) {
-    Preferences.setAutoMode(enabled)
-    auto = enabled
+  enum TypingMode: CaseIterable, Hashable {
+    case auto, suggest, off
+
+    var label: Localized {
+      switch self {
+      case .auto: Localized("แก้อัตโนมัติ", "Auto")
+      case .suggest: Localized("แนะนำ", "Suggest")
+      case .off: Localized("ปิด", "Off")
+      }
+    }
+
+    @MainActor var title: String { label.s }
+  }
+
+  var typingMode: TypingMode {
+    auto ? .auto : labs.isOn ? .suggest : .off
+  }
+
+  func setTypingMode(_ mode: TypingMode) {
+    let wantsAuto = mode == .auto
+    let wantsSuggest = mode == .suggest
+    guard auto != wantsAuto || labs.isOn != wantsSuggest else { return }
+    auto = wantsAuto
+    Preferences.setAutoMode(wantsAuto)
+    labs.setOn(wantsSuggest)
     onModeChange()
   }
 
-  func setSmartFix(_ enabled: Bool) {
-    smartFix = enabled
-    UserDefaults.standard.set(enabled, forKey: "smartFix")
-    onChange()
+  func toggleTypingMode(_ choice: TypingMode) {
+    setTypingMode(typingMode == choice ? .off : choice)
+  }
+
+  var spellingLanguages: Set<SpellingLanguage> { labs.spellingLanguages }
+
+  func isSpellingEnabled(_ language: SpellingLanguage) -> Bool {
+    spellingLanguages.contains(language)
+  }
+
+  func setSpelling(_ language: SpellingLanguage, enabled: Bool) {
+    guard isSpellingEnabled(language) != enabled else { return }
+    labs.setSpelling(language, enabled: enabled)
+    onModeChange()
+  }
+
+  var spellingSummary: String {
+    let count = spellingLanguages.count
+    let total = SpellingLanguage.allCases.count
+    return Localized("เปิด \(count) จาก \(total)", "\(count) of \(total) on").s
+  }
+
+  private var spellingDetail: String {
+    switch (isSpellingEnabled(.thai), isSpellingEnabled(.english)) {
+    case (false, false): S.spellingDetail.s
+    case (true, false):
+      Localized(
+        "กำลังตรวจภาษาไทยขณะพิมพ์ คลิกเพื่อแก้ทีละคำ",
+        "Checking Thai as you type. Click to fix one word at a time."
+      ).s
+    case (false, true):
+      Localized(
+        "กำลังตรวจภาษาอังกฤษขณะพิมพ์ คลิกเพื่อแก้ทีละคำ",
+        "Checking English as you type. Click to fix one word at a time."
+      ).s
+    case (true, true):
+      Localized(
+        "กำลังตรวจภาษาไทยและภาษาอังกฤษขณะพิมพ์ คลิกเพื่อแก้ทีละคำ",
+        "Checking Thai and English as you type. Click to fix one word at a time."
+      ).s
+    }
   }
 
   func newException(_ value: String) -> String? {
@@ -609,7 +718,30 @@ struct SettingsItem: Identifiable {
     stopRecording()
     Preferences.setAIEnabled(enabled)
     ai = enabled
+    if enabled { recheckScreenAccess() } else { models.cancelAll() }
+    dropUnreachable()
+    onChange()
+  }
+
+  func setCaptureText(_ enabled: Bool) {
+    stopRecording()
+    Preferences.setCaptureTextEnabled(enabled)
+    captureText = enabled
     if enabled { recheckScreenAccess() }
+    onChange()
+  }
+
+  func setChecksEnglish(_ enabled: Bool) {
+    stopRecording()
+    Preferences.setChecksEnglish(enabled)
+    checksEnglish = enabled
+    onChange()
+  }
+
+  func setCountsMistakes(_ enabled: Bool) {
+    stopRecording()
+    MistakeCount.setOn(enabled)
+    countsMistakes = enabled
     onChange()
   }
 
@@ -659,7 +791,7 @@ struct SettingsItem: Identifiable {
     if access != next { access = next }
     if trusted && awaitingPermission { awaitingPermission = false }
     if pane == .permissions { refreshVoiceAccess() }
-    recheckScreenAccess()
+    if usesScreen { recheckScreenAccess() }
     let layout = setup == .all ? nil : readMissingKeyboard()
     let keyboard = layout.map { Keyboard.shippedName(of: $0) ?? ($0 == .thai ? "Thai" : "ABC") }
     if missingKeyboard != keyboard { missingKeyboard = keyboard }
@@ -668,7 +800,7 @@ struct SettingsItem: Identifiable {
   func recheckScreenAccess() {
     if readScreenAccess() {
       if screenAccess != .granted { screenAccess = .granted }
-      if ai { onScreenshotReady() }
+      if usesScreen { onScreenshotReady() }
     } else if screenAccess == .granted
       || screenAccess == .missing && Preferences.requestedScreenAccess
     {
@@ -782,6 +914,7 @@ struct SettingsItem: Identifiable {
   func setMode(_ mode: AppMode, for bundle: String) {
     Preferences.setAppMode(mode, for: bundle)
     readAppSettings()
+    onModeChange()
     onChange()
   }
 
@@ -812,7 +945,7 @@ struct SettingsItem: Identifiable {
     remembers = Set(Preferences.lastUsedKeyboards().keys)
   }
 
-  func enabled(_ action: ShortcutAction) -> Bool { ai || !action.isAI }
+  func enabled(_ action: ShortcutAction) -> Bool { action.feature.map(isOn) ?? true }
 
   func shortcutTitle(_ action: ShortcutAction) -> String {
     if .shortcut(action) == recording {
@@ -864,7 +997,7 @@ struct SettingsItem: Identifiable {
     }
     let message: String
     if let owner = owner(of: key, besides: target) {
-      message = S.shortcutTaken(owner)
+      message = (owner.isOn ? S.shortcutTaken : S.shortcutKept)(owner.title)
     } else if key.modifiers == 0 {
       message =
         Localized(
@@ -877,19 +1010,20 @@ struct SettingsItem: Identifiable {
     shortcutError = (target, message)
   }
 
-  /// The command to change first, named as it appears on this page.
-  private func owner(of key: Shortcut, besides target: SettingsItem.ID) -> String? {
+  private func owner(
+    of key: Shortcut, besides target: SettingsItem.ID
+  ) -> (title: String, isOn: Bool)? {
     if let action = ShortcutAction.allCases.first(where: {
       .shortcut($0) != target && Preferences.shortcut($0) == key
     }) {
-      return shortcut(action).title
+      return (shortcut(action).title, enabled(action))
     }
     return voiceShortcutItems.first { item in
       guard item.id != target, case .voiceShortcut(let gesture) = item.id else { return false }
       // Hold and double-tap may share a key. Only the other gestures can be in the way.
       if case .voiceShortcut = target, gesture == .hold { return false }
       return voice.shortcuts[gesture] == key
-    }?.title
+    }.map { ($0.title, voice.enabled) }
   }
 
   func stopRecording() {
@@ -913,8 +1047,35 @@ struct SettingsItem: Identifiable {
     onChange()
   }
 
-  static var languages: [AppLanguage: String] {
-    [.system: S.languageSystem.s, .thai: S.languageThai.s, .english: S.languageEnglish.s]
+  private var typingModeDetail: String {
+    _ = shortcutRevision
+    let shortcut = Preferences.shortcut(.layout)
+    switch typingMode {
+    case .auto:
+      return Localized(
+        "แก้คำผิดแป้นและสลับภาษาให้ระหว่างพิมพ์",
+        "Correct layout mistakes and switch keyboards as you type."
+      ).s
+    case .suggest:
+      guard shortcut != .unassigned else {
+        return Localized(
+          "คลิกปุ่มท้ายคำแนะนำเพื่อใช้คำนั้น", "Click the button beside a suggestion to accept it."
+        ).s
+      }
+      return Localized(
+        "กด %@ เพื่อแก้ทุกคำที่ขีดเส้นใต้ หรือคลิกปุ่มท้ายคำแนะนำเพื่อใช้คำที่แสดง",
+        "Press %@ to fix all underlined words or click the button beside a suggestion to accept it."
+      )(shortcut.title)
+    case .off:
+      guard shortcut != .unassigned else {
+        return Localized(
+          "ตั้งปุ่มแก้ภาษาในหน้าปุ่มลัดเพื่อแก้คำเอง",
+          "Assign a key in Shortcuts to fix layout mistakes manually."
+        ).s
+      }
+      return Localized("กด %@ เมื่อต้องการแก้คำผิดแป้น", "Press %@ to fix a layout mistake.")(
+        shortcut.title)
+    }
   }
 
   typealias Group = (title: String, items: [SettingsItem])
@@ -924,12 +1085,21 @@ struct SettingsItem: Identifiable {
     case .general:
       let essentials: [SettingsItem] = [
         .init(
-          id: .auto, title: S.autoFix.s, detail: S.autoFixSummary.s,
+          id: .auto, title: Localized("เมื่อพิมพ์ผิดแป้น", "Wrong keyboard layout").s,
+          detail: typingModeDetail,
           help: S.autoFixDetail.s,
-          keywords: [
-            "Manual", "Auto", "Auto-correct", S.autoFix.en, S.autoFix.th,
-            "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ",
+          keywords: TypingMode.allCases.flatMap { [$0.label.th, $0.label.en] } + [
+            "Manual", "Labs",
+            "Auto-correct", S.autoFix.en, S.autoFix.th, "แก้คำที่พิมพ์ผิดแป้นอัตโนมัติ",
           ]),
+        .init(
+          id: .spelling, title: S.spelling.s, detail: spellingDetail,
+          keywords: [
+            S.spelling.th, S.spelling.en, "ตรวจคำสะกดไทย", "Check Thai spelling",
+            "ตรวจคำสะกดอังกฤษ", "Check English spelling", "Thai spelling", "English spelling",
+            "spelling", "spell check", "spellcheck", "typo", "Suggest", "สะกดผิด", "พิมพ์ตก",
+            "คำผิด", "แนะนำ",
+          ] + SpellingLanguage.allCases.flatMap { [$0.label.th, $0.label.en] }),
         .init(
           id: .shortcuts, title: S.shortcuts.s, keywords: [S.openShortcuts.s]),
         .init(
@@ -976,7 +1146,8 @@ struct SettingsItem: Identifiable {
           detail: loginDetail, help: S.loginItemDetail.s),
         .init(
           id: .language, title: S.languageGroup.s, detail: S.languageDetail.s,
-          keywords: Array(Self.languages.values) + [S.languageGroup.th, S.languageGroup.en]),
+          keywords: AppLanguage.allCases.flatMap { [$0.label.th, $0.label.en] }
+            + [S.languageGroup.th, S.languageGroup.en]),
         .init(
           id: .noticesMaster,
           title: Localized("แสดงข้อความสถานะ", "Show status messages").s,
@@ -994,16 +1165,6 @@ struct SettingsItem: Identifiable {
           Localized("กฎการพิมพ์", "Typing rules").s,
           [
             .init(
-              id: .smartFix, title: "Smart Fix",
-              detail: Localized(
-                "แก้เฉพาะคำที่ผิดแป้นในข้อความที่เลือก เช่น API l;ylfu → API สวัสดี",
-                "Fix only wrong-layout words in a selection, like API l;ylfu → API สวัสดี."
-              ).s,
-              help: Localized(
-                "ใช้ได้ในช่องที่ Pim ตรวจได้ว่าแก้ข้อความสำเร็จหรือไม่",
-                "Available in fields where Pim can verify the change."
-              ).s, keywords: ["langslip", "เลือกข้อความ"]),
-            .init(
               id: .exceptions, title: S.exceptions.s,
               keywords: [S.exceptions.th, S.exceptions.en, "Auto", "Smart Fix", "df", "CLI"]),
             manage,
@@ -1013,32 +1174,58 @@ struct SettingsItem: Identifiable {
       ]
 
     case .permissions:
-      return [
-        (
-          S.macOSAccessGroup.s,
-          [
-            .init(
-              id: .permission, title: S.permissionGroup.s,
-              detail: S.permissionDetail.s,
-              keywords: [
-                S.permissionGroup.en, S.permissionGroup.th, S.openPermission.s,
-                S.recheckPermission.s, "Accessibility access", "การช่วยการเข้าถึง",
-                "สิทธิ์ Accessibility", "Permissions",
-              ]
-            ),
-            .init(
-              id: .screenPermission, title: S.screenPermission.s,
-              detail: S.screenPermissionDetail.s,
-              keywords: [
-                S.screenPermission.en, S.screenPermission.th, "Screen & System Audio Recording",
-                "Screen Capture", "จับภาพหน้าจอ",
-              ]),
-          ] + voicePermissions.map { $0.item }
+      var access: [SettingsItem] = [
+        .init(
+          id: .permission, title: S.permissionGroup.s,
+          detail: S.permissionDetail.s,
+          keywords: [
+            S.permissionGroup.en, S.permissionGroup.th, S.openPermission.s,
+            S.recheckPermission.s, "Accessibility access", "การช่วยการเข้าถึง",
+            "สิทธิ์ Accessibility", "Permissions",
+          ]
         )
       ]
+      if usesScreen {
+        access.append(
+          .init(
+            id: .screenPermission, title: S.screenPermission.s,
+            detail: screenPermissionDetail,
+            keywords: [
+              S.screenPermission.en, S.screenPermission.th, "Screen & System Audio Recording",
+              "Screen Capture", "จับภาพหน้าจอ",
+            ]))
+      }
+      if voice.enabled { access += voicePermissions.map { $0.item } }
+      return [(S.macOSAccessGroup.s, access)]
 
     case .voice: return voiceGroups(forSearch: forSearch)
+    case .labs: return labsGroups
+    case .captureText:
+      let action = ShortcutAction.captureText
+      var items = [
+        SettingsItem(
+          id: .captureText, title: S.captureTextEnabled.s, detail: S.captureTextPurpose.s,
+          keywords: [
+            S.captureTextEnabled.th, S.captureTextEnabled.en, action.title, action.floatingTitle,
+            "OCR", "Screenshot", "คลิปบอร์ด", "จับภาพหน้าจอ",
+          ])
+      ]
+      if captureText {
+        items.append(
+          .init(
+            id: .captureShortcut, title: S.shortcuts.s,
+            detail: forSearch ? nil : shortcutTitle(action)))
+      }
+      return [(S.captureTextPane.s, items)]
     case .ai:
+      let master = SettingsItem(
+        id: .ai, title: S.aiEnabled.s, detail: ai ? nil : S.aiPurpose.s,
+        help: S.aiEnabledSummary.s + " " + S.aiEnabledDetail.s,
+        keywords: [
+          "AI Mode", "Apple Intelligence", "Translation", "Rewrite", S.aiEnabled.th,
+          S.aiEnabled.en,
+        ])
+      guard ai else { return [(S.aiPane.s, [master])] }
       let floating: [SettingsItem] = [
         .init(
           id: .selectionButton,
@@ -1127,13 +1314,7 @@ struct SettingsItem: Identifiable {
             "Default (Apple)", "ค่าเริ่มต้น (Apple)", "Recommended", "แนะนำ",
           ]
             + ModelMode.allCases.map(\.title)),
-        .init(
-          id: .ai, title: S.aiEnabled.s,
-          help: S.aiEnabledSummary.s + " " + S.aiEnabledDetail.s,
-          keywords: [
-            "AI Mode", "Apple Intelligence", "Translation", "Rewrite", S.aiEnabled.th,
-            S.aiEnabled.en,
-          ]),
+        master,
         .init(
           id: .manageModels, title: SettingsPane.localModels.title,
           keywords: [
@@ -1157,11 +1338,47 @@ struct SettingsItem: Identifiable {
             ])
         }
       }
+      let check = SettingsItem(
+        id: .checkEnglish,
+        title: Localized(
+          "ตรวจภาษาอังกฤษพร้อมเหตุผล (ทดลอง)", "Check English with reasons (experimental)"
+        ).s,
+        subsection: Localized("การตรวจภาษา", "Check").s,
+        detail: Localized(
+          "ใช้โมเดลของ Apple บน Mac เครื่องนี้ อาจมองไม่เห็นบางจุดที่ผิด ตั้งปุ่มลัดได้ในหน้าปุ่มลัด",
+          "Uses Apple’s model on this Mac and can miss mistakes. Set a shortcut under Shortcuts."
+        ).s,
+        keywords: ["Check", "Grammar", "ไวยากรณ์", "แกรมมาร์", "เหตุผล", "Proofread"])
+      var checkOptions = [check]
+      if isOn(.check) {
+        checkOptions.append(
+          .init(
+            id: .countMistakes,
+            title: Localized("นับเรื่องที่ผิดบ่อย", "Count repeated mistakes").s,
+            detail: Localized(
+              "นับเฉพาะจุดที่คุณกด Replace ในหน้าต่าง Check เก็บแค่ชนิด จำนวน และวันที่เริ่มนับบน Mac เครื่องนี้ ไม่เก็บข้อความ",
+              "Counts only what you replaced from a Check result. Keeps the kind, the number and the first day on this Mac, never the text."
+            ).s,
+            keywords: ["mistakes", "count", "grammar", "นับ", "ผิดบ่อย"]))
+      }
+      if (MistakeCount.isOn() && isOn(.check)) || MistakeCount.summary().canReset {
+        checkOptions.append(
+          .init(
+            id: .mistakes,
+            title: Localized("เรื่องที่ผิดบ่อย", "Repeated mistakes").s,
+            keywords: ["mistakes", "mistake", "history", "เรื่องที่ผิดบ่อย", "ดูเรื่องที่ผิดบ่อย"]))
+      }
       return [
         (modelItems[0].title, modelItems),
         (Localized("ปุ่ม Pim และผลลัพธ์", "Pim button & results").s, floating),
-        (Localized("ตัวเลือกข้อความ", "Text options").s, translationAndRewrite),
-        (S.statusMessages.s, [noticeItem(.translation), noticeItem(.rewrite)]),
+        (
+          Localized("ตัวเลือกข้อความ", "Text options").s,
+          translationAndRewrite + checkOptions
+        ),
+        (
+          S.statusMessages.s,
+          [ShortcutAction.translation, .rewrite, .check].filter(enabled).map(noticeItem)
+        ),
       ]
 
     case .localModels:
@@ -1171,18 +1388,15 @@ struct SettingsItem: Identifiable {
           [
             SettingsItem(
               id: .appleModelInfo, title: Localized("บริการของ Apple", "Apple services").s,
-              detail: appleSpeechDescription,
-              keywords: [
-                "Apple Translation", "Apple Intelligence", "AFM", "Foundation Models", "ชุดภาษา",
-                "Apple Speech", "ถอดเสียงของ Apple",
-              ])
+              detail: voice.enabled ? appleSpeechDescription : nil,
+              keywords: (ai
+                ? ["Apple Translation", "Apple Intelligence", "AFM", "Foundation Models", "ชุดภาษา"]
+                : []) + (voice.enabled ? ["Apple Speech", "ถอดเสียงของ Apple"] : []))
           ]
         ),
         (
           Localized("โมเดลเสริม", "Add-on models").s,
-          modelOptions(forSearch: forSearch) + [
-            lomasubItem
-          ]
+          addOns(forSearch: forSearch)
         ),
       ]
 
@@ -1191,16 +1405,21 @@ struct SettingsItem: Identifiable {
         id: .reset, title: S.shortcutDefaults.s,
         detail: S.resetShortcutsDetail.s, keywords: [S.resetShortcuts.s])
       let screenCapture = [
-        shortcut(.screenshot), shortcut(.captureText), shortcut(.translation), shortcut(.rewrite),
-        shortcut(.quickActions),
-      ]
-      return [
-        (S.voicePane.s, voiceShortcutItems),
+        ShortcutAction.screenshot, .captureText, .translation, .rewrite, .check, .quickActions,
+      ].filter(enabled).map(shortcut)
+      let groups: [Group] = [
+        (S.voicePane.s, voice.enabled ? voiceShortcutItems : []),
         (S.layoutGroup.s, [shortcut(.layout), shortcut(.undo)]),
-        (S.aiShortcutsGroup.s, screenCapture),
+        ((ai ? S.aiShortcutsGroup : S.captureTextPane).s, screenCapture),
         (Localized("คืนค่าเริ่มต้น", "Restore defaults").s, [reset]),
       ]
+      return groups.filter { !$0.items.isEmpty }
     }
+  }
+
+  var screenPermissionDetail: String {
+    (!captureText
+      ? S.screenPermissionTranslate : ai ? S.screenPermissionDetail : S.screenPermissionCopy).s
   }
 
   static func displayName(_ bundle: String) -> String {
@@ -1209,6 +1428,10 @@ struct SettingsItem: Identifiable {
     }
     let name = FileManager.default.displayName(atPath: url.path)
     return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+  }
+
+  func addOns(forSearch: Bool = false) -> [SettingsItem] {
+    (ai ? modelOptions(forSearch: forSearch) : []) + (voice.enabled ? [lomasubItem] : [])
   }
 
   var installedModels: [LocalModel] {
@@ -1253,14 +1476,14 @@ struct SettingsItem: Identifiable {
   }
 
   var storage: String {
-    let installed = installedModels
-    let size = ByteCountFormatter.string(
-      fromByteCount: LocalModel.allModels.reduce(
-        voiceAssets.installedBytes + models.retainedStageBytes
-      ) {
+    var bytes = voice.enabled ? voiceAssets.installedBytes : 0
+    if ai {
+      bytes = LocalModel.allModels.reduce(bytes + models.retainedStageBytes) {
         $0 + models.installedBytes($1) + models.partialBytes($1)
-      }, countStyle: .file)
-    let pending = installed.filter { models.pendingCleanup($0) }
+      }
+    }
+    let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    let pending = ai ? installedModels.filter { models.pendingCleanup($0) } : []
     if !pending.isEmpty {
       let amount = ByteCountFormatter.string(
         fromByteCount: pending.reduce(0) { $0 + models.installedBytes($1) }, countStyle: .file)
@@ -1372,13 +1595,15 @@ struct SettingsItem: Identifiable {
         ).s
       case .captureText:
         Localized(
-          "ลากครอบข้อความบนจอเพื่อคัดลอก ใช้ได้แม้ปิดคำสั่ง AI",
-          "Drag over text on the screen to copy it. Works even with AI commands off."
+          "ลากครอบข้อความบนจอเพื่อคัดลอก ต้องเปิดสิทธิ์บันทึกหน้าจอ",
+          "Drag over text on the screen to copy it. Requires Screen Recording."
         ).s
       case .translation:
         Localized("ถ้าไม่ได้เลือกข้อความ จะเปิดคำสั่งด่วน", "Opens Quick Actions if nothing is selected.").s
       case .rewrite:
         Localized("เรียบเรียงข้อความในภาษาเดิม", "Keep the original language.").s
+      case .check:
+        Localized("หาจุดที่ผิดในข้อความภาษาอังกฤษที่เลือก", "Finds mistakes in selected English text.").s
       case .quickActions: action.detail
       }
     let title =
@@ -1391,6 +1616,17 @@ struct SettingsItem: Identifiable {
   }
 }
 
+extension SpellingLanguage {
+  var label: Localized {
+    switch self {
+    case .thai: S.languageThai
+    case .english: S.languageEnglish
+    }
+  }
+
+  @MainActor var title: String { label.s }
+}
+
 extension SettingsItem.ID {
   var rowID: String { row.id }
   var systemSymbol: String? { row.symbol }
@@ -1400,13 +1636,19 @@ extension SettingsItem.ID {
     case .caps: ("row.caps", "capslock")
     case .auto: ("row.auto", "text.cursor")
     case .tutorial: ("row.tutorial", "play.circle")
+    case .spelling: ("row.spelling", "text.badge.checkmark")
     case .ai: ("row.ai", "character.bubble")
+    case .captureText: ("row.captureText.enabled", "text.viewfinder")
+    case .captureShortcut: ("row.captureText.shortcut", "keyboard")
     case .selectionButton: ("row.selectionButton", nil)
     case .modelName: ("row.modelName", "macwindow")
     case .resultPosition: ("row.resultPosition", "macwindow")
     case .resultMode(let action): ("row.resultMode.\(action.rawValue)", "macwindow")
     case .comparison(let action): ("row.comparison.\(action.rawValue)", "text.magnifyingglass")
     case .tone: ("row.tone", "text.quote")
+    case .checkEnglish: ("row.checkEnglish", "text.badge.checkmark")
+    case .countMistakes: ("row.countMistakes", "number")
+    case .mistakes: ("row.mistakes", "list.number")
     case .translationTarget: ("row.translationTarget", "globe")
     case .glossary: ("row.glossary", "character.book.closed")
     case .noticesMaster: ("row.notice.enabled", "bell.badge")
@@ -1419,7 +1661,6 @@ extension SettingsItem.ID {
     case .shortcuts: ("row.shortcuts", "keyboard")
     case .apps: ("row.apps", "macwindow")
     case .usage: ("row.usage", "chart.bar")
-    case .smartFix: ("row.smartFix", "text.badge.checkmark")
     case .exceptions: ("row.exceptions", "text.book.closed")
     case .login: ("row.login", "power")
     case .language: ("row.language", "globe")
@@ -1440,6 +1681,12 @@ extension SettingsItem.ID {
     case .voiceShortcut(.twice): ("row.voice.twice", "mic")
     case .voiceShortcut(.single): ("row.voice.single", "waveform")
     case .reset: ("row.reset", "arrow.counterclockwise")
+    case .labsPimKeyboard: ("row.labs.pimKeyboard", "keyboard")
+    case .labsStatus: ("row.labs.status", "dot.radiowaves.left.and.right")
+    case .labsWebEditors: ("row.labs.webEditors", "globe")
+    case .labsCorrections: ("row.labs.corrections", "clock.arrow.circlepath")
+    case .labsCounts: ("row.labs.counts", "chart.bar")
+    case .labsFile: ("row.labs.file", "doc.text")
     }
   }
 }
@@ -1454,6 +1701,7 @@ extension ShortcutAction {
     case .undo: "arrow.uturn.backward"
     case .translation: "character.bubble"
     case .rewrite: "pencil"
+    case .check: "text.badge.checkmark"
     }
   }
 }

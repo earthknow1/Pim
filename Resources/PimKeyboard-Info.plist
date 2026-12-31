@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- scripts/assemble-keyboard.sh adds the version of Resources/Info.plist and the build. -->
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleIdentifier</key><string>dev.earthknow.inputmethod.PimKeyboard</string>
+    <key>CFBundleName</key><string>Pim Keyboard</string>
+    <key>CFBundleDisplayName</key><string>Pim Keyboard</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleExecutable</key><string>PimKeyboard</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>InputMethodConnectionName</key><string>dev.earthknow.inputmethod.PimKeyboard_Connection</string>
+    <key>InputMethodServerControllerClass</key><string>PimInputController</string>
+    <key>TISInputSourceID</key><string>dev.earthknow.inputmethod.PimKeyboard</string>
+    <key>TISIntendedLanguage</key><string>th</string>
+    <key>tsInputMethodCharacterRepertoireKey</key>
+    <array>
+        <string>Thai</string>
+        <string>Latn</string>
+    </array>
+    <key>tsInputMethodIconFileKey</key><string>PimKeyboard.tiff</string>
+</dict>
+</plist>

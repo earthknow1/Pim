@@ -53,6 +53,9 @@ The rules that need no test run are in one script. It takes a few seconds, shows
 sh scripts/lint.sh
 ```
 
+`sh scripts/hooks/install.sh` puts two hooks into your clone.
+One runs these rules before each commit. The other stops a push whose commits show an address that is not your [GitHub noreply address](https://github.com/settings/emails), or carry data that is not cleared for a public repository.
+
 ## Build the app
 
 You need a Mac with a current Xcode (Swift 6), current stable Rust from [rustup](https://rustup.rs), and CMake, installed below with [Homebrew](https://brew.sh).

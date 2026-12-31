@@ -225,6 +225,9 @@ for pair in patch:2.9.10 minor:2.10.0 major:3.0.0; do
   sh scripts/install-fixture.sh > "$fixture/installed"
   sh scripts/install-fixture.sh --verify > "$fixture/verified"
   grep -Fq "version $next build" "$fixture/verified"
+  # An installed trial passes for no release, and keeps none away.
+  "$plist" -c "Set :CFBundleVersion $(git rev-list --count HEAD).2" "$app/Contents/Info.plist"
+  if sh scripts/install-fixture.sh --verify > "$fixture/trial" 2>&1; then exit 1; fi
   sh scripts/install-fixture.sh > "$fixture/reinstalled"
   grep -Fq "version $next build" "$fixture/reinstalled"
 done

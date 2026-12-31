@@ -30,7 +30,7 @@ import TypingAssistantCore
   let helper = URL(fileURLWithPath: try #require(env["TA_LOCAL_MODEL_HELPER"]))
   let root = URL(fileURLWithPath: try #require(env["TA_LOCAL_MODEL_DIRECTORY"]))
   let store = LocalModelStore(directory: root, helperURL: helper)
-  let suite = "app.evaluation.\(UUID())"
+  let suite = TestSettings.suite("app.evaluation")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer {
     store.cancelAll()

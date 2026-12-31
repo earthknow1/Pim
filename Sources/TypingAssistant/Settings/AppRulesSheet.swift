@@ -3,7 +3,7 @@ import SwiftUI
 import TypingAssistantCore
 
 enum SettingsDialog: String, Identifiable {
-  case applications, usage, exceptions, glossary
+  case applications, usage, mistakes, exceptions, glossary
   var id: String { rawValue }
 }
 
@@ -43,7 +43,7 @@ struct AppRulesSheet: View {
         Text("Pim").frame(width: SettingsStyle.Sheet.assistantWidth)
         Text(Localized("โหมด", "Mode").s).frame(width: SettingsStyle.Sheet.modeWidth)
         Text(Localized("คีย์บอร์ด", "Keyboard").s).frame(width: SettingsStyle.Sheet.keyboardWidth)
-        Text(Localized("AI", "AI").s).frame(width: SettingsStyle.actionSize)
+        if model.ai { Text(Localized("AI", "AI").s).frame(width: SettingsStyle.actionSize) }
         Color.clear.frame(width: SettingsStyle.actionSize, height: 0)
       }
       .font(SettingsStyle.status).foregroundStyle(SettingsStyle.secondary)
@@ -132,7 +132,7 @@ struct AppRulesSheet: View {
       ) {
         ForEach(AppMode.allCases, id: \.self) { Text($0.title).tag($0) }
       }
-      .labelsHidden().settingsPicker(width: SettingsStyle.Sheet.modeWidth).disabled(!enabled)
+      .settingsPicker(width: SettingsStyle.Sheet.modeWidth).disabled(!enabled)
       .accessibilityIdentifier("perAppMode.\(bundle)")
       Picker(
         "\(S.perAppKeyboardRow.s) · \(name)",
@@ -142,9 +142,9 @@ struct AppRulesSheet: View {
       ) {
         ForEach(AppKeyboard.allCases, id: \.self) { Text($0.title).tag($0) }
       }
-      .labelsHidden().settingsPicker(width: SettingsStyle.Sheet.keyboardWidth)
+      .settingsPicker(width: SettingsStyle.Sheet.keyboardWidth)
       .accessibilityIdentifier("perAppKeyboard.\(bundle)")
-      aiMenu(bundle, name: name).disabled(!enabled || !model.ai)
+      if model.ai { aiMenu(bundle, name: name).disabled(!enabled) }
       let removeLabel = Localized(
         "ลบการตั้งค่าของ \(name) รวมถึงภาษาที่จำไว้",
         "Remove settings for \(name), including its saved keyboard language."

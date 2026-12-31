@@ -11,6 +11,8 @@ Grok ใช้ `PIM_TEST_SMALL_DISPLAY=1` เพื่อรันทุกช�
 ผลจาก Grok เป็นรายงานของ agent ให้ตรวจจำนวนเทสต์และรายการที่ข้ามเทียบกับ CI.
 บน Mac สำหรับเทสต์โดยเฉพาะ ใช้ `PIM_ISOLATED_MAC=1 sh scripts/test-isolated.sh` ซึ่งเปลี่ยนความละเอียดจอและภาษาคีย์บอร์ด แล้วรัน diagnostics และ native interactions เพิ่มจากชุดหลัก.
 ชุดหลักใช้ `sh scripts/test.sh` โดยสคริปต์รันหน้าต่าง Settings ในโปรเซสแยกจาก Swift tests อื่นเพราะเมนู native อาจหยุด run loop ของเทสต์ async ถัดไป.
+ชุดหลักพักเทสต์ tutorial และบทฝึกพิมพ์ตอนเปิดแอปครั้งแรกไว้จนกว่าจะออกแบบใหม่ แต่ยังตรวจเส้นทางเปิดแอป การขอสิทธิ์ การแปลงแป้นจริง และ Settings.
+บน Mac สำหรับทดสอบ ให้ใช้ `sh scripts/test.sh --tutorial` เพื่อรันกลุ่มที่พักไว้.
 ตรวจว่าจบทั้งสองรอบจากบรรทัดสรุปจำนวนเทสต์ รวมทั้งผลทดสอบ Rust และ C ABI.
 ไฟล์นี้บันทึกโหมดของ `release.sh`, วิธี rollback, การตรวจ Translation และสิ่งที่อ่านจากคำสั่งแล้วไม่เห็น.
 
@@ -79,8 +81,12 @@ open "/Applications/Typing Assistant.app"
 | --- | --- | --- |
 | `check-ui.sh` | ตรวจ Swift ด้วย SwiftSyntax จาก Xcode | ตรวจคู่ข้อความและตัวแปรใน Localized รวมถึงขนาด ระยะ และฟอนต์ของ Settings พร้อมกรณีตัวอย่างที่ต้องถูกปฏิเสธ. |
 | `test.sh` | รัน Swift Testing | ส่ง `--no-parallel` ทุกครั้งเพราะ test ใช้ AppKit state ร่วมกัน และเพิ่ม path ของ Testing framework เมื่อเครื่องมีเฉพาะ Command Line Tools. |
-| `source-identity.sh` | พิมพ์ค่าที่ build ฝังใน `TACommitHash` | ต่อท้าย `-dirty.<fingerprint>` เมื่อ ไฟล์ SwiftPM, Cargo, Rust, native runtime, `Sources`, `Resources` หรือ `scripts` ต่างจาก `HEAD` รวมถึงไฟล์ untracked และไฟล์ที่ ignore เพราะ SwiftPM compile ทุกไฟล์ในโฟลเดอร์ target โดยไม่ดูสถานะ git แต่ไม่นับ `.DS_Store`. |
-| `build-app.sh` | สร้าง `dist/Pim.app` | ตั้ง `CFBundleVersion` เป็นจำนวน commit ของ `HEAD`, หยุดเมื่อไม่มี certificate เว้นแต่ตั้ง `ALLOW_ADHOC_SIGNING=1` และหยุดเมื่อ resource เป็น Git LFS pointer. ลงลายเซ็นแอปและตัวรันทุกตัวด้วย hardened runtime และหยุดเมื่อตัวรันใดไม่มี hardened runtime หรือมาจากทีมอื่น เพราะ Pim จะไม่เปิดตัวรันนั้น แอปที่แพ็กแล้วจึงต่อ debugger ไม่ได้ ให้ใช้ `swift build` เมื่อต้อง debug อย่าลงลายเซ็นซ้ำด้วย `codesign --force --deep` เพราะจะล้างชื่อและ hardened runtime ของตัวรัน. |
+| `source-identity.sh` | พิมพ์ค่าที่ build ฝังใน `TACommitHash` | ต่อท้าย `-dirty.<fingerprint>` เมื่อ ไฟล์ SwiftPM, Cargo, `rust`, native runtime, `Sources`, `Resources` หรือ `scripts` ต่างจาก `HEAD` รวมถึงไฟล์ untracked และไฟล์ที่ ignore เพราะ SwiftPM compile ทุกไฟล์ในโฟลเดอร์ target โดยไม่ดูสถานะ git แต่ไม่นับ `.DS_Store`. |
+| `build-app.sh` | สร้าง `dist/Pim.app` | ตั้ง `CFBundleVersion` เป็นจำนวน commit ของ `HEAD` ถ้าต้องลองหลายชุดจาก commit เดียวกันให้ตั้ง `PIM_TRIAL=1`, `2` และต่อไป จะได้เลขอย่าง `371.2` โดยไม่ต้องเพิ่ม commit เปล่า, หยุดเมื่อไม่มี certificate เว้นแต่ตั้ง `ALLOW_ADHOC_SIGNING=1` และหยุดเมื่อ resource เป็น Git LFS pointer. ลงลายเซ็นแอปและตัวรันทุกตัวด้วย hardened runtime และหยุดเมื่อตัวรันใดไม่มี hardened runtime หรือมาจากทีมอื่น เพราะ Pim จะไม่เปิดตัวรันนั้น แอปที่แพ็กแล้วจึงต่อ debugger ไม่ได้ ให้ใช้ `swift build` เมื่อต้อง debug อย่าลงลายเซ็นซ้ำด้วย `codesign --force --deep` เพราะจะล้างชื่อและ hardened runtime ของตัวรัน. |
+| `assemble-keyboard.sh` | รวมไฟล์ Pim Keyboard ที่คอมไพล์แล้วและลงนาม | ทั้งสองคำสั่ง build ใช้ร่วมกัน โดย `build-app.sh` จะเก็บแป้นไว้ที่ `Contents/Helpers/Pim Keyboard.app` ให้ผู้ใช้เลือกติดตั้งจากหน้าทดลอง |
+| `build-keyboard.sh` | สร้าง `dist/Pim Keyboard.app` แยกสำหรับตรวจแป้นพิมพ์ | ใช้รุ่นและรหัส commit เดียวกับแอปหลัก |
+| `install-keyboard.sh` | ติดตั้งแป้นที่ลงนามแล้วในบัญชีปัจจุบัน | เก็บสำเนาเดิมไว้และยังไม่เลือกแป้น |
+| `keyboard-source.swift` | ตรวจแป้นด้วย `swift scripts/keyboard-source.swift status` | ใช้คำสั่ง `register`, `enable`, `select`, `restore` หรือ `disable` เพื่อทดสอบแยกขั้นตอนในระบบที่ได้รับอนุญาต |
 | `package-app.sh` | สร้าง DMG | เรียก `build-app.sh` ก่อนทุกครั้ง และเขียนไฟล์ `.sha256` ที่ตรวจได้ด้วย `shasum -a 256 -c` จากในโฟลเดอร์ `dist`. |
 | `generate-icon.swift` | สร้าง iconset จาก [Pim.svg](../Resources/Pim.svg) | `build-app.sh` เรียกให้เอง. |
 | `build-langslip.sh` | สร้างทรัพยากรออฟไลน์ของ Smart Fix พร้อม LICENSE และ NOTICE จากซอร์ส GitHub ที่ตรึง revision กับ SHA-256 | ใช้ Bun 1.3.11 เฉพาะเมื่อต้องสร้างทรัพยากรใหม่ โดยไม่ติดตั้งแพ็กเกจชื่อเดียวกันจาก npm. |
@@ -88,6 +94,7 @@ open "/Applications/Typing Assistant.app"
 | [Pim Voice Lab](voice-lab/README.md) | อัดเสียงทีละบทและวัดคุณภาพ Voice บน Mac | เปิด `voice-lab/Record.command` สำหรับบทสั้น หรือ `voice-lab/Record Long.command` สำหรับบทความยาวสองคน ใช้ `voice-lab/voice.py` เพื่อตรวจผลผ่าน Lomasub และช่องข้อความจริง |
 | `test-lomasub.py` | ตรวจผลถอดเสียงสังเคราะห์ไทยปนอังกฤษและตัวเลขผ่านตัวรันที่แพ็กแล้ว | ส่งพาธ `PimLomasub` และโฟลเดอร์ชุดประเมินที่มี `hf` กับ `trim1.wav` ตามลำดับ ดู[วิธีตรวจ Voice](../docs/reference.md#ตรวจ-voice). |
 | `build-layout-model.swift` | สร้าง `layout-thai.lm` และ `layout-english.lm` ใหม่จาก corpus นอก repo | ไฟล์ `.lm` เก็บใน Git LFS จึงต้อง `git lfs pull` ก่อน build และ corpus เดิมให้ไฟล์เดิมทุก byte ตามวิธีใช้ที่หัวไฟล์. |
+| `build-layout-engine-data.py` | รวมข้อมูลของ engine ใหม่เป็น `engine.bin` พร้อม `NOTICE.txt` | ส่งพาธโฟลเดอร์ `data/` ที่ port แยกออกจาก engine ต้นแบบ ข้อมูลเดิมให้ไฟล์เดิมทุก byte. |
 | `native-smoke.swift` | ทดสอบ event tap, Accessibility และการสลับภาษาคีย์บอร์ดกับ TextEdit จริง | หา notice panel จาก process แรกที่มี bundle identifier `dev.earthknow.TypingAssistant` จึงต้องเปิดแอปไว้ instance เดียว. |
 | `usage-count.swift` | พิมพ์ตาราง Usage count หรือล้างด้วย `--reset` | อ่านและล้างเฉพาะคีย์ `usageCounts` กับ `usageCountsSince` ของ `dev.earthknow.TypingAssistant` โดยไม่แตะค่าอื่น และตัวนับเก็บเฉพาะจำนวนครั้ง. |
 | `capture-settings.swift` | ถ่ายหน้าต่าง Settings ที่ติดตั้งไว้เป็น PNG หนึ่ง pane | ต้องให้สิทธิ์ Screen Recording และ Accessibility กับ terminal เอง (script ไม่ขอสิทธิ์แทน), ต้องเปิดแอปไว้ instance เดียว, และตั้ง `EVID` ชี้โฟลเดอร์ evidence ที่มี `renders/sizes.txt` เว้นแต่ใช้ `--size keep`. |

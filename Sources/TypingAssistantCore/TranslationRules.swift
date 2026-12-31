@@ -100,6 +100,11 @@ public enum TranslationRules {
     return [linkShape, linkDetector].contains { $0.firstMatch(in: text, range: range) != nil }
   }
 
+  package static func isDetectedLink(_ text: String) -> Bool {
+    let range = NSRange(location: 0, length: text.utf16.count)
+    return linkDetector?.firstMatch(in: text, range: range)?.range == range
+  }
+
   // Thai needs no space after a name, and a full stop between Thai words is not a link.
   private static let linkShape = try? NSRegularExpression(
     pattern: #"://\S|[\p{L}\p{M}\p{N}\p{So}]\.(?:xn--[a-zA-Z0-9-]+"#

@@ -9,6 +9,10 @@ import Testing
 //
 //   PIM_TEXT_SEEDS=1-20000 swift test --filter RandomText
 //   PIM_TEXT_SEEDS=4711 swift test --filter RandomText
+//
+// PIM_TEXT_VERBOSE=1 prints what happened in each of them.
+// PIM_TEXT_OUT=<path> also writes how each seed ended, one line for each, to <path>.orders.txt and
+// <path>.writers.txt. scripts/compare-worlds.py tells which seeds end in another way after a change.
 
 extension TextScenario {
   /// The same seed always gives the same scenario.
@@ -75,6 +79,104 @@ extension TextScenario {
         steps.append(.init(wait: 1, event: .pressReplace))
       }
     }
+  }
+
+  /// All writers of Pim together: the commands, the suggestion line and voice.
+  init(everyWriter seed: UInt64) {
+    var random = SeededRandom(seed: seed)
+    self.init()
+    self.seed = seed
+    habits = AppHabits(from: &random)
+    // The line writes only where an app takes a range, and voice needs a caret that it can see.
+    habits.way = random.pick(weighted: [(.range, 12), (.selectedText, 4), (.keys, 2), (.hidden, 1)])
+    keyboard = random.chance(60) ? .english : .thai
+    clipboard = random.pick(ClipboardEntry.allCases)
+    others = OtherWriters(
+      line: random.pick(weighted: [(.suggest, 7), (.auto, 2), (nil, 1)]),
+      secondWay: random.pick(weighted: [(.hidden, 3), (.range, 1), (.blind, 1)]))
+    text = random.pick(weighted: [
+      ("", 3), ("I said ", 3), ("ก่อน ", 2), ("one\n", 1), ("พรุ่งนี้มี ", 3),
+    ])
+    selection = NSRange(location: text.utf16.count, length: 0)
+    for _ in 0..<random.pick(weighted: [(1, 2), (2, 4), (3, 3)]) {
+      if random.chance(70) { steps += returns }
+      let kind = random.pick(weighted: [(Kind.typed, 11), (.spoken, 6), (.selected, 3)])
+      let isSpoken = kind == .spoken
+      switch kind {
+      case .typed: steps += Self.typing(&random)
+      case .spoken: steps += Self.dictation(&random)
+      case .selected:
+        // Mostly in a field that shows nothing, so Pim needs Copy and Paste.
+        steps += [.appMovesFocus, .select(from: 54, to: 100)].map {
+          TextStep(wait: Self.whenDone, event: $0)
+        }
+      }
+      for press in 0..<random.pick(weighted: [(0, 1), (1, 3), (2, 5), (3, 2)]) {
+        let undoes = isSpoken || press > 0
+        let event: TextEvent = random.pick(weighted: [
+          (.press(.undo), undoes ? 7 : 1), (.press(.layout), undoes ? 2 : 6),
+          (.clickLine, undoes ? 1 : 3),
+        ])
+        // At 0 the line has not looked at the field since the last key.
+        if random.chance(4) { steps.append(.init(wait: Self.whenDone, event: .offerRunsOut)) }
+        steps.append(.init(wait: Self.pace(&random, atOnce: 2), event: event))
+        if random.chance(20) {
+          let wait = Int.random(in: 0...40, using: &random)
+          steps.append(.init(wait: wait, event: .pressWhileBusy))
+        }
+        if random.chance(25) { steps.append(Self.disturbance(&random)) }
+      }
+    }
+  }
+
+  private enum Kind { case typed, spoken, selected }
+
+  /// Mostly after everything before has ended, and now and then in the middle of it.
+  private static func pace(_ random: inout SeededRandom, atOnce: Int = 1) -> Int {
+    random.pick(weighted: [(0, atOnce), (8, 1), (40, 1), (whenDone, 8)])
+  }
+  private static let whenDone = 2_000
+
+  /// The way back to the field after what happened so far.
+  private var returns: [TextStep] {
+    let ways: [([TextEvent], TextEvent)] = [
+      ([.switchApp, .anotherAppComesForward], .switchBack),
+      ([.openPanel, .panelComesForward], .closePanel),
+      ([.appMovesFocus, .closes], .appReturnsFocus), ([.holdModifiers], .releaseModifiers),
+    ]
+    return ways.compactMap { leaves, back in
+      let last = steps.last { leaves.contains($0.event) || $0.event == back }
+      return last.map { $0.event != back } == true
+        ? TextStep(wait: Self.whenDone, event: back) : nil
+    }
+  }
+
+  /// Words with the wrong layout on, or with the right one, up to a rest or without one.
+  private static func typing(_ random: inout SeededRandom) -> [TextStep] {
+    var steps: [TextStep] = []
+    for _ in 0..<random.pick(weighted: [(1, 4), (2, 3)]) {
+      let word = random.pick(["l;ylfu", "8iy[", "meeting", "hello", "wmp", "l;ylfu8iy["])
+      let letters = word + (random.chance(70) ? " " : "")
+      steps.append(.init(wait: pace(&random), event: .keys(letters)))
+      if random.chance(10) { steps.append(disturbance(&random)) }
+    }
+    if random.chance(85) { steps.append(.init(wait: whenDone, event: .rest)) }
+    return steps
+  }
+
+  /// A dictation in some steps, now and then with an edit in the middle.
+  private static func dictation(_ random: inout SeededRandom) -> [TextStep] {
+    var steps = [TextStep(wait: pace(&random), event: .dictate)]
+    for part in 0..<random.pick(weighted: [(1, 2), (2, 4), (3, 3)]) {
+      let words = random.pick(["สวัสดี", " meeting 10:30", " wmp", "ครับ", " 😀 ok"])
+      let wait = part == 0 ? 1 : pace(&random)
+      steps.append(.init(wait: wait, event: .hear(words, isLast: false)))
+      if random.chance(20) { steps.append(disturbance(&random)) }
+    }
+    if random.chance(30) { steps.append(.init(wait: 0, event: .stopDictating)) }
+    let last = random.pick(weighted: [(TextEvent.hear("", isLast: true), 8), (.cancelDictation, 1)])
+    if random.chance(95) { steps.append(.init(wait: pace(&random), event: last)) }
+    return steps
   }
 
   private static func disturbance(_ random: inout SeededRandom) -> TextStep {
@@ -168,6 +270,7 @@ extension TextScenario {
     if slowMain > 0 { add { $0.slowMain = 0 } }
     if clipboard != .plain { add { $0.clipboard = .plain } }
     if automatic { add { $0.automatic = false } }
+    if others?.line != nil { add { $0.others?.line = nil } }
     for index in steps.indices where steps[index].wait > 1 {
       for wait in [1, steps[index].wait / 2, steps[index].wait - 1] where wait != steps[index].wait
       {
@@ -187,14 +290,18 @@ extension TextScenario {
 
   private(set) var sequences = 0
   private(set) var races = 0
+  private(set) var overlaps = 0
   private(set) var knownLimits: [String: Int] = [:]
   private(set) var outcomes: [String: Int] = [:]
   private(set) var longest = Duration.zero
   private(set) var failures: [Failure] = []
+  private(set) var endings: [UInt64: String] = [:]
 
   private mutating func add(_ world: TextWorld) {
     sequences += 1
+    endings[world.scenario.seed] = world.ending
     races += world.races
+    overlaps += world.overlaps
     knownLimits.merge(world.knownLimits, uniquingKeysWith: +)
     outcomes.merge(world.outcomes, uniquingKeysWith: +)
     longest = max(longest, world.longest)
@@ -228,6 +335,7 @@ extension TextScenario {
       while result.failures.count < stopAfter, let scenario = scenarios.next() {
         let world = TextWorld(scenario, isVerbose: isVerbose)
         await world.run()
+        if isVerbose { print("\(scenario)\n\(world.log.joined(separator: "\n"))\n") }
         result.add(world)
       }
     }
@@ -273,6 +381,12 @@ extension TextScenario {
     28526, 28627, 28735, 28851, 28973, 29071, 29201, 29314, 29434, 29539, 29660, 29781,
   ]
 
+  /// Seeds with every writer. Together they end in each way that the first 1,200 seeds end in.
+  private static let everyWriterSeeds: [UInt64] = [
+    5, 17, 86, 136, 164, 201, 227, 311, 320, 340, 395, 409, 411, 427, 429, 546, 553, 554, 641,
+    755, 932, 949, 986, 987,
+  ]
+
   private static let seeds: ClosedRange<UInt64>? = {
     let parts = ProcessInfo.processInfo.environment["PIM_TEXT_SEEDS"]?.split(separator: "-")
       .compactMap { UInt64($0) }
@@ -283,20 +397,36 @@ extension TextScenario {
   }()
 
   @Test func everyOrderKeepsTheText() async {
-    let seeds = Self.seeds.map { Array($0) } ?? Self.quickSeeds
+    await check("orders", Self.quickSeeds) { TextScenario(seed: $0) }
+  }
+
+  @Test func everyWriterKeepsTheText() async {
+    await check("writers", Self.everyWriterSeeds) { TextScenario(everyWriter: $0) }
+  }
+
+  private func check(
+    _ name: String, _ quickSeeds: [UInt64], _ scenario: @escaping (UInt64) -> TextScenario
+  ) async {
+    let seeds = Self.seeds.map { Array($0) } ?? quickSeeds
     let started = ContinuousClock.now
     let width = ProcessInfo.processInfo.environment["PIM_TEXT_WIDTH"].flatMap { Int($0) } ?? 200
     let result = await RandomTextRun.run(
-      seeds.lazy.map { TextScenario(seed: $0) }, width: width, stopAfter: 40)
+      seeds.lazy.map { scenario($0) }, width: width, stopAfter: 40)
     if Self.seeds != nil {
       print(
-        "\(result.sequences) sequences in \(started.duration(to: .now)), races \(result.races), longest command \(result.longest)"
+        "\(result.sequences) sequences in \(started.duration(to: .now)), races \(result.races), writers at once \(result.overlaps), longest command \(result.longest)"
       )
       for (name, count) in result.knownLimits.sorted(by: { $0.key < $1.key }) {
         print("  known limit, \(name): \(count)")
       }
       for (name, count) in result.outcomes.sorted(by: { $0.key < $1.key }) {
         print("  \(name): \(count)")
+      }
+    }
+    if let path = ProcessInfo.processInfo.environment["PIM_TEXT_OUT"] {
+      let lines = result.endings.sorted { $0.key < $1.key }.map { $0.value + "\n" }
+      #expect(throws: Never.self) {
+        try lines.joined().write(toFile: "\(path).\(name).txt", atomically: true, encoding: .utf8)
       }
     }
     // One shortest example of each kind is enough to read.

@@ -2,18 +2,23 @@
 """Offline tests for the diagnostics policy. No repository writes or Swift build."""
 
 import json
+import re
 import runpy
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 checker = runpy.run_path(Path(__file__).with_name("check-diagnostics.py"))
 check_change = checker["check_change"]
 history_errors = checker["history_errors"]
 execution_errors = checker["execution_errors"]
 required_test_errors = checker["required_test_errors"]
+PAUSED_TUTORIAL_PLANS = checker["PAUSED_TUTORIAL_PLANS"]
 PLAN = "docs/diagnostics/recognize-region.json"
 SOURCE = "Sources/TypingAssistant/QuickInput.swift"
 TEST = "Tests/TypingAssistantCoreTests/OCRRecoveryTests.swift"
@@ -148,15 +153,29 @@ class DiagnosticsExecutionTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def report(self, *outcomes, source=TEST, finished=True, name="swift", path_key="_filePath"):
-        identity = "TypingAssistantCoreTests.cancelRegion()/OCRRecoveryTests.swift:1:2"
+    def write_fixture(self, relative_path, content):
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def report(
+        self,
+        *outcomes,
+        source=TEST,
+        finished=True,
+        name="swift",
+        path_key="_filePath",
+        func_name="cancelRegion",
+    ):
+        identity = f"TypingAssistantCoreTests.{func_name}()/{Path(source).name}:1:2"
         records = [
             {
                 "kind": "test",
                 "payload": {
                     "kind": "function",
                     "id": identity,
-                    "name": "cancelRegion()",
+                    "name": f"{func_name}()",
                     "sourceLocation": {
                         path_key: (
                             f"TypingAssistantCoreTests/{Path(source).name}"
@@ -195,6 +214,73 @@ class DiagnosticsExecutionTests(unittest.TestCase):
                 self.assertEqual(
                     list(execution_errors([report])),
                     [f"{PLAN}: {DESIGN['test']} did not complete in standard CI"],
+                )
+
+    def test_reports_paused_tutorial_cases_as_skipped_without_hiding_others(self):
+        plan_path = "docs/diagnostics/tutorial-live.json"
+        paused = PAUSED_TUTORIAL_PLANS[plan_path]
+        test_file, _, test_name = paused.partition("#")
+        self.write_fixture(test_file, f"@Test @MainActor func {test_name}() async throws {{}}\n")
+        (self.root / plan_path).write_text(json.dumps({**DESIGN, "test": paused}), encoding="utf-8")
+        output = StringIO()
+        with redirect_stdout(output):
+            errors = list(execution_errors([self.report("testSkipped")]))
+        self.assertEqual(errors, [f"{PLAN}: {DESIGN['test']} did not complete in standard CI"])
+        self.assertEqual(output.getvalue(), f"{plan_path}: skipped, {paused} is paused\n")
+
+    def test_completed_paused_tutorial_case_passes_without_skip_notice(self):
+        (self.root / PLAN).unlink()
+        plan_path = "docs/diagnostics/tutorial-live.json"
+        paused = PAUSED_TUTORIAL_PLANS[plan_path]
+        test_file, _, test_name = paused.partition("#")
+        (self.root / plan_path).write_text(json.dumps({**DESIGN, "test": paused}), encoding="utf-8")
+        report = self.report("testStarted", "testEnded", source=test_file, func_name=test_name)
+        output = StringIO()
+        with redirect_stdout(output):
+            errors = list(execution_errors([report]))
+        self.assertEqual(errors, [])
+        self.assertEqual(output.getvalue(), "")
+
+    def test_rejects_invalid_tutorial_references_and_retained_launch_routing(self):
+        plan = "docs/diagnostics/tutorial.json"
+        paused = PAUSED_TUTORIAL_PLANS[plan]
+        source, _, name = paused.partition("#")
+        self.write_fixture(source, f"@Test @MainActor func {name}() {{}}")
+        wrong_plan = "docs/diagnostics/other.json"
+        launch = "Tests/TypingAssistantCoreTests/FirstRunTests.swift#theFirstRunComesBackUntilItWasSeenAndNeverForOthers"
+        report = self.report("testStarted", "testEnded")
+        for path, reference in [
+            (plan, paused + "Typo"),
+            (plan, source + "#theFirstRunWorksWithTheKeyboardAlone"),
+            (wrong_plan, paused),
+            (plan, PAUSED_TUTORIAL_PLANS["docs/diagnostics/tutorial-live.json"]),
+            ("docs/diagnostics/first-run.json", launch),
+        ]:
+            with self.subTest(path=path, reference=reference):
+                fixture = self.write_fixture(path, json.dumps({**DESIGN, "test": reference}))
+                self.assertEqual(
+                    list(execution_errors([report])),
+                    [f"{path}: {reference} did not complete in standard CI"],
+                )
+                fixture.unlink()
+
+    def test_paused_tutorial_still_requires_a_real_test(self):
+        plan = "docs/diagnostics/tutorial.json"
+        reference = PAUSED_TUTORIAL_PLANS[plan]
+        source, _, name = reference.partition("#")
+        self.write_fixture(plan, json.dumps({**DESIGN, "test": reference}))
+        report = self.report("testStarted", "testEnded")
+        for declaration in [
+            None, "@Test func somethingElse() {}", f"private func {name}() {{}}",
+            f"// @Test func {name}() {{}}", f"/*\n@Test func {name}() {{}}\n*/",
+            f'let text = """\n@Test func {name}() {{}}\n"""',
+        ]:
+            with self.subTest(declaration=declaration):
+                if declaration is not None:
+                    self.write_fixture(source, declaration)
+                self.assertEqual(
+                    list(execution_errors([report])),
+                    [f"{plan}: {reference} did not complete in standard CI"],
                 )
 
     def test_cases_with_the_same_name_in_other_files_cannot_satisfy_the_plan(self):
@@ -239,12 +325,55 @@ class DiagnosticsExecutionTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             list(required_test_errors(self.root / "absent.jsonl", reference))
 
+    def test_field_replays_must_finish_without_recorded_issues(self):
+        completed = checker["completed_swift_tests"]
+        clean = self.report("testStarted", "testEnded")
+        self.assertEqual(list(completed(clean, require_clean=True)), [f"{TEST}#cancelRegion"])
+        for issue in ("issueRecorded", "testSkipped", "testCaseCancelled"):
+            with self.subTest(issue=issue):
+                report = self.report("testStarted", issue, "testEnded")
+                self.assertEqual(list(completed(report, require_clean=True)), [])
+
     def test_rejects_incomplete_and_missing_reports(self):
         report = self.report("testStarted", "testEnded", finished=False)
         with self.assertRaisesRegex(ValueError, "run did not finish"):
             list(execution_errors([report]))
         with self.assertRaises(FileNotFoundError):
             list(execution_errors([self.root / "absent.jsonl"]))
+
+
+class TutorialPausePolicyTests(unittest.TestCase):
+    def setUp(self):
+        script = (REPO_ROOT / "scripts/test.sh").read_text(encoding="utf-8")
+        self.pattern = re.compile(re.search(r"^tutorial='([^']+)'$", script, re.M)[1])
+
+    def test_practice_is_optional_but_launch_and_permissions_still_run(self):
+        first_run = REPO_ROOT / "Tests/TypingAssistantCoreTests/FirstRunTests.swift"
+        names = set(re.findall(r"@Test\b.*?\bfunc\s+(\w+)", first_run.read_text(encoding="utf-8"), re.S))
+        practice = {
+            "bothWordsCanBeFixedWhateverKeyboardIsOn",
+            "thePracticeBeginsWithAWordThatTheReaderKnows",
+            "thePracticeFixesWhatTheShortcutWouldFix",
+            "theFirstRunIsTheTwoWordsAndSkipLeavesThem",
+            "voiceOverHearsTheWordTheResultAndTheKeys",
+            "tabLeavesThePracticeField",
+            "tutorialFirstRunStepsFit",
+            "theFirstRunWorksWithTheKeyboardAlone",
+            "settingsOrQuittingEndThePracticeWithoutAskingForThePermission",
+        }
+        self.assertEqual(
+            {name for name in names if self.pattern.search(f"TypingAssistantCoreTests.{name}()")},
+            practice,
+        )
+
+    def test_only_the_paused_plans_reference_filtered_cases(self):
+        filtered = {}
+        for path in (REPO_ROOT / "docs/diagnostics").glob("*.json"):
+            reference = json.loads(path.read_text(encoding="utf-8"))["test"]
+            name = reference.partition("#")[2]
+            if self.pattern.search(f"TypingAssistantCoreTests.{name}()"):
+                filtered[path.relative_to(REPO_ROOT).as_posix()] = reference
+        self.assertEqual(filtered, PAUSED_TUTORIAL_PLANS)
 
 
 if __name__ == "__main__":

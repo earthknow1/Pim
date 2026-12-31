@@ -1,13 +1,15 @@
 # Where the data files in this folder come from
 
-These files are data, not code.
-The Apache License 2.0 of Pim's own code does not cover them.
+The third-party resources listed below have their own licences.
+Pim's contributors wrote the spelling pairs in `thai-spelling.tsv` and `english-spelling.tsv` for this project.
+Both files use the same Apache License 2.0 as Pim's code.
 
 | File | What Pim uses it for | Licence |
 | --- | --- | --- |
-| `en_words.txt` | Knowing common English words | CC BY-SA 4.0 |
+| `en_words.txt` | Recognizing English words and suggesting spelling corrections | CC BY-SA 4.0 |
 | `layout-thai.lm` | Judging whether letters look like Thai | Not fully known. One source is very probably under CC BY-SA 3.0 |
 | `layout-english.lm` | Judging whether letters look like English | Not known. The Thai source may be in it too |
+| `LayoutEngine/engine.bin` | Finding text typed in the wrong keyboard language, in Auto and Suggest | CC BY-SA 4.0. `NOTICE.txt` in that folder names every source |
 | `Langslip/` | Smart Fix | See `LICENSE.txt` and `NOTICE.md` in that folder |
 
 ## What you may do with them

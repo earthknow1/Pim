@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/SuggestionSession.swift",
+  "boundary": "Present all still-valid Thai spelling suggestions above the active sentence. Verify the current field and the bounded paragraph before a single clicked edit and read back its result before enabling Undo.",
+  "noLogReason": "A list, a click, or even the number of corrections could reveal details of the current sentence. The user sees the change in the field or an existing warning when the replacement cannot be verified.",
+  "metadata": [],
+  "privacy": "Keep the current bounded paragraph, typed positions and pending occurrences in memory only. Drop them when leaving the field. Do not send spelling words to the layout feedback file, diagnostics, clipboard or a model.",
+  "test": "Tests/TypingAssistantCoreTests/LiveSpellingTests.swift#everyTypoStaysOnTheListWhileTyping",
+  "verification": "With Thai spelling on, type พรุ้งนี้จะไปกินข้าวไกล้บ้าน and add คุณครูอนุญาติแล้ว in the same field. Leave the three suggestions open for a minute. Fix only the last one, then switch fields and verify that old suggestions and Undo cannot affect the new field."
+}

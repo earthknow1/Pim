@@ -4,6 +4,10 @@ import CoreMedia
 import TypingAssistantCore
 import os
 
+extension ShortcutAction {
+  fileprivate var correctsTyping: Bool { self == .layout || self == .undo }
+}
+
 @MainActor final class InputMonitor {
   enum QuickMode: Sendable { case opening, menu, editor, picking }
   enum QuickKey: Sendable { case left, right, confirm, paste, enter }
@@ -12,7 +16,7 @@ import os
     case idle, held, restoring, released
   }
 
-  private enum KeyCapture: Sendable { case command, pan }
+  private enum KeyCapture: Sendable { case command, pan, busy }
 
   struct SelectionDrag: Equatable, Sendable {
     let start: CGPoint
@@ -53,6 +57,15 @@ import os
     }
   }
 
+  /// What happened to the text that somebody types, without a word about which keys it was.
+  struct KeyNews: Equatable, Sendable {
+    var keys = 0
+    /// Letters typed less letters deleted.
+    var letters = 0
+    var isInterrupted = false
+    var hasScrolled = false
+  }
+
   private enum QuickOpening: Sendable {
     case queued, delivering, deferredClear, accepted
   }
@@ -60,6 +73,7 @@ import os
   private struct TapState: Sendable {
     var paused = false
     var ownAppFrontmost = false
+    var pimKeyboardIsOn = false
     var mode = "Manual"
     var shortcuts: [(action: ShortcutAction, shortcut: Shortcut)] = []
     var voice = VoiceKeyInput()
@@ -101,8 +115,13 @@ import os
     var panelHasKeyboard: Bool { quickMode == .editor || resultHasKeyboard }
     var scrollTargets = ScrollTargets()
     var scrollGesture: ScrollOwner?
+    var suggestionBox: CGRect?
+    var spellingBox: CGRect?
+    var panelClick: (point: CGPoint, until: ContinuousClock.Instant)?
+    var suppressPanelMouseUp = false
     var selectionPointer: SelectionPointer?
     var awaitsScrollAfterDrag = false
+    var mayHaveSelectedText = false
     // An earlier invalidation must not clear a later one queued after typing or a shortcut.
     var lastDeliveryID = 0
     var discardThroughDeliveryID = 0
@@ -152,6 +171,7 @@ import os
     let event: CGEvent
   }
 
+  var onBusyNotice: @MainActor (ContinuousClock.Instant?) -> Void = { _ in }
   var onAction: @MainActor (ShortcutAction) -> Void = { _ in }
   var voiceFieldContains: @MainActor (CGPoint) -> Bool = { _ in false }
   var onVoice: @MainActor (VoiceInputAction) -> Void = { _ in }
@@ -292,6 +312,16 @@ import os
     get { stateLock.withLock { $0.scrollTargets } }
     set { stateLock.withLock { $0.scrollTargets = newValue } }
   }
+  /// Where the suggestion line stands, in the coordinates of `ResultScrollTarget`. A click there
+  /// belongs to the line and not to the text.
+  var suggestionBox: CGRect? {
+    get { stateLock.withLock { $0.suggestionBox } }
+    set { stateLock.withLock { $0.suggestionBox = newValue } }
+  }
+  var spellingBox: CGRect? {
+    get { stateLock.withLock { $0.spellingBox } }
+    set { stateLock.withLock { $0.spellingBox = newValue } }
+  }
   var dismissesAIOnEscape: Bool {
     get { stateLock.withLock { $0.dismissesAIOnEscape } }
     set {
@@ -332,10 +362,12 @@ import os
     }
   }
   var onInvalidate: @MainActor () -> Void = {}
+  var onPimKeyboardChange: @MainActor () -> Void = {}
   var onAccessLost: @MainActor () -> Void = {}
   var isWriting: @MainActor () -> Bool = { false }
 
   private nonisolated let stateLock: OSAllocatedUnfairLock<TapState>
+  private nonisolated let doubleClickInterval = Duration.seconds(NSEvent.doubleClickInterval)
   private nonisolated let tapLock = OSAllocatedUnfairLock<TapResources?>(initialState: nil)
   private let isOwnAppFrontmost: @MainActor () -> Bool
   private let voiceShortcuts: @MainActor () -> VoiceShortcuts?
@@ -348,6 +380,28 @@ import os
   private enum AccentedWord { case awaitsLetter, open }
   private var accentedWord: AccentedWord?
   private nonisolated let restoreCapsLock: @Sendable (Bool) -> Void
+  /// The keys of the text being typed, for the Auto and Suggest engine. There is none while Labs is
+  /// off, and then nothing is ever noted.
+  nonisolated let keyHistory: OSAllocatedUnfairLock<KeyHistory?>
+  struct EditTicket: Sendable {
+    let id = UUID()
+    let revision: Int
+    let undo: Bool
+    let acceptsLayout: Bool
+    let spellingUndoID: UUID?
+
+    func command(for action: ShortcutAction) -> UUID? {
+      switch action {
+      case .layout: acceptsLayout ? id : nil
+      case .undo: undo ? id : spellingUndoID
+      default: nil
+      }
+    }
+  }
+  nonisolated let editTicket = OSAllocatedUnfairLock<EditTicket?>(initialState: nil)
+  var onSentenceCommand: @MainActor (UUID) -> Void = { _ in }
+  private nonisolated let keyNews = OSAllocatedUnfairLock(initialState: (KeyNews(), isSent: true))
+  var onKeyNews: @MainActor (KeyNews) -> Void = { _ in }
   private var appObservers: NotificationObservers?
 
   var capsLocked: Bool {
@@ -370,6 +424,11 @@ import os
   var hasPendingKeyOrClick: Bool {
     stateLock.withLock { $0.pendingTypingUnits > 0 || $0.queuedInvalidationID != nil }
   }
+
+  /// Whether the latest click or key can have selected text: a drag, a double or ⇧ click, ⇧ with an
+  /// arrow key, or ⌘A. Without it a command must not press Copy: that beeps, takes the whole line
+  /// in a code editor, and holds up a window that somebody opens to type in.
+  var mayHaveSelectedText: Bool { stateLock.withLock { $0.mayHaveSelectedText } }
 
   func trackPendingInput(for commands: CommandController) {
     onTypingQueueDrained = { [weak commands] in commands?.typingQueueDrained() }
@@ -407,7 +466,8 @@ import os
     mayRunTap: @escaping @Sendable () -> Bool = { InputMonitor.mayRunActiveTap() },
     restoreCapsLock: @escaping @Sendable (Bool) -> Void = { enabled in
       DispatchQueue.global(qos: .userInteractive).async { CapsLockDelay.restoreLock(enabled) }
-    }
+    },
+    keyTable: KeyTable? = nil
   ) {
     self.secureInputEnabled = secureInputEnabled
     self.isOwnAppFrontmost = isOwnAppFrontmost
@@ -416,6 +476,10 @@ import os
     self.keyboardID = keyboardID
     self.mayRunTap = mayRunTap
     self.restoreCapsLock = restoreCapsLock
+    keyHistory = OSAllocatedUnfairLock(
+      initialState: keyTable.map {
+        KeyHistory(table: $0, layout: Keyboard.currentID.flatMap(KeyboardLayout.init(sourceID:)))
+      })
     stateLock = OSAllocatedUnfairLock(initialState: TapState())
     refreshState(resetCapsLock: true)
     appObservers = NotificationObservers(
@@ -444,8 +508,29 @@ import os
     }
   }
 
+  @discardableResult func keyboardChanged() -> Bool {
+    guard let source = keyboardID() else { return false }
+    let isOn = source == Keyboard.pimInputSourceID
+    if isOn != stateLock.withLock({ $0.pimKeyboardIsOn }) { refreshState() }
+    return true
+  }
+
+  // A source change can beat its notification. Ask TIS on main only for a new correction
+  // shortcut, without a tap lock. A busy main queue must not hold up the user's keystrokes.
+  private nonisolated func checkKeyboard() -> Bool? {
+    if Thread.isMainThread { return MainActor.assumeIsolated { keyboardChanged() } }
+    let reply = DispatchSemaphore(value: 0)
+    let known = OSAllocatedUnfairLock(initialState: false)
+    DispatchQueue.main.async { [weak self] in
+      if self?.keyboardChanged() == true { known.withLock { $0 = true } }
+      reply.signal()
+    }
+    return reply.wait(timeout: .now() + .milliseconds(16)) == .success ? known.withLock { $0 } : nil
+  }
+
   func refreshState(resetCapsLock: Bool = false) {
     let mode = Preferences.mode(in: activeBundle)
+    let pimKeyboardIsOn = keyboardID() == Keyboard.pimInputSourceID
     let shortcuts = ShortcutAction.allCases.compactMap { action -> (ShortcutAction, Shortcut)? in
       guard Preferences.commandEnabled(action) else { return nil }
       let shortcut = Preferences.shortcut(action)
@@ -455,7 +540,7 @@ import os
     let ownFrontmost = isOwnAppFrontmost()
     let voiceKeys = voiceShortcuts()
     let currentLock = resetCapsLock ? readCapsLock() : nil
-    stateLock.withLock { state in
+    let handsOver = stateLock.withLock { state in
       if let currentLock {
         state.capsLocked = currentLock
         state.capsShortcut = .idle
@@ -466,8 +551,20 @@ import os
       state.mode = mode
       state.shortcuts = shortcuts
       state.voice.shortcuts = voiceKeys
+      let isNew = state.pimKeyboardIsOn != pimKeyboardIsOn
+      state.pimKeyboardIsOn = pimKeyboardIsOn
+      if isNew, !shortcuts.contains(where: { $0.1.key == 57 && !$0.0.correctsTyping }) {
+        state.capsShortcut = .idle
+        state.suppressCapsLockBounceUntil = nil
+      }
+      return isNew
     }
     if pausedNow || ownFrontmost || voiceKeys == nil { interruptVoice() }
+    note(.interruption)
+    if handsOver {
+      accentedWord = nil
+      onPimKeyboardChange()
+    }
   }
 
   func start() -> Bool {
@@ -555,6 +652,7 @@ import os
   private func resetDeliveries(keepHeldKeys: Bool = false) {
     interruptVoice()
     accentedWord = nil
+    note(.interruption)
     stateLock.withLock {
       $0.discardThroughDeliveryID = $0.lastDeliveryID
       $0.queuedInvalidationID = nil
@@ -564,6 +662,7 @@ import os
       $0.scrollGesture = nil
       $0.selectionPointer = nil
       $0.awaitsScrollAfterDrag = false
+      $0.mayHaveSelectedText = false
       if !keepHeldKeys { $0.capturedEscape = false }
       $0.selectingScreenText = false
       $0.awaitsRegion = false
@@ -571,9 +670,9 @@ import os
       $0.screenCapture = nil
       $0.pasteShortcut = nil
       if keepHeldKeys {
-        $0.capturedKeys = $0.capturedKeys.mapValues { _ in .command }
+        $0.capturedKeys = $0.capturedKeys.mapValues { $0 == .pan ? .command : $0 }
       } else {
-        $0.capturedKeys.removeAll()
+        $0.capturedKeys = $0.capturedKeys.filter { $0.value == .busy }
         $0.panelKeys.removeAll()
       }
       $0.quickMode = nil
@@ -587,12 +686,16 @@ import os
   ) -> Unmanaged<CGEvent>? {
     let pass = Unmanaged.passUnretained(event)
     if event.getIntegerValueField(.eventSourceUserData) == KeyboardReplacement.eventMarker {
+      note(.interruption)
       return pass
     }
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       invalidateVoiceFromTap()
+      note(.interruption)
       stateLock.withLock {
         $0.selectionPointer = nil
+        $0.panelClick = nil
+        $0.suppressPanelMouseUp = false
         $0.capturedEscape = false
         $0.capturedKeys.removeAll()
         $0.pasteShortcut = nil
@@ -610,23 +713,54 @@ import os
     }
     if Preferences.isRecording {
       invalidateVoiceFromTap()
+      note(.interruption)
       return pass
     }
 
     // Native popup menus own their mouse events and Return, Escape, arrows and type-ahead.
     if stateLock.withLock({ $0.paused || $0.quickMode == .picking || $0.resultMenuTracking }) {
-      return pass
+      guard type == .keyDown || type == .keyUp else { return pass }
+      let key = event.getIntegerValueField(.keyboardEventKeycode)
+      if stateLock.withLock({ $0.capturedKeys[key] != .busy }) { return pass }
     }
 
+    if type == .leftMouseDown || type == .leftMouseUp {
+      let point = event.location
+      let repeated = event.getIntegerValueField(.mouseEventClickState) > 1
+      let consume = stateLock.withLock { state in
+        if type == .leftMouseUp {
+          defer { state.suppressPanelMouseUp = false }
+          return state.suppressPanelMouseUp
+        }
+        state.suppressPanelMouseUp = false
+        if repeated, let click = state.panelClick, now <= click.until,
+          abs(point.x - click.point.x) <= 4, abs(point.y - click.point.y) <= 4
+        {
+          state.suppressPanelMouseUp = true
+          return true
+        }
+        state.panelClick =
+          state.suggestionBox?.contains(point) == true || state.spellingBox?.contains(point) == true
+          ? (point, now.advanced(by: doubleClickInterval)) : nil
+        return false
+      }
+      if consume { return nil }
+    }
     if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
       let point = event.location
       let plainClick =
         type == .leftMouseDown && event.getIntegerValueField(.mouseEventClickState) <= 1
         && event.flags.intersection(Shortcut.modifierMask).isEmpty && !secureInputEnabled()
+      let selects =
+        event.getIntegerValueField(.mouseEventClickState) > 1 || event.flags.contains(.maskShift)
       let (inResult, editID) = stateLock.withLock { state -> (Bool, Int?) in
-        let hit = state.scrollTargets.result?.bounds.contains(point) == true
+        let hit =
+          state.scrollTargets.result?.bounds.contains(point) == true
+          || state.suggestionBox?.contains(point) == true
+          || state.spellingBox?.contains(point) == true
         if type == .leftMouseDown {
           state.selectionPointer = state.paused || hit ? nil : .init(start: point)
+          if !hit { state.mayHaveSelectedText = selects }
         }
         // Until start has sampled the field, the click could establish a different target.
         guard plainClick, !hit, state.acceptsVoice, state.voice.listening,
@@ -669,7 +803,10 @@ import os
       }
       if let drag, !secureInputEnabled() {
         // Arm on the tap thread so a scroll arriving before main handles mouse-up still wins.
-        stateLock.withLock { $0.awaitsScrollAfterDrag = true }
+        stateLock.withLock {
+          $0.awaitsScrollAfterDrag = true
+          $0.mayHaveSelectedText = true
+        }
         enqueue { $0.onSelectionDragEnded(drag) }
       }
       return pass
@@ -688,6 +825,11 @@ import os
         || event.getIntegerValueField(.scrollWheelEventDeltaAxis1) != 0
         || event.getIntegerValueField(.scrollWheelEventDeltaAxis2) != 0
       let dismissSelection: Bool
+      if moved, !secureInput {
+        let (line, spelling) = stateLock.withLock { ($0.suggestionBox, $0.spellingBox) }
+        if spelling?.contains(scrollPointer ?? eventPoint) == true { return pass }
+        if line != nil || spelling != nil { tell { $0.hasScrolled = true } }
+      }
       (decision, dismissSelection) = stateLock.withLock { state in
         let hit =
           scrollPointer.flatMap { state.scrollTargets.owner(at: $0) }
@@ -735,12 +877,61 @@ import os
           }
         }
       }
+      if voice.effect != nil || voice.suppress { note(.interruption) }
       if voice.suppress { return nil }
-      decision = stateLock.withLock {
-        Self.decideKey(type, key: key, flags: flags, isRepeat: isRepeat, now: now, state: &$0)
+      var known: Bool? = true
+      if !isRepeat, type == .keyDown || (key == 57 && type == .flagsChanged) {
+        let keyPress = Shortcut(key: key, flags: flags)
+        let corrects = stateLock.withLock { state in
+          state.shortcuts.contains { $0.action.correctsTyping && $0.shortcut == keyPress }
+        }
+        if corrects { known = checkKeyboard() }
+        if known == false { return pass }
+      }
+      decision = stateLock.withLock { state in
+        let decision = Self.decideKey(
+          type, key: key, flags: flags, isRepeat: isRepeat, now: now, state: &state)
+        if type == .keyDown {
+          // Home, End and the page keys count as typing here.
+          switch decision {
+          case .typing, .invalidate:
+            if let selects = Self.selectsText(key, flags) { state.mayHaveSelectedText = selects }
+          default: break
+          }
+        }
+        return decision
+      }
+      if known == nil, case .action(let action, let lock) = decision, action.correctsTyping {
+        if let lock { restoreCapsLock(lock) }
+        if key != 57 { stateLock.withLock { $0.capturedKeys[key] = .busy } }
+        let target = pid_t(exactly: event.getIntegerValueField(.eventTargetUnixProcessID))
+        enqueue { monitor in
+          let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+          if let target, target > 0, target != front { return }
+          if !monitor.hasPendingKeyOrClick { monitor.onBusyNotice(now) }
+        }
+        return nil
       }
     } else {
       decision = .invalidate
+    }
+    let ticket: UUID?
+    if case .action(let action, _) = decision, !secureInput, action.correctsTyping {
+      ticket = editTicket.withLock { offer in
+        guard let current = offer, let id = current.command(for: action),
+          keyHistory.withLock({ $0?.revision }) == current.revision
+        else { return nil }
+        offer = nil
+        return id
+      }
+    } else {
+      ticket = nil
+    }
+    if ticket == nil, keyHistory.withLock({ $0 != nil }),
+      let noted = Self.noted(type, event, decision, secureInput: secureInput)
+    {
+      // Under this lock Pause either comes first or forgets the key again.
+      stateLock.withLock { if !$0.paused { note(noted, at: now) } }
     }
     switch decision {
     case .pass:
@@ -825,6 +1016,12 @@ import os
       if let lock { restoreCapsLock(lock) }
       let point = event.location
       enqueue(shortcut: true) { monitor in
+        if action.correctsTyping {
+          guard monitor.keyboardChanged(), !monitor.stateLock.withLock({ $0.pimKeyboardIsOn })
+          else { return }
+          monitor.onBusyNotice(nil)
+        }
+        if let ticket { return monitor.onSentenceCommand(ticket) }
         if let id {
           monitor.stateLock.withLock { state in
             if state.queuedAction?.id == id, state.queuedAction?.opening == .queued {
@@ -866,6 +1063,73 @@ import os
     return pass
   }
 
+  nonisolated func note(_ event: KeyHistory.Event, at now: ContinuousClock.Instant = .now) {
+    guard
+      keyHistory.withLock({ history in
+        history?.note(event, at: now)
+        return history != nil
+      })
+    else { return }
+    switch event {
+    case .key(let key, _, _, _):
+      tell {
+        $0.keys += 1
+        $0.letters += key == KeyHistory.backspace ? -1 : 1
+      }
+    case .interruption: tell { $0 = KeyNews(isInterrupted: true) }
+    case .layout: break
+    }
+  }
+
+  /// One visit to the main thread for all the news until it gets there.
+  private nonisolated func tell(_ change: @Sendable (inout KeyNews) -> Void) {
+    let isFirst = keyNews.withLock { news in
+      change(&news.0)
+      defer { news.isSent = false }
+      return news.isSent
+    }
+    guard isFirst else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let news = keyNews.withLock { news in
+        defer { news = (KeyNews(), true) }
+        return news.0
+      }
+      onKeyNews(news)
+    }
+  }
+
+  /// What the key history learns from an event, nil when the event does not concern the text.
+  private nonisolated static func noted(
+    _ type: CGEventType, _ event: CGEvent, _ decision: Decision, secureInput: Bool
+  ) -> KeyHistory.Event? {
+    let backspace: Int64 = 51
+    let key = event.getIntegerValueField(.keyboardEventKeycode)
+    let flags = event.flags
+    switch decision {
+    case .typing: break
+    case .invalidate
+    where type == .keyDown && key == backspace && !secureInput
+      && flags.intersection(Shortcut.modifierMask).isEmpty:
+      break
+    case .invalidate where type != .scrollWheel: return .interruption
+    case .action, .captureWindow: return .interruption
+    default: return nil
+    }
+    // Globe shortcuts type nothing. What another program posts, nobody typed, and it can be a whole
+    // word as one key.
+    var length = 0
+    event.keyboardGetUnicodeString(
+      maxStringLength: 0, actualStringLength: &length, unicodeString: nil)
+    guard !flags.contains(.maskSecondaryFn), length <= 1,
+      event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+    else { return .interruption }
+    return .key(
+      UInt16(truncatingIfNeeded: key), shift: flags.contains(.maskShift),
+      capsLock: flags.contains(.maskAlphaShift),
+      isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
+  }
+
   private nonisolated static func scrollOwner(
     hit: ScrollOwner?, phase: Int64, momentum: Int64, state: inout TapState
   ) -> ScrollOwner? {
@@ -881,6 +1145,17 @@ import os
       phase == CGScrollPhase.cancelled.rawValue || momentum == CGMomentumScrollPhase.end.rawValue
       ? nil : owner
     return owner
+  }
+
+  /// Nil for ⌘C, which leaves the selection as it is.
+  private nonisolated static func selectsText(_ key: Int64, _ flags: CGEventFlags) -> Bool? {
+    let modifiers = flags.intersection(Shortcut.modifierMask)
+    return switch key {
+    case 115, 116, 119, 121, 123...126: modifiers.contains(.maskShift)
+    case 0 where modifiers == .maskCommand: true
+    case 8 where modifiers == .maskCommand: nil
+    default: false
+    }
   }
 
   private nonisolated static func decideKey(
@@ -1002,7 +1277,9 @@ import os
     }
     let capsFlagsChanged = key == 57 && type == .flagsChanged
     let shortcut = Shortcut(key: key, flags: modifiers)
-    let matched = state.shortcuts.first { $0.shortcut == shortcut }
+    let matched = state.shortcuts.first {
+      $0.shortcut == shortcut && (!state.pimKeyboardIsOn || !$0.action.correctsTyping)
+    }
     // ⌃F6 is the macOS shortcut for the floating window. An app cannot offer it for a panel of Pim,
     // and a draft of Pim does not lead to its result either.
     if key == 97, modifiers == .maskControl, type == .keyDown, matched == nil, !state.paused,
@@ -1048,7 +1325,7 @@ import os
       state.capsShortcut = .idle
     }
     guard matched == nil, !state.paused, type == .keyDown else { return .pass }
-    if state.capturesTyping,
+    if state.capturesTyping, !state.pimKeyboardIsOn,
       modifiers.intersection([.maskControl, .maskAlternate, .maskCommand]).isEmpty,
       ![36, 48, 51, 53, 76, 117, 123, 124, 125, 126].contains(key)
     {

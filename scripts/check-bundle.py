@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Check that a built Pim carries its licence notices and no path from the Mac that built it.
+"""Check that a built Pim carries its licence notices, no path from the Mac that built it, and
+a Pim Keyboard of the same build.
 
-usage: check-bundle.py [Pim.app]
+usage: check-bundle.py [Pim.app | --keyboard "Pim Keyboard.app"]
 Without an app, only check that the notices were reviewed for every pinned version, that every
 licence file they promise is one that this script looks for in the app, and that no source file
 asks for the build folder. This part also runs with the other rules and before each package.
 """
 
 import os
+import plistlib
 import re
 import sys
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +26,7 @@ CORE_SOURCE = "Sources/TypingAssistantCore/Resources"
 CORE_FILES = (
     "en_words.txt", "layout-english.lm", "layout-thai.lm", "Langslip/langslip.js",
     "DATA-NOTICE.md", "RightType-LICENSE.txt", "Langslip/LICENSE.txt", "Langslip/NOTICE.md",
+    "LayoutEngine/engine.bin", "LayoutEngine/NOTICE.txt", "thai-spelling.tsv", "english-spelling.tsv",
 )
 # Copied by the build scripts. MLX is only in the build for Apple silicon.
 LICENCES = ("Rust-COPYRIGHT-library.html", "llama.cpp-LICENSE.txt", "llama.cpp-jsonhpp-LICENSE.txt")
@@ -32,6 +36,9 @@ PIN = re.compile(r"^(?:revision|version|sha256|hash)=(\S+)$", re.M)
 CRATE = re.compile(r'^name = "(.+)"\nversion = "(.+)"\nsource = ', re.M)
 BUILD_PATH = re.compile(r"\bBundle\.module\b|#filePath\b")
 HOME = rb"/(?:Users|home)/[^/\x00-\x1f]+/"
+KEYBOARD = Path("Contents/Helpers/Pim Keyboard.app")
+# The build scripts write these, so the source of the keyboard's Info.plist does not have them.
+STAMPS = ("CFBundleShortVersionString", "CFBundleVersion", "TACommitHash")
 MLX = Path("Contents/Frameworks/libmlx.dylib")
 # Apple's build server left its own path in the pinned MLX wheel.
 MLX_BUILD = b"/Users/runner/actions-runner/_work/mlx/mlx/"
@@ -106,11 +113,13 @@ def core_folder(app):
     return bundle / "Contents/Resources" if (bundle / "Contents").is_dir() else bundle
 
 
-def notice_errors(app, root=ROOT):
+def notice_errors(app, root=ROOT, *, keyboard=False):
     resources = app / "Contents/Resources"
     required = {resources / name: source for name, source in COPIES.items()}
     required |= {core_folder(app) / name: f"{CORE_SOURCE}/{name}" for name in CORE_FILES}
-    required |= {resources / name: None for name in LICENCES}
+    for name in LICENCES:
+        if not keyboard or not name.startswith("llama.cpp"):
+            required[resources / name] = None
     if (app / MLX).exists():
         required[resources / MLX_LICENCE] = None
     for file, source in required.items():
@@ -119,6 +128,50 @@ def notice_errors(app, root=ROOT):
             yield f"{name}: missing or empty"
         elif source and file.read_bytes() != (root / source).read_bytes():
             yield f"{name}: differs from {source}"
+
+
+def read_info(file):
+    try:
+        info = plistlib.loads(file.read_bytes())
+    except (OSError, ValueError, ExpatError):
+        return {}
+    return info if isinstance(info, dict) else {}
+
+
+def keyboard_errors(app, root=ROOT, *, host=None):
+    """Check a Pim Keyboard.app. Inside a host app it has to come from the build of that app."""
+    yield from notice_errors(app, root, keyboard=True)
+    expected = read_info(root / "Resources/PimKeyboard-Info.plist")
+    if not expected:
+        yield "Resources/PimKeyboard-Info.plist: missing or unreadable"
+        return
+    executable = app / "Contents/MacOS" / expected["CFBundleExecutable"]
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        yield f"{executable.relative_to(app)}: missing or not executable"
+    for icon in (f"{expected['CFBundleIconFile']}.icns", expected["tsInputMethodIconFileKey"]):
+        file = app / "Contents/Resources" / icon
+        if not file.is_file() or not file.stat().st_size:
+            yield f"{file.relative_to(app)}: missing or empty"
+    info = read_info(app / "Contents/Info.plist")
+    for key, value in expected.items():
+        if info.get(key) != value:
+            yield f"Contents/Info.plist: {key} is {info.get(key)!r}, expected {value!r}"
+    pim = read_info(host / "Contents/Info.plist" if host else root / "Resources/Info.plist")
+    for key in STAMPS:
+        if not info.get(key):
+            yield f"Contents/Info.plist: no {key}"
+        # The source of Pim's Info.plist knows only the version. A built Pim has all three.
+        elif (host or key == "CFBundleShortVersionString") and info[key] != pim.get(key):
+            yield f"Contents/Info.plist: {key} is {info[key]!r}, but Pim has {pim.get(key)!r}"
+
+
+def embedded_keyboard_errors(app, root=ROOT):
+    keyboard = app / KEYBOARD
+    if keyboard.is_symlink() or not keyboard.is_dir():
+        yield f"{KEYBOARD}: missing or not a folder"
+        return
+    for error in keyboard_errors(keyboard, root, host=app):
+        yield f"{KEYBOARD}: {error}"
 
 
 def path_errors(app, root=ROOT):
@@ -146,6 +199,9 @@ def path_errors(app, root=ROOT):
 
 
 def main(arguments):
+    keyboard = len(arguments) == 2 and arguments[0] == "--keyboard"
+    if keyboard:
+        arguments = arguments[1:]
     if len(arguments) > 1:
         sys.exit(__doc__)
     errors = [*pin_errors(), *promise_errors(), *source_errors()]
@@ -153,7 +209,11 @@ def main(arguments):
         app = Path(arguments[0])
         if not (app / "Contents").is_dir():
             sys.exit(f"error: not an app bundle: {app}")
-        errors += [*notice_errors(app), *path_errors(app)]
+        if keyboard:
+            errors += keyboard_errors(app)
+        else:
+            errors += [*notice_errors(app), *embedded_keyboard_errors(app)]
+        errors += path_errors(app)
     for error in errors:
         print(f"error: {error}", file=sys.stderr)
     return bool(errors)

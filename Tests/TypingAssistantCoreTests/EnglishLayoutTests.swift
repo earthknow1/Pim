@@ -254,7 +254,7 @@ func symbolsBeforeTheCaretFollowTheEnglishLayoutThatIsOn(id: String) async {
   try await Task.sleep(for: .milliseconds(400))
   #expect(Keyboard.convert("l;ylfu", from: .english) == "สวัสดี")
   #expect(AppKeyboard.english.title == Keyboard.name(of: .english))
-  let suite = "TypingAssistantTests.\(UUID())"
+  let suite = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   Preferences.setPerAppKeyboard(.english, for: "test.app", defaults: defaults)

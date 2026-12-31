@@ -23,10 +23,13 @@ case "$sysroot" in
     exit 1
     ;;
 esac
-# With rust-src installed, panic locations name the toolchain folder inside the user's home.
-toml_sysroot=$(printf '%s\n' "$sysroot" | LC_ALL=C sed 's/["\\]/\\&/g')
+toml_escape() { printf '%s\n' "$1" | LC_ALL=C sed 's/["\\]/\\&/g'; }
+# Panic locations name the toolchain folder, with rust-src installed, and the vendored crates.
+# Both are inside the user's home.
+toml_sysroot=$(toml_escape "$sysroot")
+toml_root=$(toml_escape "$(pwd -P)")
 set -- --locked --offline --target-dir "$target_dir" \
-  --config "build.rustflags=[\"--remap-path-prefix=$toml_sysroot=/rust\"]"
+  --config "build.rustflags=[\"--remap-path-prefix=$toml_sysroot=/rust\", \"--remap-path-prefix=$toml_root=/pim\"]"
 if [ "$profile" = release ]; then set -- "$@" --release; fi
 cargo build "$@"
 # The pipeline reports awk's status. Send otool's success marker separately on fd 3.

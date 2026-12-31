@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import hashlib
 import runpy
 import subprocess
 import tempfile
@@ -9,7 +10,9 @@ from pathlib import Path
 
 checker = runpy.run_path(str(Path(__file__).with_name("check-repo.py")))
 errors = checker["errors"]
+commit_errors = checker["commit_errors"]
 message_errors = checker["message_errors"]
+push_errors = checker["push_errors"]
 PIN = "a" * 40
 WORKFLOW = f"""on: pull_request
 permissions:
@@ -338,6 +341,62 @@ class RepositoryTests(unittest.TestCase):
             self.assertEqual(list(message_errors(subject, "c")), [], subject)
         for subject in ("Fix the position", "fix:keep it", "fixes: keep it", "wip", "docs: แก้คำผิด", ""):
             self.assertEqual(len(list(message_errors(subject, "c"))), 1, subject)
+
+    def commit(self, name, author="1+me@users.noreply.github.com", committer="1+me@users.noreply.github.com"):
+        self.write(name, f"{author} {committer}\n")
+        subprocess.run(["git", "add", name], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=me", "-c", f"user.email={committer}",
+             "commit", "-q", "-m", "fix: keep it", "--author", f"me <{author}>"], cwd=self.root, check=True,
+        )
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.root, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def test_refuses_a_commit_without_a_change(self):
+        first = self.commit("a.txt")
+        second = self.commit("a.txt", "2+me@users.noreply.github.com")
+        self.assertEqual(list(commit_errors(first, second, self.root)), [])
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=me", "-c", "user.email=me@example.com",
+             "commit", "-q", "--allow-empty", "-m", "chore: next number for a trial build"],
+            cwd=self.root, check=True,
+        )
+        found = list(commit_errors(second, "HEAD", self.root))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("PIM_TRIAL", found[0])
+
+    def pushed(self, commit):
+        return list(push_errors([f"refs/heads/a {commit} refs/heads/a {'0' * 40}\n"], self.root))
+
+    def test_refuses_to_publish_a_private_address(self):
+        self.assertEqual(self.pushed(self.commit("a.txt")), [])
+        for author, committer in (("me@example.com", None), (None, "me@example.com"), ("me@host.local", None)):
+            with self.subTest(author=author, committer=committer):
+                known = {"author": author, "committer": committer}
+                found = self.pushed(self.commit("a.txt", **{key: value for key, value in known.items() if value}))
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("noreply", found[0])
+                self.assertNotIn("example.com", found[0])
+                self.write("a.txt", author or committer)
+                subprocess.run(["git", "reset", "-q", "--hard", "HEAD^"], cwd=self.root, check=True)
+
+    def test_publishes_only_the_data_that_was_cleared(self):
+        engine, cleared = next(iter(checker["CLEARED"].items()))
+        self.addCleanup(checker["CLEARED"].__setitem__, engine, cleared)
+        old = self.commit(engine)
+        self.assertIn("not the file that was cleared", self.pushed(old)[0])
+        checker["CLEARED"][engine] = hashlib.sha256((self.root / engine).read_bytes()).hexdigest()
+        self.assertEqual(self.pushed(old), [])
+        checker["CLEARED"][engine] = cleared
+        (self.root / engine).unlink()
+        subprocess.run(["git", "add", "-A", "Sources"], cwd=self.root, check=True)
+        # A later commit takes the file out, but the first one still carries it.
+        self.assertIn("not the file that was cleared", self.pushed(self.commit("b.txt"))[0])
+        # A commit that is public already is not asked about again, and neither is a deleted branch.
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/a", "HEAD"], cwd=self.root, check=True)
+        self.assertEqual(self.pushed(self.commit("c.txt")), [])
+        self.assertEqual(self.pushed("0" * 40), [])
 
 
 if __name__ == "__main__":

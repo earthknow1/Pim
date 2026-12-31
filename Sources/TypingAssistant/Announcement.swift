@@ -29,9 +29,11 @@ import TypingAssistantCore
   }
 
   static func progress(_ action: ShortcutAction) -> String {
-    action == .translation
-      ? Localized("กำลังแปล", "Translating").s
-      : Localized("กำลังเรียบเรียงใหม่", "Rewriting").s
+    switch action {
+    case .translation: Localized("กำลังแปล", "Translating").s
+    case .check: Localized("กำลังตรวจ", "Checking").s
+    default: Localized("กำลังเรียบเรียงใหม่", "Rewriting").s
+    }
   }
 
   static var reading: String {
@@ -99,9 +101,11 @@ import TypingAssistantCore
   }
 
   static func ready(_ action: ShortcutAction) -> String {
-    action == .translation
-      ? Localized("คำแปลพร้อมแล้ว", "Translation ready").s
-      : Localized("ข้อความที่เรียบเรียงใหม่พร้อมแล้ว", "Rewrite ready").s
+    switch action {
+    case .translation: Localized("คำแปลพร้อมแล้ว", "Translation ready").s
+    case .check: Localized("ตรวจเสร็จแล้ว", "Check ready").s
+    default: Localized("ข้อความที่เรียบเรียงใหม่พร้อมแล้ว", "Rewrite ready").s
+    }
   }
 
   /// An answer waits in a panel the keyboard is not in, so say what can be done with it.

@@ -54,6 +54,22 @@ private func savedDefaults() -> [String: Any] {
   }
 }
 
+let featureKeys = ["aiEnabled", "captureTextEnabled", "checkEnglishEnabled", "voice"]
+
+@MainActor func turnOn(_ features: OptionalFeature...) {
+  for feature in features {
+    switch feature {
+    case .ai: Preferences.setAIEnabled(true)
+    case .captureText: Preferences.setCaptureTextEnabled(true)
+    case .check: Preferences.setChecksEnglish(true)
+    case .voice:
+      var voice = Preferences.voice()
+      voice.enabled = true
+      Preferences.setVoice(voice)
+    }
+  }
+}
+
 @Test @MainActor func aSettingThatATestForgetsToRestoreIsReported() {
   let key = "forgotten.\(UUID().uuidString)"
   defer { UserDefaults.standard.removeObject(forKey: key) }
@@ -79,10 +95,12 @@ private func savedDefaults() -> [String: Any] {
 }
 
 @Test @MainActor func aiPreferenceKeepsLegacyKeyAndSupportsTranslationAndRewrite() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let shortcut = Shortcut(key: 8, flags: [.maskControl, .maskCommand])
+  #expect(!Preferences.aiEnabled(defaults: defaults))
+  defaults.set(true, forKey: "aiEnabled")
   #expect(Preferences.aiEnabled(defaults: defaults))
   defaults.set(false, forKey: "aiEnabled")
   defaults.set(try JSONEncoder().encode(shortcut), forKey: "shortcut.translation")
@@ -150,9 +168,10 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func customCaptureShortcutDoesNotTurnHeldSpaceIntoAPan() async throws {
-  let restore = preserveDefaults(["shortcut.captureText", "voice"])
+  let restore = preserveDefaults(["shortcut.captureText"] + featureKeys)
   defer { restore() }
   Preferences.setVoice(VoicePreferences())
+  turnOn(.captureText)
   #expect(Preferences.save(Shortcut(key: 49, flags: .maskControl), for: .captureText))
   let monitor = simulatedInputMonitor()
   var actions: [ShortcutAction] = []
@@ -201,7 +220,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func intactExceptionAdditionsSurviveMalformedRecordsAndLaterEdits() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let records: [[String: Any]] = [
@@ -224,7 +243,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func malformedExceptionRecordsRejectInvalidAdditionsAndKeepAllDefaults() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let records: [[String: Any]] = [
@@ -240,7 +259,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func validExceptionRecordsHonorIntentionalRemovals() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   defaults.set(["added": ["mycli"], "removed": ["df"]], forKey: "layoutExceptions")
@@ -250,16 +269,21 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func simplifiedModesMapLegacySuggestToManualAndGateAICommands() {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = UserDefaults(suiteName: name)!
   defer { defaults.removePersistentDomain(forName: name) }
   #expect(Preferences.mode(defaults: defaults) == "Manual")
   #expect(Preferences.commandEnabled(.layout, defaults: defaults))
-  #expect(Preferences.commandEnabled(.captureText, defaults: defaults))
-  Preferences.setAIEnabled(false, defaults: defaults)
-  #expect(Preferences.commandEnabled(.captureText, defaults: defaults))
-  for action in [ShortcutAction.quickActions, .translation, .rewrite, .screenshot] {
-    #expect(!Preferences.commandEnabled(action, defaults: defaults))
+  let ai = [ShortcutAction.quickActions, .translation, .rewrite, .screenshot]
+  for (writes, copies) in [(false, false), (false, true), (true, false), (true, true)] {
+    Preferences.setAIEnabled(writes, defaults: defaults)
+    Preferences.setCaptureTextEnabled(copies, defaults: defaults)
+    #expect(Preferences.commandEnabled(.captureText, defaults: defaults) == copies)
+    for action in ai {
+      #expect(Preferences.commandEnabled(action, defaults: defaults) == writes)
+    }
+    #expect(Preferences.commandEnabled(.layout, defaults: defaults))
+    #expect(Preferences.commandEnabled(.undo, defaults: defaults))
   }
   Preferences.selectMode("Auto", defaults: defaults)
   #expect(Preferences.mode(defaults: defaults) == "Auto")
@@ -326,7 +350,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func updatingOneAppModeKeepsUnknownSiblingValues() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   defaults.set(["test.auto": "Auto", "test.future": "Future"], forKey: "appModes")
@@ -499,23 +523,35 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
   await drainInputQueue()
 }
 
-@Test @MainActor func disabledAIShortcutsPassThrough() async {
-  let keys = ["aiEnabled"] + ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
+@Test @MainActor func disabledFeatureShortcutsPassThrough() async {
+  let keys = featureKeys + ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
   let restore = preserveDefaults(keys)
   defer { restore() }
-  for key in keys.dropFirst() { UserDefaults.standard.removeObject(forKey: key) }
+  for key in keys { UserDefaults.standard.removeObject(forKey: key) }
   let monitor = simulatedInputMonitor()
   var received: [ShortcutAction] = []
   monitor.onAction = { action in received.append(action) }
   let flags: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
 
-  Preferences.setAIEnabled(false)
-  monitor.refreshState()
   let capture = CGEvent(keyboardEventSource: nil, virtualKey: 26, keyDown: true)!
   capture.flags = flags
-  #expect(monitor.handle(.keyDown, capture) == nil)
-  await drainInputQueue()
-  #expect(received == [.captureText])
+  for ai in [false, true] {
+    Preferences.setAIEnabled(ai)
+    Preferences.setCaptureTextEnabled(false)
+    monitor.refreshState()
+    received.removeAll()
+    #expect(monitor.handle(.keyDown, capture) != nil)
+    #expect(monitor.handle(.keyUp, capture) != nil)
+    await drainInputQueue()
+    #expect(received.isEmpty)
+
+    Preferences.setCaptureTextEnabled(true)
+    monitor.refreshState()
+    #expect(monitor.handle(.keyDown, capture) == nil)
+    #expect(monitor.handle(.keyUp, capture) == nil)
+    await drainInputQueue()
+    #expect(received == [.captureText])
+  }
 
   for (key, action) in [
     (Int64(23), ShortcutAction.screenshot), (Int64(28), .translation), (Int64(25), .rewrite),
@@ -566,7 +602,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func newDefaultsRespectPersonalShortcuts() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   #expect(Preferences.shortcut(.quickActions, defaults: defaults).title == "⌃⌥⌘0")
@@ -596,7 +632,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func persistedNumberRowDefaultsMigrateOnceWithoutTakingPersonalShortcuts() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let previous: [ShortcutAction: Int64] = [
@@ -623,7 +659,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func shortcutMigrationKeepsCustomActionsAndModifiers() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let customized = Shortcut(key: 26, flags: [.maskCommand, .maskShift])
@@ -639,7 +675,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
 }
 
 @Test @MainActor func freshAndSecondLaunchKeepScreenCaptureDefaultsWithoutWritingKeys() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let first = try #require(UserDefaults(suiteName: name))
   defer { first.removePersistentDomain(forName: name) }
   let flags: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
@@ -650,7 +686,7 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
   #expect(first.object(forKey: "shortcut.screenshot") == nil)
   #expect(Preferences.shortcut(.captureText, defaults: first) == Shortcut(key: 26, flags: flags))
   #expect(Preferences.shortcut(.screenshot, defaults: first) == Shortcut(key: 23, flags: flags))
-  #expect(Preferences.commandEnabled(.captureText, defaults: first))
+  #expect(!Preferences.commandEnabled(.captureText, defaults: first))
   let second = try #require(UserDefaults(suiteName: name))
   Preferences.migrateDefaults(defaults: second, diagnosticsDirectory: diagnostics)
   #expect(second.object(forKey: "shortcut.captureText") == nil)
@@ -659,11 +695,81 @@ func shortcutKeepsBackspaceUntilReleaseEvenWhenShiftLiftsFirst(switchApp: Bool) 
   #expect(Preferences.shortcut(.screenshot, defaults: second) == Shortcut(key: 23, flags: flags))
 }
 
+@MainActor private func features(_ defaults: UserDefaults) -> Set<OptionalFeature> {
+  Set(OptionalFeature.allCases.filter { Preferences.featureEnabled($0, defaults: defaults) })
+}
+
+@MainActor private func launchTwice(
+  with saved: [String: Any], _ check: (UserDefaults) -> Void
+) throws {
+  let name = TestSettings.suite("TypingAssistantTests")
+  let before = try #require(UserDefaults(suiteName: name))
+  defer { before.removePersistentDomain(forName: name) }
+  for (key, value) in saved { before.set(value, forKey: key) }
+  let diagnostics = URL.temporaryDirectory.appending(path: "pim-diagnostics-\(UUID())")
+  for _ in 0..<2 {
+    let defaults = try #require(UserDefaults(suiteName: name))
+    Preferences.migrateDefaults(defaults: defaults, diagnosticsDirectory: diagnostics)
+    check(defaults)
+  }
+}
+
+@Test @MainActor func aFreshMacStartsWithSuggestAloneAndEveryOptionalFeatureOff() throws {
+  for saved in [[:], ["appLanguage": "thai"]] as [[String: Any]] {
+    try launchTwice(with: saved) { defaults in
+      #expect(features(defaults).isEmpty)
+      let record = LabsRecord(defaults: defaults, folder: .temporaryDirectory)
+      #expect(record.isOn && !record.spellingEnabled && !record.webEditors)
+      #expect(record.keepsWords == nil && Preferences.mode(defaults: defaults) == "Manual")
+    }
+  }
+}
+
+@Test(
+  arguments: [
+    ["migratedNumberRowShortcuts": true], ["hasSeenPermissionSetup": true],
+    ["layoutMode": "Manual"],
+    ["layoutMode": "Auto"], ["layoutMode": "Suggest"], ["automaticModels": true],
+    ["modelMode": "apple"],
+  ] as [[String: any Sendable]])
+@MainActor func anUpgradeKeepsWhatWorkedAndNeverTurnsSuggestOn(saved: [String: any Sendable])
+  throws
+{
+  try launchTwice(with: saved) { defaults in
+    #expect(features(defaults) == [.ai, .captureText], "\(saved)")
+    #expect(!LabsRecord(defaults: defaults, folder: .temporaryDirectory).isOn, "\(saved)")
+    let auto = saved["layoutMode"] as? String == "Auto"
+    #expect(Preferences.mode(defaults: defaults) == (auto ? "Auto" : "Manual"))
+  }
+}
+
+@Test @MainActor func aSavedShortcutAloneCountsAsAnUpgrade() throws {
+  let shortcut = try JSONEncoder().encode(Shortcut(key: 17, flags: .maskCommand))
+  try launchTwice(with: ["shortcut.rewrite": shortcut]) {
+    #expect(features($0) == [.ai, .captureText])
+  }
+}
+
+@Test(arguments: [false, true], [false, true])
+@MainActor func explicitChoicesSurviveEveryLaunch(on: Bool, ranBefore: Bool) throws {
+  let voice = try JSONEncoder().encode(VoicePreferences(enabled: on))
+  var saved: [String: Any] = [
+    "aiEnabled": on, "captureTextEnabled": on, "voice": voice, LabsRecord.switchKey: on,
+    LabsRecord.spellingKey: on, "checkEnglishEnabled": on,
+  ]
+  if ranBefore { saved["migratedNumberRowShortcuts"] = true }
+  try launchTwice(with: saved) { defaults in
+    #expect(features(defaults) == (on ? Set(OptionalFeature.allCases) : []))
+    let record = LabsRecord(defaults: defaults, folder: .temporaryDirectory)
+    #expect(record.isOn == on && record.spellingEnabled == on)
+  }
+}
+
 private enum ShortcutHistory: CaseIterable { case clean, upgraded, upgradedWithSameKey }
 
 @Test(arguments: ShortcutHistory.allCases) @MainActor
 private func turnedOffShortcutStaysOffAcrossLaunchesAndMigration(history: ShortcutHistory) throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let diagnostics = URL.temporaryDirectory.appending(path: "pim-diagnostics-\(UUID())")
   func launch() throws -> UserDefaults {
     let defaults = try #require(UserDefaults(suiteName: name))
@@ -763,7 +869,7 @@ private func turnedOffShortcutStaysOffAcrossLaunchesAndMigration(history: Shortc
 
 @Test @MainActor func upgradePreservesExplicitBindingsAndVoiceChoices() throws {
   let flags: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   defaults.set(true, forKey: "migratedNumberRowShortcuts")
@@ -777,7 +883,7 @@ private func turnedOffShortcutStaysOffAcrossLaunchesAndMigration(history: Shortc
   #expect(Preferences.shortcut(.translation, defaults: defaults) == customTranslation)
   #expect(defaults.object(forKey: "shortcut.captureText") == nil)
 
-  let otherName = "TypingAssistantTests.\(UUID().uuidString)"
+  let otherName = TestSettings.suite("TypingAssistantTests")
   let other = try #require(UserDefaults(suiteName: otherName))
   defer { other.removePersistentDomain(forName: otherName) }
   other.set(true, forKey: "migratedNumberRowShortcuts")
@@ -1008,9 +1114,9 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
 @MainActor private func quickOpeningScenario(
   from source: OpeningSource, paste timing: OpeningPaste, opens: Bool
 ) async throws {
-  let restore = preserveDefaults(["aiEnabled"])
+  let restore = preserveDefaults(featureKeys)
   defer { restore() }
-  Preferences.setAIEnabled(true)
+  turnOn(.ai, .captureText)
   launchTestApp()
   let monitor = simulatedInputMonitor()
   let board = NSPasteboard.withUniqueName()
@@ -1527,7 +1633,7 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
 }
 
 @Test @MainActor func capsLockNoDelayDefaultsOnAndPersists() {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = UserDefaults(suiteName: name)!
   defer { defaults.removePersistentDomain(forName: name) }
   #expect(Preferences.capsLockNoDelay(defaults: defaults))
@@ -1540,7 +1646,7 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
 @Test @MainActor func languageAndLocalizedStringsFollowPreference() {
   let restore = preserveDefaults(["appLanguage"])
   defer { restore() }
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = UserDefaults(suiteName: name)!
   defer { defaults.removePersistentDomain(forName: name) }
   #expect(Preferences.language(defaults: defaults) == .system)
@@ -1565,7 +1671,7 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
 }
 
 @Test @MainActor func appOverridesKeepExplicitOnAndOffWhenOneValueIsInvalid() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let overrides: [String: Any] = ["test.on": true, "test.off": false, "test.invalid": "false"]
@@ -1579,7 +1685,7 @@ func selectionGenerationDoesNotReplayPasteIntoTheNextChooser(action: ShortcutAct
 
 @Test(arguments: [false, nil]) @MainActor
 func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let overrides: [String: Any] = [
@@ -1601,7 +1707,7 @@ func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
 }
 
 @Test @MainActor func perAppKeyboardLanguageIsStoredPerBundleAndStopsWhilePaused() {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = UserDefaults(suiteName: name)!
   defer { defaults.removePersistentDomain(forName: name) }
   #expect(Preferences.perAppKeyboards(defaults: defaults).isEmpty)
@@ -1625,7 +1731,7 @@ func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
 }
 
 @Test @MainActor func removingAppWithOnlyRememberedKeyboardPreservesMixedSiblingRules() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let selected = "test.selected"
@@ -1653,7 +1759,7 @@ func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
 
 @Test(arguments: ["Manual", "Future"], [KeyboardLayout.english.rawValue, "test.future.ime"])
 @MainActor func removingAppClearsOnlyItsMixedTableRules(mode: String, keyboard: String) throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let selected = "test.selected"
@@ -1682,7 +1788,7 @@ func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
 }
 
 @Test @MainActor func removingAppClearsItsModeAndFixedKeyboard() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let selected = "test.selected"
@@ -1702,7 +1808,7 @@ func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
 }
 
 @Test @MainActor func perAppKeyboardCleanupTouchesOnlySelectedStringInMixedTable() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let selected = "test.selected"
@@ -1728,7 +1834,7 @@ func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
 }
 
 @Test @MainActor func malformedRememberedEntryStaysAndDoesNotActivateHiddenChoices() throws {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let malformed = "test.malformed"
@@ -1748,7 +1854,7 @@ func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
 }
 
 @Test @MainActor func lateAppActivationsCannotSwitchOrLearnAnotherAppsKeyboard() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let app = "test.chat"
@@ -1873,7 +1979,7 @@ func editingOrRemovingAnAppPreservesOtherOverrides(value: Bool?) throws {
 }
 
 @Test @MainActor func usageCountHoldsOnlyCountsPerCommandMethodAppAndResult() {
-  let name = "TypingAssistantTests.\(UUID().uuidString)"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = UserDefaults(suiteName: name)!
   defer { defaults.removePersistentDomain(forName: name) }
   let day = Date(timeIntervalSince1970: 1_790_000_000)
@@ -2511,7 +2617,7 @@ func manualScrollDismissesPendingOrVisibleSelectionOnce(drainBeforeScroll: Bool)
 }
 
 @Test @MainActor func aiPresentationAndModelPreferencesAreIndependent() throws {
-  let name = "ai-preferences.\(UUID().uuidString)"
+  let name = TestSettings.suite("ai-preferences")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
 
@@ -2554,7 +2660,7 @@ func manualScrollDismissesPendingOrVisibleSelectionOnce(drainBeforeScroll: Bool)
 }
 
 @Test @MainActor func modelPreferencesInheritLegacyChoicesAndResetOnlyRemovedModels() throws {
-  let name = "model-routes.\(UUID())"
+  let name = TestSettings.suite("model-routes")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let first = LocalModel.chinda4.id
@@ -2609,7 +2715,7 @@ func manualScrollDismissesPendingOrVisibleSelectionOnce(drainBeforeScroll: Bool)
 @Test @MainActor func savedTranslationTargetIgnoresObsoleteLanguagesAndKeepsTheOriginalSetting()
   throws
 {
-  let suite = "TypingAssistantTests.\(UUID().uuidString)"
+  let suite = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   #expect(Preferences.translationTarget(defaults: defaults) == .thai)
@@ -2630,11 +2736,11 @@ func manualScrollDismissesPendingOrVisibleSelectionOnce(drainBeforeScroll: Bool)
 
 @Test(arguments: [ShortcutAction.screenshot, .captureText]) @MainActor
 func screenshotShortcutReservesEscapeButNeverStealsPaste(_ action: ShortcutAction) async throws {
-  let keys = ["aiEnabled"] + ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
+  let keys = featureKeys + ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" }
   let restore = preserveDefaults(keys)
   defer { restore() }
-  for key in keys.dropFirst() { UserDefaults.standard.removeObject(forKey: key) }
-  Preferences.setAIEnabled(true)
+  for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+  turnOn(.ai, .captureText)
   let monitor = simulatedInputMonitor()
   var events: [String] = []
   monitor.onAction = { events.append($0.rawValue) }
@@ -2668,9 +2774,9 @@ func screenshotShortcutReservesEscapeButNeverStealsPaste(_ action: ShortcutActio
 func captureTextLeavesPasteWithTheSourceUntilQuickActionsReopens(opening: Bool, cancel: Bool)
   async throws
 {
-  let restore = preserveDefaults(["aiEnabled"])
+  let restore = preserveDefaults(featureKeys)
   defer { restore() }
-  Preferences.setAIEnabled(true)
+  turnOn(.ai, .captureText)
   _ = NSApplication.shared
   let monitor = simulatedInputMonitor()
   let board = NSPasteboard.withUniqueName()
@@ -2749,7 +2855,7 @@ func captureTextLeavesPasteWithTheSourceUntilQuickActionsReopens(opening: Bool, 
 }
 
 @Test @MainActor func perAppAIPreferencesInheritIndependentlyAndClearOnRemoval() throws {
-  let key = "PimTests.\(UUID())"
+  let key = TestSettings.suite("PimTests")
   let d = try #require(UserDefaults(suiteName: key))
   defer { d.removePersistentDomain(forName: key) }
   let chat = "test.chat"
@@ -2772,7 +2878,7 @@ func captureTextLeavesPasteWithTheSourceUntilQuickActionsReopens(opening: Bool, 
 
 @Test(arguments: [nil, "upgrade", "suggestFirst", "replaceWhenPossible"]) @MainActor
 func legacyTranslateRulesAlwaysPreviewOnBothLaunches(legacy: String?) throws {
-  let suite = "PimTests.translate-preview.\(UUID())"
+  let suite = TestSettings.suite("PimTests.translate-preview")
   let first = try #require(UserDefaults(suiteName: suite))
   defer { first.removePersistentDomain(forName: suite) }
   let bundle = "test.editor"

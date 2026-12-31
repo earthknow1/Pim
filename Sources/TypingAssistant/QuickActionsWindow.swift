@@ -237,6 +237,7 @@ private struct DraftEditor: NSViewRepresentable {
       HStack(spacing: 8) {
         tile(.rewrite)
         tile(.translation)
+        if model.choices.contains(.check) { tile(.check) }
       }
       .frame(height: 58)
       HStack(spacing: 12) {
@@ -753,6 +754,10 @@ extension View {
     keyboardMode = panel.isKeyWindow && (!isMenu || menuHasKeyboard) ? .editor : nil
   }
 
+  func dropDisabledChoice() {
+    if isVisible { model.dropDisabledChoice() }
+  }
+
   /// A new listener has lost the panel's keys. A chooser without them must not stay open, because
   /// its Return would replace the selected text in the app behind it.
   func listenerRestarted() {
@@ -783,7 +788,7 @@ extension View {
     case .enter: enterMenu()
     case .left, .right:
       guard model.phase == .editing else { return }
-      model.action = key == .left ? .rewrite : .translation
+      model.moveChoice(forward: key == .right)
       onAnnounce(model.action.title, false)
     case .confirm:
       if model.phase == .editing || model.phase == .failed { choose(model.action) }

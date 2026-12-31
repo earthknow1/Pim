@@ -12,7 +12,7 @@ enum SettingsStyle {
   static let sidebarTop: CGFloat = 42
   static let sidebarFooterInset: CGFloat = 16
   static let sidebarWordmarkWidth: CGFloat = 43
-  static let aiPickerWidth: CGFloat = 176
+  static let pickerWidth: CGFloat = 176
   static let inset: CGFloat = 22
   static let sectionGap: CGFloat = 20
   static let cardInset: CGFloat = 16
@@ -40,10 +40,18 @@ enum SettingsStyle {
   static let blush = Color(red: 1, green: 227 / 255, blue: 235 / 255)
   static let tint = Color(red: 195 / 255, green: 46 / 255, blue: 100 / 255)
 
+  enum Counts {
+    static let width: CGFloat = 416
+    static let column: CGFloat = 64
+    static let rowHeight: CGFloat = 32
+    static let visibleRows = 7
+  }
+
   enum Sheet {
     static let apps = CGSize(width: 648, height: 424)
     static let exceptions = CGSize(width: 544, height: 422)
     static let usage = CGSize(width: 570, height: 456)
+    static let mistakes = CGSize(width: 430, height: 300)
     static let searchWidth: CGFloat = 205
     static let assistantWidth: CGFloat = 70
     static let modeWidth: CGFloat = 105
@@ -157,7 +165,7 @@ enum SettingsStyle {
   func refreshAssistance() { model.refreshAssistance() }
   func restore(pane: SettingsPane) {
     model.restore(pane)
-    window.title = pane.title
+    window.title = model.destination.title
   }
 
   func restoreNavigation(from previous: SettingsWindow) {
@@ -209,8 +217,9 @@ enum SettingsStyle {
     model.refreshLogin()
     model.recheck()
     model.appleDictationUsesDoubleFn = VoiceShortcuts.appleDictationUsesDoubleFn
-    if model.pane == .ai { Task { await model.refreshAppleServices() } }
-    if model.pane == .voice { model.refreshVoice() }
+    if model.pane == .ai, model.ai { Task { await model.refreshAppleServices() } }
+    if model.pane == .voice, model.voice.enabled { model.refreshVoice() }
     if model.pane == .localModels { Task { await model.refreshModelLibrary() } }
+    if model.pane == .labs { model.keyboardLab.refresh(checkMenu: true) }
   }
 }

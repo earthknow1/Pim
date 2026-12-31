@@ -199,18 +199,21 @@ struct PermissionSetupView: View {
         "Typed in the wrong layout? Press %@ right where you type."
       )(shortcut.title)
     }
+    guard model.usesScreen else {
+      return Localized("Pim มีสิทธิ์ที่ต้องใช้แล้ว", "Pim has the access it needs.").s
+    }
     if model.screenAccess == .granted {
       return Localized("อนุญาตทั้งสองรายการแล้ว", "Both permissions are granted.").s
     }
     if model.screenAccess == .needsSettings {
       return Localized(
-        "เปิดการบันทึกหน้าจอให้ Pim เพื่อแปลหรือคัดลอกข้อความจากหน้าจอ",
-        "Turn on Screen Recording for Pim to translate or copy text from the screen."
+        "เปิดการบันทึกหน้าจอให้ Pim เพื่ออ่านข้อความจากหน้าจอ",
+        "Turn on Screen Recording so Pim can read text on the screen."
       ).s
     }
     return Localized(
-      "เปิดการบันทึกหน้าจอได้ภายหลัง หากต้องการแปลหรือคัดลอกข้อความจากหน้าจอ",
-      "You can allow Screen Recording later to translate or copy text from the screen."
+      "เปิดการบันทึกหน้าจอได้ภายหลัง เมื่อต้องการให้ Pim อ่านข้อความจากหน้าจอ",
+      "You can allow Screen Recording later, when you want Pim to read text on the screen."
     ).s
   }
 
@@ -343,8 +346,9 @@ struct PermissionSetupView: View {
       ? Localized("เปิดการตั้งค่า", "Open Settings").s : Localized("อนุญาต", "Allow").s
   }
 
-  private var footnote: String {
+  private var footnote: String? {
     if !firstRun {
+      guard model.voice.enabled else { return nil }
       return Localized(
         "Pim จะขอใช้ไมโครโฟนเมื่อเริ่มพิมพ์ด้วยเสียงครั้งแรก",
         "Pim asks for microphone access the first time you dictate."
@@ -352,12 +356,12 @@ struct PermissionSetupView: View {
     }
     return model.trusted
       ? Localized(
-        "Pim จะขอใช้ไมโครโฟนและการบันทึกหน้าจอเมื่อคุณใช้ครั้งแรก",
-        "Pim asks for the microphone and Screen Recording when you first use them."
+        "พิมพ์ด้วยเสียง แปล และคัดลอกจากจอ เปิดเพิ่มได้ที่การตั้งค่า",
+        "Dictation, translation and Capture Text can be turned on in Settings."
       ).s
       : Localized(
-        "Pim แก้ข้อความบน Mac เครื่องนี้ ไม่ส่งออกไปไหน และไม่บันทึกสิ่งที่คุณพิมพ์",
-        "Pim fixes text on this Mac. It never sends or saves what you type."
+        "Pim แก้ข้อความบน Mac เครื่องนี้ ไม่ส่งออกไปไหน และไม่บันทึกสิ่งที่คุณพิมพ์ เว้นแต่คุณอนุญาตเอง",
+        "Pim fixes text on this Mac. It never sends what you type, and saves it only if you say so."
       ).s
   }
 
@@ -397,13 +401,9 @@ struct PermissionSetupView: View {
                 .gray.gradient, in: RoundedRectangle(cornerRadius: SettingsStyle.Setup.badgeRadius))
           }
         }
-        if !firstRun {
+        if !firstRun, model.usesScreen {
           card(
-            title: S.screenPermission.s,
-            detail: Localized(
-              "เปิดเฉพาะเมื่อต้องการแปลหรือคัดลอกข้อความจากพื้นที่ที่เลือกบนหน้าจอ",
-              "Optional. Translate a screen area or copy its text."
-            ).s,
+            title: S.screenPermission.s, detail: model.screenPermissionDetail,
             id: "setup.screen", granted: model.screenAccess == .granted,
             needsSettings: model.screenAccess == .needsSettings, action: model.openScreenPermission
           ) {
@@ -415,7 +415,7 @@ struct PermissionSetupView: View {
       .padding(.horizontal, SettingsStyle.Setup.horizontalInset)
       Spacer(minLength: SettingsStyle.controlGap)
       if model.awaitingPermission || model.access == .someApps
-        || !firstRun && model.screenAccess == .needsSettings
+        || !firstRun && model.usesScreen && model.screenAccess == .needsSettings
         || model.trusted && model.missingKeyboard != nil
       {
         HStack(spacing: SettingsStyle.controlGap) {
@@ -423,7 +423,7 @@ struct PermissionSetupView: View {
           Button(S.recheckPermission.s, action: model.recheck)
             .controlSize(.small).accessibilityIdentifier("setup.recheck")
         }
-      } else {
+      } else if let footnote {
         Text(footnote).settingsDetail()
       }
       Spacer(minLength: SettingsStyle.controlGap)

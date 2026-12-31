@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 # The fingerprint must not depend on locale, diff configuration or index refreshes.
 export LC_ALL=C
-inputs="Package.swift Cargo.toml Cargo.lock rust/src rust/tests Sources Resources scripts native/local-model native/voice"
+inputs="Package.swift Cargo.toml Cargo.lock .cargo rust Sources Resources scripts native/local-model native/voice"
 short=$(git rev-parse --short HEAD)
 
 # Finder metadata is ignored by .gitignore and never compiled, so it never makes a build dirty.

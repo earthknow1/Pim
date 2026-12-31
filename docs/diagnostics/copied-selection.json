@@ -1,0 +1,14 @@
+{
+  "source": "Sources/TypingAssistant/CompatibilityController.swift",
+  "boundary": "An AI shortcut starts the copy when Accessibility shows no readable selection and the latest click or key can have selected text. Follow it from that shortcut through Copy and the return of the old clipboard to the chooser or the answer, and from the chooser to the answer without another copy.",
+  "success": "Finish on the result stage with resultReady and the method standard. The clipboard holds what it held before, and nothing was pasted.",
+  "failure": "Without a copy, end with editorOpened as if nothing had been selected. End with clipboardProtected, modelInputTooLong or stale when the clipboard may hold a password, the text is over the limit, or the person moved on during the copy.",
+  "cancellation": "A key, a click, another app or a newer command during the copy ends the trace once and still gives the clipboard back. A copy that the person makes meanwhile stays.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app",
+    "method", "status", "milliseconds", "model", "error"
+  ],
+  "privacy": "Exclude the selected text, the old content of the clipboard, its types, its size and the answer from logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/CopiedSelectionTests.swift#aTraceTellsThatItWasCopiedAndNothingOfTheText",
+  "verification": "Run the shortcut against a pretend app and clipboard. Read the encoded events, require the ending status and the method, and reject every word of the made-up selection and of the old clipboard."
+}

@@ -1130,7 +1130,8 @@ private struct ResultMoreMenu: NSViewRepresentable {
       (translationReview?.id == result.id ? translationReview?.display : nil)
       ?? ResultComparison(
         action: result.action, original: result.original, answer: result.text,
-        mode: Preferences.comparison(result.action), target: result.translationTarget)
+        mode: Preferences.comparison(result.action), target: result.translationTarget,
+        mistakes: result.mistakes)
     render(
       action: result.action, anchor: result.anchor, modelName: result.modelName,
       phase: .ready(id: result.id, display: display, canReplace: result.canReplace),
@@ -1354,6 +1355,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
 }
 
 @MainActor @Observable final class CommandPopoverModel {
+  var offersCheck = false
   var bubbleSize: NSSize = NSSize(width: 236, height: 84)
   var arrowEdge: PopoverArrowEdge? = nil
   var arrowOffset: CGFloat = 0
@@ -1372,6 +1374,7 @@ private struct ResultMoreMenu: NSViewRepresentable {
     HStack(spacing: 8) {
       commandTile(.rewrite, symbol: "square.and.pencil")
       commandTile(.translation, symbol: "translate")
+      if model.offersCheck { commandTile(.check, symbol: "text.badge.checkmark") }
     }
     .padding(10)
     .padding(currentShape.contentInsets)
@@ -1463,7 +1466,10 @@ private struct ResultMoreMenu: NSViewRepresentable {
     let badge = AIResultAnchor(
       position: .selection, mouse: anchor.mouse, selection: buttonPanel.frame,
       visible: anchor.visible)
-    let placement = badge.place(Self.popoverBodySize)
+    popoverModel.offersCheck = Preferences.commandEnabled(.check)
+    var body = Self.popoverBodySize
+    if popoverModel.offersCheck { body.width += 112 }
+    let placement = badge.place(body)
     popoverModel.arrowEdge = placement.arrowEdge
     popoverModel.arrowOffset = placement.arrowOffset
     popoverModel.bubbleSize = placement.frame.size

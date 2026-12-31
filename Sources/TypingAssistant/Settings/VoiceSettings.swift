@@ -111,12 +111,27 @@ extension SettingsModel {
   }
 
   func refreshVoiceAccess() {
+    guard voice.enabled else {
+      if !voiceAccess.isEmpty { voiceAccess = [:] }
+      return
+    }
     let updated = Dictionary(
       uniqueKeysWithValues: voicePermissions.map { ($0, readVoiceAccess($0)) })
     if voiceAccess != updated { voiceAccess = updated }
   }
 
   func voiceGroups(forSearch: Bool) -> [Group] {
+    let transcription = Localized("การถอดเสียง", "Transcription").s
+    let master = SettingsItem(
+      id: .voiceEnabled, title: Localized("เปิดใช้การพิมพ์ด้วยเสียง", "Enable dictation").s,
+      detail: voice.enabled
+        ? Localized("ประมวลผลเสียงบน Mac เครื่องนี้", "Audio is processed on this Mac.").s
+        : Localized(
+          "พูดแทนการพิมพ์ในแอปต่าง ๆ ประมวลผลเสียงบน Mac เครื่องนี้",
+          "Speak instead of typing in any app. Audio is processed on this Mac."
+        ).s,
+      keywords: ["Dictation", "Enable dictation", "เปิดใช้การพิมพ์ด้วยเสียง", "พิมพ์ด้วยเสียง"])
+    guard voice.enabled else { return [(transcription, [master])] }
     let apple = voice.engine == .apple
     let input = SettingsItem(
       id: .voiceMicrophone, title: Localized("ไมโครโฟน", "Microphone").s,
@@ -128,11 +143,9 @@ extension SettingsModel {
       keywords: ["Microphone", "ไมค์", "ไมโครโฟน"])
     return [
       (
-        Localized("การถอดเสียง", "Transcription").s,
+        transcription,
         [
-          .init(
-            id: .voiceEnabled, title: Localized("เปิดใช้การพิมพ์ด้วยเสียง", "Enable dictation").s,
-            detail: Localized("ประมวลผลเสียงบน Mac เครื่องนี้", "Audio is processed on this Mac.").s),
+          master,
           .init(
             id: .voiceEngine, title: Localized("ถอดเสียงด้วย", "Transcribe with").s,
             keywords: VoiceEngine.allCases.map(\.title) + ["Apple Dictation"]),
@@ -241,23 +254,21 @@ extension SettingsView {
     switch item.id {
     case .voiceEngine:
       choice(
-        item, model.voice.engine,
+        item.title, model.voice.engine,
         set: { engine in
           model.editVoice { $0.engine = engine }
           if model.voice.engine == .lomasub { model.voiceAssets.refresh() }
         }
       ) { $0.title }
-      .pickerStyle(.menu).settingsPicker()
       .disabled(model.voice.engine == .apple && model.voiceAssets.isRemoving)
       .accessibilityIdentifier("voice.engine")
     case .voiceLanguage:
       choice(
-        item, model.voice.language,
+        item.title, model.voice.language,
         set: { language in
           model.editVoice { $0.language = language }
         }
       ) { $0.title }
-      .pickerStyle(.menu).settingsPicker()
       .accessibilityIdentifier("voice.language")
     case .voiceMicrophone:
       Picker(
@@ -276,7 +287,7 @@ extension SettingsView {
         }
         ForEach(model.microphones) { mic in Text(mic.name).tag(Optional(mic.id)) }
       }
-      .labelsHidden().pickerStyle(.menu).settingsPicker()
+      .settingsPicker()
       .accessibilityIdentifier("voice.microphone")
     case .voiceAssets:
       Button(Localized("เปิด…", "Open…").s) {

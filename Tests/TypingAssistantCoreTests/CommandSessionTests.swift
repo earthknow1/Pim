@@ -16,6 +16,8 @@ import Testing
   var allowsClipboardFallback = false
   var readableSelection: String?
   var hasSelection = false
+  var selectionIsTooLong = false
+  var drag: AccessibilityText.DragSelection?
   var selectionMarker: CFTypeRef?
   var canReplaceAI: () -> Bool = { true }
   var quickActions: (action: ShortcutAction, selection: CommandSession.QuickSelection?)?
@@ -45,9 +47,12 @@ import Testing
   var deferredRefreshes = 0
   var timers: [Timer] = []
   var counted: [String] = []
+  var countedMistakes: [[GrammarRule.Kind]] = []
+  var takenBackMistakes: [[GrammarRule.Kind]] = []
   var pasted: [UUID] = []
   var events = [DiagnosticEvent]()
   var usageDefaults: UserDefaults?
+  var mistakeDefaults: UserDefaults?
 
   init(
     _ text: String, method: ReplacementMethod = .clipboardFree, input: InputMonitor? = nil,
@@ -83,8 +88,9 @@ import Testing
         return .init(
           method: method, blocked: blocked, bundle: sourceBundle, retype: retypes,
           allowsClipboardFallback: allowsClipboardFallback, layoutContext: observed,
-          hasSelection: hasSelection,
-          readableSelection: readableSelection, selectionOrigin: origin, canReplaceAI: canReplaceAI)
+          hasSelection: hasSelection, selectionIsTooLong: selectionIsTooLong,
+          readableSelection: readableSelection, selectionOrigin: origin, canReplaceAI: canReplaceAI,
+          sourceSelection: drag)
       },
       canRewriteTranslation: { input?.allowsCommand(.rewrite) ?? true },
       resultMode: { [unowned self] _ in resultMode },
@@ -133,6 +139,17 @@ import Testing
         }
         statuses.append(status.message)
         counted.append("\(action?.rawValue ?? "auto") \(target.method.rawValue) \(status.rawValue)")
+      },
+      countMistakes: { [unowned self] kinds in
+        guard let mistakeDefaults else { return [] }
+        let kinds = MistakeCount.add(kinds, defaults: mistakeDefaults)
+        countedMistakes.append(kinds)
+        return kinds
+      },
+      takeBackMistakes: { [unowned self] kinds in
+        guard let mistakeDefaults else { return }
+        MistakeCount.takeBack(kinds, defaults: mistakeDefaults)
+        takenBackMistakes.append(kinds)
       },
       pasted: { [unowned self] in pasted.append($0) },
       timeToSeeResult: timeToSeeResult,
@@ -1426,7 +1443,6 @@ func aPanelOfAnotherAppStopsTheCommandAndKeepsUndo(action: ShortcutAction) async
   try #require(h.commands.hasUndo)
   h.field.keyboardIsElsewhere = true
   h.session.focusChanged()
-  h.session.textDidChange(checkingUndo: true)
   #expect(h.commands.hasUndo)
   h.field.keyboardIsElsewhere = false
   await h.perform(.undo)
@@ -1452,8 +1468,6 @@ func aPanelNeverDecidesAboutUndo(panel: String, held: Bool) async throws {
     if panel == "during" { h.field.keyboardIsElsewhere = false }
   }
   h.session.focusChanged()
-  _ = h.field.context
-  h.session.textDidChange(checkingUndo: true)
   #expect(checks > 0 && h.commands.hasUndo == held && h.field.origin == origin)
   h.field.beforeHolds = {}
   h.field.afterHolds = {}
@@ -2329,6 +2343,7 @@ func shortcutsWithoutASelectionOfferPasteWithoutProbingTheClipboard(action: Shor
     .translationMismatch,
     .alreadyInTargetLanguage, .preparingLanguages, .aiUnavailable, .modelUnavailable,
     .modelFailed, .modelInputTooLong, .undoTextChanged, .unverified, .clipboardProtected,
+    .lineBelow, .lineUnclear, .singleLineOnly, .caretElsewhere, .noFieldAnswer,
   ]
   for language in [AppLanguage.thai, .english] {
     Preferences.setLanguage(language)
@@ -2379,7 +2394,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test func usageCountsIncludeQuickActionsAndLegacyCommandsInAppTotals() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   defaults.set(
@@ -2399,7 +2414,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test func usageRecordPreservesCurrentAndLegacyCountsWhenOneValueIsMalformed() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let stored: [String: Any] = [
@@ -2429,7 +2444,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test func usageRecordMovesOnePreviewWhenAnUnrelatedValueIsMalformed() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let preview = "rewrite|keyboard|test.editor|resultReady"
@@ -2446,7 +2461,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test func usageRecordRecoversAMalformedOutcomeButRequiresAValidPreview() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let preview = "rewrite|keyboard|test.editor|resultReady"
@@ -2474,7 +2489,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test func usageRecordStartsNegativeCountsAtZeroAndCapsAtIntMax() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let replaced = "rewrite|keyboard|test.editor|replaced"
@@ -2508,7 +2523,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test func usageRecordLeavesMalformedStorageUntouchedOnCancellationOrMissingPreview() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let original = ["broken": "invalid"]
@@ -2524,7 +2539,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test @MainActor func usageCountsPreviewThenReplaceOnceAndResetPreservesSettings() async throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let h = SessionHarness("please help") { _, _, _ in "Please help." }
@@ -2552,7 +2567,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test @MainActor func usageIgnoresProviderCancellationBeforeTheFirstAttempt() async throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let h = SessionHarness("hello") { _, _, _ in throw CancellationError() }
@@ -2567,7 +2582,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test func usageCanResetLegacyCancellationsWithoutCountingThem() throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   defaults.set(["translation|keyboard|test.editor|cancelled": 2], forKey: UsageCount.countsKey)
@@ -2579,7 +2594,7 @@ func sessionKeepsUndoThroughInputFocusAndModeChanges(method: ReplacementMethod) 
 }
 
 @Test @MainActor func usageCountsFailedReplaceOnceAcrossRetriesAndReset() async throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   var attempts = 0
@@ -4652,7 +4667,7 @@ func unverifiedRewriteRetiresThePreviousUndo(clipboard: Bool) async throws {
 
 @Test(arguments: [false, true]) @MainActor
 func defaultRewritePreservesThaiAroundEnglishSelection(copy: Bool) async throws {
-  let name = "rewrite.\(UUID().uuidString)"
+  let name = TestSettings.suite("rewrite")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let original = "พรุ่งนี้ช่วยส่ง please check this file ให้พี่ด้วยนะ"
@@ -5048,10 +5063,10 @@ func dismissDuringAIReadbackKeepsUndo(mode: AIResultMode) async throws {
   UserDefaults.standard.removeObject(forKey: "layoutExceptions")
   #expect(!Preferences.layoutSettings().smartFix)
   let settings = SettingsModel()
-  settings.setSmartFix(true)
+  UserDefaults.standard.set(true, forKey: "smartFix")
   settings.addException("  WMP  ")
   let enabled = SettingsModel()
-  #expect(enabled.smartFix && enabled.exceptions.contains("wmp"))
+  #expect(Preferences.layoutSettings().smartFix && enabled.exceptions.contains("wmp"))
   let chat = SessionHarness("")
   defer { chat.close() }
   chat.type("wmp ", mode: "Auto")
@@ -6354,6 +6369,28 @@ func selectionPreflightKeepsItsSourceWhenTheFieldChanges(
   #expect(h.aiResult == nil && h.text == "later")
 }
 
+/// An article that is selected whole used to open the same empty window as no selection at all.
+@Test(arguments: [ShortcutAction.quickActions, .rewrite, .translation, .check], [false, true])
+@MainActor func aSelectionThatIsTooLongSaysSo(action: ShortcutAction, isFloating: Bool) async {
+  let h = SessionHarness("page") { _, _, _ in
+    Issue.record("Nothing was read")
+    return "answer"
+  }
+  defer { h.close() }
+  h.canReplaceAI = { false }
+  h.hasSelection = true
+  h.selectionIsTooLong = true
+  let page = AXUIElementCreateApplication(999_985)
+  h.drag = .init(
+    element: page, focus: page, window: nil, range: NSRange(location: 0, length: 20_000),
+    marker: nil, bounds: CGRect(x: 0, y: 0, width: 40, height: 20))
+  let invocation: CommandSession.Invocation =
+    isFloating ? .floating(original: h.drag, isCurrent: { true }) : .shortcut
+  await h.session.handle(action, invocation: invocation).value
+  #expect(h.statuses == [CommandStatus.modelInputTooLong.message])
+  #expect(h.quickActions == nil && h.aiResult == nil && h.text == "page")
+}
+
 @Test(arguments: [ShortcutAction.quickActions, .rewrite, .translation]) @MainActor
 func rangeOnlyPreflightCannotReadAnotherField(action: ShortcutAction) async {
   var inputs: [String] = []
@@ -6763,7 +6800,7 @@ func retainedTranslationCanBeCopiedWhileRewriteIsDisabled(paused: Bool) async th
 }
 
 @Test @MainActor func usageCountsDedicatedVoiceUndoOnceInTheOriginalEditor() async throws {
-  let name = "TypingAssistantTests.\(UUID())"
+  let name = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let h = SessionHarness("Draft ")
@@ -6845,7 +6882,6 @@ func onlyRealInputStopsAWriteThatReachedTheField(action: ShortcutAction, event: 
   default:
     if event == "other field" { h.field.origin = UUID() }
     h.session.focusChanged()
-    h.session.textDidChange(checkingUndo: true)
   }
   await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
   let chunk = try #require(first)

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Every rule that a machine can check, before each commit. Shared by all worktrees of this clone.
+# A branch from before scripts/lint.sh passes unchecked.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+[ -f scripts/lint.sh ] || exit 0
+# Git tells a hook where its repository is. The lint tests make repositories of their own.
+unset $(git rev-parse --local-env-vars)
+exec sh scripts/lint.sh

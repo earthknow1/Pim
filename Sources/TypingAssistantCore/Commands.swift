@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Command: String, CaseIterable, Sendable {
-  case layout, translation, rewrite
+  case layout, translation, rewrite, check
 
   public var isLayout: Bool { self == .layout }
 
@@ -849,6 +849,7 @@ extension TextAccess {
   private var generation = UUID()
   package private(set) var valueRevision = UUID()
   private var smartFixTarget: (id: UUID, context: TextContext)?
+  package let corrections = RunningCorrections()
   private var layoutWrite: LayoutWrite?
   package var hasSubmittedLayout: Bool { layoutWrite?.submitted == true }
   /// Layout, AI or Undo text has reached the field, or is about to in this same step.
@@ -876,6 +877,7 @@ extension TextAccess {
   }
 
   private struct UndoRecord {
+    var suggestion: UUID?
     let before: String
     let after: TextSnapshot
     let keyboard: String?
@@ -1107,6 +1109,9 @@ extension TextAccess {
     }
     capture = next
   }
+
+  /// Notices a field that is another one now. Reads no text.
+  package func rereadField() { _ = field.context }
 
   /// `valueChanged` is true when the field reports new text rather than a moved Selection.
   public func textDidChange(valueChanged: Bool = false, checkingUndo: Bool = true) {
@@ -1387,13 +1392,17 @@ extension TextAccess {
     let token = generation
     guard canAutoCorrect, field.matches(candidate.window) else { return .stale }
     interruptedTyping = nil
-    return await replace(
+    let before = (candidate.window.text as NSString).substring(
+      to: candidate.snapshot.range.location - candidate.window.range.location)
+    let status = await replace(
       candidate.snapshot, with: candidate.result.converted, isLayout: true,
-      switchingTo: switchKeyboard ? candidate.result.layout.opposite : nil, token: token
+      switchingTo: switchKeyboard ? candidate.result.layout.afterFix(behind: before) : nil,
+      token: token
     ) { selection in
       self.holdsAutoWindow(candidate.window, selection: selection)
         && self.canAutoCorrect && eligible() && self.isCurrent(token)
     }
+    return status
   }
 
   private func holdsAutoWindow(_ window: TextSnapshot, selection: NSRange) -> Bool {
@@ -1499,6 +1508,7 @@ extension TextAccess {
     let activeKeyboardID = field.keyboardID
     let snapshot: TextSnapshot
     let extended: Bool
+    var before = ""
     if isSelection {
       guard let text = field.read(context.selection, in: context.origin, checking: check),
         !text.isEmpty
@@ -1534,6 +1544,10 @@ extension TextAccess {
         length: span.range.length)
       let text = (line as NSString).substring(with: span.range)
       snapshot = TextSnapshot(context: context, range: range, text: text)
+      // A terminal also shows its prompt there, so only what was typed counts.
+      let typedBefore = typed.hasSuffix(text) ? String(typed.dropLast(text.count)) : ""
+      before =
+        field.isTerminal ? typedBefore : (line as NSString).substring(to: span.range.location)
       guard !field.isTerminal || Command.countableInTerminal(text) else { return .terminalMarks }
     }
     guard current() else { return .stale }
@@ -1565,10 +1579,12 @@ extension TextAccess {
     } else {
       return isSelection ? .unconvertibleSelection : .nothingToConvert
     }
+    let keyboard =
+      settings.switchesKeyboardForManual
+      ? converted.sourceLayout?.afterFix(behind: isSelection ? nil : before) : nil
     contextChanged()
     let status = await replace(
-      snapshot, with: converted.text, isLayout: true,
-      switchingTo: settings.switchesKeyboardForManual ? converted.sourceLayout?.opposite : nil,
+      snapshot, with: converted.text, isLayout: true, switchingTo: keyboard,
       token: generation, mayBegin: { _ in mayBegin() }, onRefusal: onRefusal)
     replacedBeyondLastWordSpan = status == .replaced && extended
     return status
@@ -1856,6 +1872,8 @@ extension TextAccess {
       mayBegin: authorized)
     let current = isCurrent(token)
     if case .sourceChanged = replacement { return .stale }
+    // A page can still apply the selection and caret in order. Never paste between them.
+    if case .refused(.failed) = replacement { requiresVerifiedLayout = true }
     if case .refused(let reason) = replacement { return current ? reason : .stale }
     if case .notStarted = replacement {
       func stillCurrent(_ copied: String?) -> Bool {
@@ -1923,6 +1941,27 @@ extension TextAccess {
         ? .refused(.selectionLeft) : result
     }
   }
+
+  /// Keep the ordinary Undo only if its own reader confirms both sides of the same edit.
+  package func prepareUndo(for edit: SentenceEdit) -> (@MainActor (Bool) -> Void)? {
+    let old = edit.reversed(revision: edit.revision, layout: edit.layout).replacement
+    guard !hasSubmittedWrite, let context = field.context, !field.isTerminal,
+      context.selection == NSRange(location: edit.caret, length: 0),
+      field.matches(.init(context: context, range: edit.range, text: old))
+    else { return nil }
+    let key = field.keyboardID
+    return { [weak self] switched in
+      let after = TextSnapshot(context: context, range: edit.range, text: edit.replacement)
+      guard let self, !hasSubmittedWrite, field.matches(after), !hasPendingInput() else { return }
+      onWriteSubmitted()
+      undoLostToEdit = nil
+      recordChange(before: old, after: after, keyboard: switched ? key : nil, repeatAction: nil)
+      undo?.typingStart = edit.caret
+      undo?.suggestion = edit.id
+    }
+  }
+
+  package func tookBack(_ id: UUID) { if undo?.suggestion == id { expireUndo() } }
 
   private func recordChange(
     before: String, after: TextSnapshot, keyboard: String?,

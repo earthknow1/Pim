@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stops a push that would publish an address or data that may not leave this Mac.
+# It runs the checker that install.sh put beside it, so a push from an old branch is checked as well.
+set -eu
+exec python3 "$(dirname "$0")/check-repo.py" --push

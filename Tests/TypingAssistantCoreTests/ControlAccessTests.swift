@@ -150,7 +150,7 @@ private let someApps = answers(trusted: true, allApps: false)
 }
 
 @Test @MainActor func settingsShowAccessToSomeAppsAsNotGranted() throws {
-  let suite = "Pim.access.\(UUID())"
+  let suite = TestSettings.suite("Pim.access")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   let model = SettingsModel()
@@ -301,8 +301,9 @@ func openingAccessSettingsListsPimFirstWhereMacOSHasAList(
 }
 
 @Test @MainActor func setupHintFollowsThePageOpenedLast() {
-  let restore = preserveDefaults(["requestedScreenAccess"])
+  let restore = preserveDefaults(["requestedScreenAccess"] + featureKeys)
   defer { restore() }
+  turnOn(.captureText)
   for (access, steps) in [(ControlAccess.missing, S.addPim), (.someApps, S.addPimAgain)] {
     UserDefaults.standard.removeObject(forKey: "requestedScreenAccess")
     let model = SettingsModel()

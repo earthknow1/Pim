@@ -23,6 +23,7 @@ supersedes: 0008
 Selection Clipboard Fallback ต้อง snapshot pasteboard type (UTI) ทุกชนิดที่อ่านได้ทันทีก่อนคัดลอกและก่อนวาง แล้วคืนค่าเดิมทุกครั้งเมื่อ `changeCount` ยังตรงกับรายการของแอปเอง.
 ถ้าคลิปบอร์ดมีป้ายว่าเป็นความลับหรือของชั่วคราว ให้หยุดก่อน snapshot ไม่ใช้ชั้นที่ 4 แทน และแจ้งผู้ใช้ เพราะแอปที่อ่านช้าอาจได้ของเดิมที่คืนไป.
 งานคัดลอกและวางไม่รอ `Thread.sleep` บน `@MainActor` และใช้ `Task.detached` รอช่วงสั้นเพื่อให้คืนค่า pasteboard ได้แม้ผู้ใช้ยกเลิกคำสั่งกลางคัน.
+คำสั่ง AI ใช้เฉพาะขั้นคัดลอกและไม่วาง ตาม [ADR 0015](0015-quick-actions-explicit-input.md).
 ห้ามส่ง `⌘C` เมื่อคำสั่ง `.layout` รายงาน `.nothingToConvert` และเมื่อพบ `.unverified` หลังเริ่มเขียนแล้วเพื่อไม่ให้ข้อความซ้อนสองชุด.
 
 event tap ของ `InputMonitor` ย้ายไปรันบน background `Thread` ระดับ `.userInteractive` แยกจาก main run loop โดยอ่านเฉพาะ state snapshot ที่ล็อกด้วย `OSAllocatedUnfairLock` และไม่เรียก AX IPC หรือ AppKit ใน callback.

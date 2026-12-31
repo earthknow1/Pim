@@ -12,7 +12,16 @@ import TypingAssistantCore
   private(set) var sourceLength = 0
   // Keep the direction of the full request even after the preview is discarded.
   @ObservationIgnored var translationTarget: TranslationLanguage?
+  /// The mistakes behind the answer of Check. The text alone does not hold them: a second comparison
+  /// can read a sentence in another way than the one that corrected it.
+  @ObservationIgnored var mistakes: [GrammarCheck.Mistake] = []
   @ObservationIgnored var onFirstPassage: (() -> Void)?
+
+  /// Once, because a window keeps this object longer than its answer.
+  func takeMistakes() -> [GrammarCheck.Mistake] {
+    defer { mistakes = [] }
+    return mistakes
+  }
 
   func publish(_ text: String, completed: Int, total: Int) {
     guard !Task.isCancelled, completed > 0, completed < total, Command.acceptsReplacement(text)

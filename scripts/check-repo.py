@@ -2,11 +2,14 @@
 """Check the scripts, workflows and documents of this repository against its written rules.
 
 usage: check-repo.py                     the files as they are now
-       check-repo.py --commits BASE HEAD the messages of new commits
+       check-repo.py --commits BASE HEAD the messages of new commits, and commits without a change
+       check-repo.py --public BASE HEAD  what these commits show to everyone
        check-repo.py --message FILE      one message, for a commit-msg hook
+       check-repo.py --push              the same for a push, for the hook in scripts/hooks/pre-push
 Every message says what to do instead. The Swift sources have their own check, check-ui.swift.
 """
 
+import hashlib
 import json
 import re
 import subprocess
@@ -63,6 +66,13 @@ SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{36}|\bgithub_pat_\w{20}|\bAKIA[0-9A-Z]{16}\b"
     r"|\bhf_[A-Za-z0-9]{30}|\bsk-[A-Za-z0-9_-]{24}|\bxox[abp]-\w{10}"
 )
+# Data that may be public only as this very file, by SHA-256. Older builds of it were counted from texts that nobody cleared.
+# Put a new checksum here only for data made from the texts named in its NOTICE.txt.
+CLEARED = {
+    "Sources/TypingAssistantCore/Resources/LayoutEngine/engine.bin":
+        "6b46c1d711b93077aa614c4ee974a27a6276e0eeb7f2cc73feef1801ae84c03f",
+}
+PUBLIC_ADDRESS = re.compile(r"(?:\S+@users\.)?noreply(?:@|\.)github\.com")
 # Invented names, and the build server that left its path in the pinned MLX library.
 HOME = re.compile(r"/(?:Users|home)/(?!(?:example|runner|you|name)\b)[A-Za-z][\w.-]*/")
 
@@ -472,14 +482,53 @@ def message_errors(message, label):
         yield f"{label}: write the subject in English; the text below it can be Thai"
 
 
-def commit_errors(base, head):
-    log = subprocess.run(
-        ["git", "log", "--format=%h%x00%B%x01", f"{base}..{head}"],
-        cwd=ROOT, check=True, capture_output=True, text=True,
+def git(root, *arguments):
+    return subprocess.run(
+        ["git", "-c", "core.quotePath=false", *arguments], cwd=root, check=True, capture_output=True, text=True,
     ).stdout
-    for entry in filter(str.strip, log.split("\1")):
-        commit, message = entry.strip().split("\0", 1)
-        yield from message_errors(message, commit)
+
+
+def commit_errors(base, head, root=ROOT):
+    trees = {}
+    for line in git(root, "log", "--format=%H %T", head).splitlines():
+        commit, trees[commit] = line.split()
+    for entry in filter(str.strip, git(root, "log", "--format=%H%x00%P%x00%B%x01", f"{base}..{head}").split("\1")):
+        commit, parents, message = entry.strip().split("\0", 2)
+        yield from message_errors(message, commit[:8])
+        if parents in trees and trees[parents] == trees[commit]:
+            yield (
+                f"{commit[:8]}: this commit changes no file; drop it with git rebase, and give a trial build"
+                " its own number with PIM_TRIAL=1"
+            )
+
+
+def public_errors(root, head, *commits):
+    """The repository is public, and GitHub keeps a commit by its number even after its branch is gone."""
+    for line in git(root, "log", "--format=%h%x00%ae%x00%ce", *commits).splitlines():
+        commit, *addresses = line.split("\0")
+        # The address itself stays out of the message, because CI logs are public too.
+        if not all(PUBLIC_ADDRESS.fullmatch(address) for address in addresses):
+            yield (
+                f"{commit}: its author or committer has an address that is not a GitHub noreply address; set"
+                " user.email to yours from github.com/settings/emails and make the commit again"
+            )
+    for name, cleared in CLEARED.items():
+        carrying = git(root, "log", "--format=%H", "--diff-filter=d", *commits, "--", name).split()
+        for commit in dict.fromkeys([*carrying, head]):
+            data = subprocess.run(["git", "cat-file", "blob", f"{commit}:{name}"], cwd=root, capture_output=True)
+            if data.returncode == 0 and hashlib.sha256(data.stdout).hexdigest() != cleared:
+                yield (
+                    f"{commit[:8]}: {name} is not the file that was cleared for a public repository; keep this branch"
+                    " on your Mac, or push one without that file in any commit"
+                )
+
+
+def push_errors(lines, root):
+    """Git gives the hook a line for each branch: local name, local commit, remote name, remote commit."""
+    for line in filter(str.strip, lines):
+        _, head, _, _ = line.split()
+        if head.strip("0"):
+            yield from public_errors(root, head, head, "--not", "--remotes")
 
 
 def main(arguments):
@@ -487,6 +536,11 @@ def main(arguments):
         found = list(commit_errors(*arguments[1:]))
     elif len(arguments) == 2 and arguments[0] == "--message":
         found = list(message_errors(Path(arguments[1]).read_text(encoding="utf-8"), "commit message"))
+    elif len(arguments) == 3 and arguments[0] == "--public":
+        base, head = arguments[1:]
+        found = list(public_errors(ROOT, head, f"{base}..{head}"))
+    elif arguments == ["--push"]:
+        found = list(push_errors(sys.stdin, Path.cwd()))
     elif arguments:
         sys.exit(__doc__)
     else:

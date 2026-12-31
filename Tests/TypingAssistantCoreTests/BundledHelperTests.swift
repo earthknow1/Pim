@@ -150,12 +150,14 @@ func onlyBundledHelpersOfASignedAppAreChecked(helper: BundledHelper) throws {
 func buildScriptsSignHelpersWithTheExpectedIdentifier(helper: BundledHelper) throws {
   let scripts = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent().appending(path: "scripts")
-  let commands = try ["build-app.sh", "build-voice.sh"].map {
+  let files = helper == .keyboard ? ["assemble-keyboard.sh"] : ["build-app.sh", "build-voice.sh"]
+  let commands = try files.map {
     try String(contentsOf: scripts.appending(path: $0), encoding: .utf8)
       .replacingOccurrences(of: "\\\n", with: " ").split(separator: "\n")
   }.joined()
   let signing = commands.filter {
-    $0.hasPrefix("codesign --force ") && $0.hasSuffix("/Helpers/\(helper.rawValue)\"")
+    let target = helper == .keyboard ? "\"$app_dir\"" : "/Helpers/\(helper.rawValue)\""
+    return $0.hasPrefix("codesign --force ") && $0.hasSuffix(target)
   }
   #expect(signing.count == 1)
   #expect(

@@ -238,9 +238,31 @@ import AppKit
             break
           }
           guard ContinuousClock.now < deadline else {
-            let result = await abort()
-            if markerOnly { return evidence.mayPrepare ? .refused(.lineBelow) : result }
-            return markers == nil ? result : .refused(.lineUnclear)
+            if markerOnly || markers != nil {
+              let result = await abort()
+              if markerOnly { return evidence.mayPrepare ? .refused(.lineBelow) : result }
+              return .refused(.lineUnclear)
+            }
+            // A busy page can still report the old caret while it queues the selection.
+            // Put the caret behind that request only for the same untouched layout word.
+            guard !snapshot.isAutoCorrection, let layout = snapshot.layoutWrite,
+              originalSelection == target.range.endCaret, !evidence.submitted
+            else { return await abort() }
+            var queued = false
+            if layout.canContinue, tracker?.mayRestore != false, maySelect(), let originalCount,
+              field.matches(target), field.characterCount(ifMatching: observed) == originalCount,
+              evidence.mayWrite(ifKeyboardStays: checkKeyboard())
+            {
+              tracker?.step = .select(originalSelection)
+              queued = field.select(
+                originalSelection, from: observed, maySelect: maySelect,
+                onMismatch: { current in
+                  _ = evidence.confirm(
+                    current == TextContext(origin: origin, selection: target.range))
+                })
+            }
+            if !queued { _ = await abort() }
+            return evidence.mayPrepare ? .refused(.failed) : .sourceChanged
           }
           do { try await delay.wait(until: deadline) } catch { return await abort() }
         }

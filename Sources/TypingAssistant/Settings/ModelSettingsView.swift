@@ -36,80 +36,76 @@ extension SettingsView {
   func modelSelection(_ group: SettingsModel.Group) -> some View {
     VStack(alignment: .leading, spacing: SettingsStyle.headingGap) {
       if let master = group.items.first(where: { $0.id == .ai }) {
+        // Alone on the page the switch gets the card of the other pages. It stays the same view, so
+        // the keyboard focus and the scroll position survive the change.
         row(master).id(master.id).padding(.horizontal, SettingsStyle.cardInset)
+          .padding(.vertical, model.ai ? 0 : SettingsStyle.cardInset)
+          .background(
+            .background.secondary.opacity(model.ai ? 0 : 1),
+            in: RoundedRectangle(cornerRadius: SettingsStyle.cardRadius, style: .continuous))
       }
-      HStack(spacing: SettingsStyle.rowGap) {
-        VStack(alignment: .leading, spacing: SettingsStyle.detailGap) {
-          Text(group.title).font(SettingsStyle.heading).accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("settings.section.0")
-          Label(Localized("ประมวลผลบน Mac เครื่องนี้", "Runs on this Mac").s, systemImage: "lock")
-            .settingsDetail()
-        }
-        Spacer(minLength: 0)
-        Picker(
-          group.title, selection: Binding(get: { model.modelMode }, set: { model.setModelMode($0) })
-        ) {
-          ForEach(ModelMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
-        }
-        .labelsHidden().pickerStyle(.menu).settingsPicker()
-        .accessibilityIdentifier("ai.models.mode")
-      }
-      .padding(.horizontal, SettingsStyle.cardInset)
-      .id(SettingsItem.ID.modelMode)
-      if model.modelMode == .recommended && model.modelID(for: .thaiToEnglish) == LocalModel.appleID
-      {
-        missingChinda
-      }
-      VStack(alignment: .leading, spacing: SettingsStyle.rowGap) {
-        taskSummary(.translation)
-        modelDivider
-        taskSummary(.rewrite)
-        if model.modelMode == .custom {
-          Button {
-            model.navigate(to: .languages)
-          } label: {
-            HStack(spacing: SettingsStyle.detailGap) {
-              Text(Localized("เลือกแยกตามภาษา", "Choose by language").s)
-              Image(systemName: "chevron.right").accessibilityHidden(true)
-            }
-          }.buttonStyle(.link).padding(.leading, SettingsStyle.dividerInset)
-            .accessibilityIdentifier("ai.models.languages")
-        }
-      }.modelCard()
-      VStack(alignment: .leading, spacing: SettingsStyle.rowGap) {
-        ForEach(group.items) { item in
-          if item.id == .manageModels {
-            Button {
-              model.select(.localModels)
-            } label: {
-              HStack(spacing: SettingsStyle.rowGap) {
-                Image(systemName: "square.3.layers.3d")
-                  .frame(width: SettingsStyle.iconSize, height: SettingsStyle.iconSize)
-                  .background(
-                    .quaternary, in: RoundedRectangle(cornerRadius: SettingsStyle.iconRadius)
-                  )
-                  .accessibilityHidden(true)
-                Text(item.title).font(SettingsStyle.label)
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(
-                  true)
-              }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("ai.models.manage").id(item.id)
-            modelDivider
-          } else if item.id == .modelName {
-            row(item).id(item.id)
-          }
-        }
-      }.modelCard()
-      if !model.ai {
-        Text(
-          Localized(
-            "คำสั่งด่วนและปุ่ม Pim จะใช้ได้เมื่อเปิด AI",
-            "Enable AI to use Quick Actions and the Pim button."
-          ).s
-        ).settingsDetail().accessibilityIdentifier("settings.aiDisabled")
-      }
+      if model.ai { modelChoices(group) }
     }
+  }
+
+  @ViewBuilder private func modelChoices(_ group: SettingsModel.Group) -> some View {
+    HStack(spacing: SettingsStyle.rowGap) {
+      VStack(alignment: .leading, spacing: SettingsStyle.detailGap) {
+        Text(group.title).font(SettingsStyle.heading).accessibilityAddTraits(.isHeader)
+          .accessibilityIdentifier("settings.section.0")
+        Label(Localized("ประมวลผลบน Mac เครื่องนี้", "Runs on this Mac").s, systemImage: "lock")
+          .settingsDetail()
+      }
+      Spacer(minLength: 0)
+      choice(group.title, model.modelMode, set: model.setModelMode) { $0.title }
+        .accessibilityIdentifier("ai.models.mode")
+    }
+    .padding(.horizontal, SettingsStyle.cardInset)
+    .id(SettingsItem.ID.modelMode)
+    if model.modelMode == .recommended && model.modelID(for: .thaiToEnglish) == LocalModel.appleID {
+      missingChinda
+    }
+    VStack(alignment: .leading, spacing: SettingsStyle.rowGap) {
+      taskSummary(.translation)
+      modelDivider
+      taskSummary(.rewrite)
+      if model.modelMode == .custom {
+        Button {
+          model.navigate(to: .languages)
+        } label: {
+          HStack(spacing: SettingsStyle.detailGap) {
+            Text(Localized("เลือกแยกตามภาษา", "Choose by language").s)
+            Image(systemName: "chevron.right").accessibilityHidden(true)
+          }
+        }.buttonStyle(.link).padding(.leading, SettingsStyle.dividerInset)
+          .accessibilityIdentifier("ai.models.languages")
+      }
+    }.modelCard()
+    VStack(alignment: .leading, spacing: SettingsStyle.rowGap) {
+      ForEach(group.items) { item in
+        if item.id == .manageModels {
+          Button {
+            model.select(.localModels)
+          } label: {
+            HStack(spacing: SettingsStyle.rowGap) {
+              Image(systemName: "square.3.layers.3d")
+                .frame(width: SettingsStyle.iconSize, height: SettingsStyle.iconSize)
+                .background(
+                  .quaternary, in: RoundedRectangle(cornerRadius: SettingsStyle.iconRadius)
+                )
+                .accessibilityHidden(true)
+              Text(item.title).font(SettingsStyle.label)
+              Spacer()
+              Image(systemName: "chevron.right").foregroundStyle(.secondary).accessibilityHidden(
+                true)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityIdentifier("ai.models.manage").id(item.id)
+          modelDivider
+        } else if item.id == .modelName {
+          row(item).id(item.id)
+        }
+      }
+    }.modelCard()
   }
 
   private var missingChinda: some View {
@@ -233,7 +229,7 @@ extension SettingsView {
           .disabled(!model.accepts(entry.id, for: route))
       }
     }
-    .controlSize(.small).labelsHidden().settingsPicker()
+    .settingsPicker()
     .disabled(model.modelMode != .custom || (!canInherit && choices.isEmpty))
     .accessibilityIdentifier(task.map { "ai.task.\($0.rawValue)" } ?? "ai.model.\(route.rawValue)")
   }

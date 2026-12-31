@@ -9,6 +9,7 @@ import Foundation
 @MainActor public enum FocusedElement {
   private struct ProcessState {
     var activation: AXError?
+    var activationRetry: ContinuousClock.Instant?
     var chromium: Bool?
     var inputRetry: ContinuousClock.Instant?
     var indicatorRetry: ContinuousClock.Instant?
@@ -16,6 +17,8 @@ import Foundation
     var lastInputTimeout: ContinuousClock.Instant?
   }
 
+  // Another request can restart Chromium's two-second timer.
+  private static let activationInterval = Duration.seconds(3)
   private static var processes: [pid_t: ProcessState] = [:]
   private static var inputDeadline: ContinuousClock.Instant?
   private static let chromiumBundleIDs: Set<String> = [
@@ -208,20 +211,28 @@ import Foundation
 
   /// Non-blocking Electron tree warmup for user-initiated commands. Polls via `Task.sleep` so the
   /// main thread and global event tap never stall on `Thread.sleep`.
-  public static func ofAsync(pid: pid_t) async -> AXUIElement? {
+  public static func ofAsync(pid: pid_t, layout: Bool = false) async -> AXUIElement? {
     let app = AXUIElementCreateApplication(pid)
+    func retry(_ old: AXError) -> AXError { requestAccessibility(app, pid: pid, retrying: old) }
     return await ofAsync(
       pid: pid, readFocus: { focused(app) },
       enable: { requestAccessibility(app, pid: pid) },
+      retry: layout ? retry : nil,
       wait: { try await Task.sleep(for: .milliseconds(30)) })
   }
 
   static func ofAsync(
     pid: pid_t, readFocus: () -> AXUIElement?, enable: () -> AXError,
+    at time: ContinuousClock.Instant? = nil, retry: (@MainActor (AXError) -> AXError)? = nil,
     wait: () async throws -> Void
   ) async -> AXUIElement? {
     if let element = readFocus() { return element }
-    guard activateManualAccessibility(pid: pid, enable: enable) == .success else { return nil }
+    var status = activateManualAccessibility(pid: pid, at: time, enable: enable)
+    if let retry, let next = processes[pid]?.activationRetry, (time ?? .now) >= next {
+      status = withInputBudget { retry(status) }
+      processes[pid]?.activationRetry = (time ?? .now) + activationInterval
+    }
+    guard status == .success else { return nil }
     if let element = readFocus() { return element }
     for _ in 0..<10 {
       guard !Task.isCancelled else { return nil }
@@ -233,20 +244,25 @@ import Foundation
     return nil
   }
 
-  private static func activateManualAccessibility(pid: pid_t, enable: () -> AXError) -> AXError {
+  private static func activateManualAccessibility(
+    pid: pid_t, at time: ContinuousClock.Instant? = nil, enable: () -> AXError
+  ) -> AXError {
     if let status = processes[pid]?.activation { return status }
     let status = enable()
     // Retry transient failures such as a process still registering its accessibility connection.
     if status == .success || status == .attributeUnsupported {
       processes[pid, default: ProcessState()].activation = status
+      processes[pid]?.activationRetry = (time ?? .now) + activationInterval
     }
     return status
   }
 
-  private static func requestAccessibility(_ app: AXUIElement, pid: pid_t) -> AXError {
+  private static func requestAccessibility(
+    _ app: AXUIElement, pid: pid_t, retrying previous: AXError? = nil
+  ) -> AXError {
     requestAccessibility(
       bundleID: { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier },
-      hasChromiumFramework: { hasChromiumFramework(pid: pid) },
+      hasChromiumFramework: { hasChromiumFramework(pid: pid) }, retrying: previous,
       set: { attribute in
         query(app) { AXUIElementSetAttributeValue(app, attribute as CFString, kCFBooleanTrue) }
       })
@@ -268,12 +284,20 @@ import Foundation
 
   static func requestAccessibility(
     bundleID: () -> String?, hasChromiumFramework: () -> Bool = { false },
-    set: (String) -> AXError
+    retrying previous: AXError? = nil, set: (String) -> AXError
   ) -> AXError {
-    let manual = set("AXManualAccessibility")
-    guard manual == .attributeUnsupported,
+    func isChromium() -> Bool {
       bundleID().map(chromiumBundleIDs.contains) == true || hasChromiumFramework()
-    else { return manual }
+    }
+    if let previous {
+      guard isChromium() else { return .attributeUnsupported }
+      // The cache holds the manual reply even when the enhanced request started the tree.
+      if previous == .success { return set("AXManualAccessibility") }
+      let enhanced = set("AXEnhancedUserInterface")
+      return enhanced == .notImplemented ? .success : enhanced
+    }
+    let manual = set("AXManualAccessibility")
+    guard manual == .attributeUnsupported, isChromium() else { return manual }
     switch set("AXEnhancedUserInterface") {
     case .success, .notImplemented, .attributeUnsupported:
       // Codex can schedule activation despite .notImplemented. Later focus reads see the tree;
