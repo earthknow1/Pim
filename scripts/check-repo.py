@@ -206,7 +206,7 @@ def anchors(text):
         yield re.sub(r"[^\w\- \u0e00-\u0e7f]", "", heading).replace(" ", "-")
 
 
-def link_errors(root, name, text, link_targets):
+def link_errors(read_text, name, text, link_targets):
     for number, line in enumerate(without_code(text).splitlines(), 1):
         for link in LINK.findall(line):
             if PRIVATE_REPOSITORY in link:
@@ -225,7 +225,7 @@ def link_errors(root, name, text, link_targets):
             if target not in link_targets:
                 yield f"{name}:{number}: {link} is not in the repository; link a file that is, or drop the link"
             elif anchor and target.endswith(".md"):
-                if anchor not in anchors((root / target).read_text(encoding="utf-8")):
+                if anchor not in anchors(read_text(target)):
                     yield f"{name}:{number}: {target} has no heading #{anchor}; use the heading it has now"
 
 
@@ -349,17 +349,85 @@ def private_errors(root, name):
         text = (root / name).read_text(encoding="utf-8")
     except UnicodeDecodeError:
         return
+    yield from private_text_errors(name, text)
+
+
+def private_text_errors(name, text):
     for number, line in enumerate(text.splitlines(), 1):
+        if name.startswith("brain/") and re.search(r"~/|[\w.+-]+@[\w.-]+\.\w+", line):
+            yield f"{name}:{number}: remove personal paths and email addresses from public notes"
         if SECRET.search(line):
             yield f"{name}:{number}: this looks like a secret; take it out and make it invalid where it came from"
         if match := HOME.search(line):
             yield f"{name}:{number}: {match[0]} names a person's folder; use $HOME, ~ or /Users/example/"
 
 
+def brain_errors(read_text, names):
+    """Require one index entry for each project note in this snapshot."""
+    index = "brain/index.md"
+    notes = {name for name in names if name.startswith("brain/") and name.endswith(".md")} - {index}
+    if index not in names:
+        if notes:
+            yield f"{index}: add the project index before recording notes"
+        return
+    linked = set()
+    text = without_code(read_text(index))
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"- \[[^\]]+\]\(([^)\s]+)\)", line)
+        if not match:
+            yield f"{index}:{number}: use a single Markdown link on each list line"
+            continue
+        target = str(PurePosixPath("brain") / unquote(match[1]).partition("#")[0])
+        if target in linked:
+            yield f"{index}:{number}: remove the duplicate link to {target}"
+        linked.add(target)
+    for name in sorted(notes):
+        if not re.fullmatch(r"brain/(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*[a-z0-9]+(?:-[a-z0-9]+)*\.md", name):
+            yield f"{name}: use lowercase hyphenated names for project notes"
+        if name not in linked:
+            yield f"{index}: add a relative Markdown link to {name}"
+
+
+def link_targets_for(names):
+    return names | {str(parent) for name in names for parent in PurePosixPath(name).parents}
+
+
+def staged_brain_errors(root):
+    """A working copy can contain notes and edits missing from the commit."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root).decode()
+
+    if not git("diff", "--cached", "--name-only", "--", "brain", "AGENTS.md"):
+        return
+    # Comparing with the empty tree lists exactly what a checkout would get.
+    # ls-files --cached also lists intent-to-add placeholders.
+    empty = subprocess.check_output(["git", "hash-object", "-t", "tree", "--stdin"], cwd=root, input=b"").decode().strip()
+    names = set(git("diff", "--cached", "--name-only", "--no-renames", "-z", empty).split("\0")) - {""}
+    targets = link_targets_for(names)
+
+    def read_staged(name):
+        return git("show", ":" + name)
+
+    yield from brain_errors(read_staged, names)
+    for name in sorted(names):
+        if name == "AGENTS.md" or (name.startswith("brain/") and name.endswith(".md")):
+            text = read_staged(name)
+            yield from private_text_errors(name, text)
+            yield from link_errors(read_staged, name, text, targets)
+
+
 def errors(root=ROOT):
+    def read_text(name):
+        return (root / name).read_text(encoding="utf-8")
+
     names = tracked(root)
     tests = test_names(root, names)
     known = set(names)
+    yield from brain_errors(read_text, known)
+    for error in staged_brain_errors(root):
+        yield f"staged {error}"
     yield from version_errors(root, known)
     yield from pair_errors(root, known)
     yield from field_errors(root, known)
@@ -385,8 +453,8 @@ def errors(root=ROOT):
             yield from test_command_errors(name, text, tests)
         if name.endswith(".md"):
             if link_targets is None:
-                link_targets = known | {str(parent) for other in known for parent in PurePosixPath(other).parents}
-            yield from link_errors(root, name, text, link_targets)
+                link_targets = link_targets_for(known)
+            yield from link_errors(read_text, name, text, link_targets)
             yield from decision_errors(name, text, known)
 
 
