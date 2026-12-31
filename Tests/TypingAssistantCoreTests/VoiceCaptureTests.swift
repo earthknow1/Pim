@@ -190,9 +190,7 @@ func voiceCaptureRechecksCancellationAfterPreparation(cancel: Bool) async {
 }
 
 @MainActor private func waitForVoice(_ condition: () -> Bool) async throws {
-  let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-  while !condition(), ContinuousClock.now < deadline { await Task.yield() }
-  try #require(condition())
+  try #require(await eventually { condition() })
 }
 
 @Test @MainActor func voiceRightOptionHoldSurvivesAQuietMinuteUntilRelease() async throws {

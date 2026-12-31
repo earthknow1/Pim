@@ -259,18 +259,11 @@ func aSentenceEndsWhenVoiceOverGoesOffOrAPasswordFieldOpens(password: Bool) asyn
   room.spoken.maySpeak = { allowed }
   #expect(room.say("Replaced"))
   room.time += .seconds(1)
-  let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-  while !room.voice.isSpeaking, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(20))
-  }
-  try #require(room.voice.isSpeaking)
+  try #require(await eventually { room.voice.isSpeaking })
   try await Task.sleep(for: .milliseconds(250))
   #expect(room.voice.isSpeaking)
   if password { allowed = false } else { room.voiceOverIsOn = false }
-  while room.voice.isSpeaking, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(20))
-  }
-  #expect(!room.voice.isSpeaking)
+  #expect(await eventually { !room.voice.isSpeaking })
 }
 
 @Test(arguments: [AppLanguage.thai, .english]) @MainActor

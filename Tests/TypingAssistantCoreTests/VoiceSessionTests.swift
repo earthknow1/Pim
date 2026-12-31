@@ -491,9 +491,7 @@ func voiceUndoRechecksInvalidationAfterWaitingForModifiers(interrupted: Bool) as
     return true
   }
   let first = Task { await session.undo() }
-  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-  while !waiting && ContinuousClock.now < deadline { await Task.yield() }
-  try #require(waiting)
+  try #require(await eventually { waiting })
   // AppDelegate routes another Undo to Voice only while it retains the request.
   if session.canUndo {
     #expect(await session.undo())

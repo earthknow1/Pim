@@ -466,11 +466,7 @@ func writeChindaSessionFixture(to helper: URL) throws {
   }
 
   func waitForEvents(_ count: Int) async throws {
-    let end = ContinuousClock.now + .seconds(5)
-    while events.count < count && ContinuousClock.now < end {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    try #require(events.count >= count)
+    try #require(await eventually { events.count >= count })
   }
 
   func run(_ input: String) async throws -> String {

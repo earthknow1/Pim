@@ -436,16 +436,29 @@ enum ObservedEditor {
     #expect(await wait { self.record.status == .listening })
   }
 
-  /// True as soon as it holds, false after two seconds. Each caller has to look at the answer, or a
-  /// test would pass without the event that it is about.
+  /// True when it holds and the session has nothing left to do. In the middle of a job the old row is
+  /// still on the screen, and a test would take it for the new one.
   func wait(_ isTrue: () -> Bool) async -> Bool {
-    let end = ContinuousClock.now.advanced(by: .seconds(2))
-    while !isTrue() {
-      guard ContinuousClock.now < end else { return false }
-      try? await Task.sleep(for: .milliseconds(2))
-    }
-    return true
+    await eventually { isTrue() && isIdle }
   }
+  /// For a test that stops a job halfway and looks at what is there by then.
+  func waitDuringJob(_ isTrue: () -> Bool) async -> Bool { await eventually { isTrue() } }
+
+  /// Watched from outside, so that a job without an end fails one test and does not stop them all.
+  private var isIdle: Bool {
+    let job = labs.session?.work
+    if job != watched {
+      (watched, isOver) = (job, job == nil)
+      Task {
+        await job?.value
+        if watched == job { isOver = true }
+      }
+    }
+    return isOver
+  }
+  private var watched: Task<Void, Never>?
+  private var isOver = true
+
   /// Time for everything that is under way, and for two rounds of the check.
   func settle() async { try? await Task.sleep(for: .milliseconds(250)) }
 

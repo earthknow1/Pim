@@ -148,7 +148,7 @@ private final class SlowReader: VNImageRequestHandler, @unchecked Sendable {
   defer { model.reset() }
   model.translateScreenshot(first)
   #expect(!model.readingCaption.contains("Esc"))
-  try await waitForQuickInput(timeout: .seconds(5)) {
+  try await waitForQuickInput {
     reader.started.withLock { $0 } && model.readingCaption.contains("Esc")
   }
   #expect(model.phase == .reading && events.isEmpty)

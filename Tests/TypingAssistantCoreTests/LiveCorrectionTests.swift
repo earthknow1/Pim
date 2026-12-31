@@ -56,7 +56,7 @@ import Testing
     await desk.typeWrongWord()
     desk.field.edit { $0.refuses = true }
     desk.display.onPress(0)
-    #expect(await desk.wait { desk.field.state.withLock { $0.writes.count == 1 } })
+    #expect(await desk.waitDuringJob { desk.field.state.withLock { $0.writes.count == 1 } })
     #expect(desk.record.recent.isEmpty && desk.display.content == nil)
     #expect(desk.record.counts["Notepad"]?.right == 0)
     desk.field.edit { $0.text = "พรุ่งนี้มี meeting " }

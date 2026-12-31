@@ -251,13 +251,12 @@ import Testing
   }
 
   func waitUntil(_ ready: () -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-    while !ready(), ContinuousClock.now < deadline {
+    let isReady = await eventually {
       expectContextCheck()
-      try await Task.sleep(for: .milliseconds(5))
+      return ready()
     }
     expectContextCheck()
-    try #require(ready(), "Command session did not reach the expected output")
+    try #require(isReady, "Command session did not reach the expected output")
   }
 
   func close() {
@@ -2146,11 +2145,7 @@ func retypeStopsForInputQueuedDuringFinalTargetRead(typing: Bool) async throws {
   needed = true
   check.update()
   check.update()
-  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-  while check.isRunning, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(5))
-  }
-  #expect(!check.isRunning && checks == 3)
+  #expect(await eventually { !check.isRunning } && checks == 3)
   // The second update must not have left a timer behind.
   try await Task.sleep(for: .milliseconds(50))
   #expect(checks == 3)
@@ -2168,11 +2163,7 @@ func retypeStopsForInputQueuedDuringFinalTargetRead(typing: Bool) async throws {
     timer = check.timer
     #expect(timer?.isValid == true)
   }
-  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-  while timer?.isValid == true, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(5))
-  }
-  #expect(timer?.isValid != true && checks == 0)
+  #expect(await eventually { timer?.isValid != true } && checks == 0)
 }
 
 @Test @MainActor func sessionPollsOnlyForVisibleUndoOrActiveTyping() async {
@@ -4655,11 +4646,7 @@ func unverifiedRewriteRetiresThePreviousUndo(clipboard: Bool) async throws {
   h.allowsClipboardFallback = true
   h.clipboard.fallbackSelection = "l;ylfu"
   let task = h.session.handle(.layout, settings: .init())
-  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-  while h.clipboard.pastedText.isEmpty, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(1))
-  }
-  #expect(h.clipboard.pastedText == ["สวัสดี"])
+  #expect(await eventually { h.clipboard.pastedText == ["สวัสดี"] })
   h.type("a", mode: "Auto")
   await task.value
   #expect(h.session.needsContextValidation)

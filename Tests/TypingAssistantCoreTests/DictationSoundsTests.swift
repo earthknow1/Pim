@@ -53,9 +53,7 @@ import Testing
         samples: Array(repeating: value, count: 1_600 * tenths)))
   }
   func until(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-    while !condition(), ContinuousClock.now < deadline { await Task.yield() }
-    try #require(condition())
+    try #require(await eventually { condition() })
   }
 }
 

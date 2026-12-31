@@ -1603,21 +1603,12 @@ func aRefusedRestoreCannotReviveAContradictedResult(stage: String) async throws 
 
 @MainActor private func waitUntil(
   _ description: String,
-  timeout: Duration = .seconds(3),
   sourceLocation: SourceLocation = #_sourceLocation,
   _ condition: () -> Bool
 ) async throws {
-  let deadline = ContinuousClock.now.advanced(by: timeout)
-  while !condition() {
-    guard ContinuousClock.now < deadline else {
-      try #require(
-        condition(), "Timed out after \(timeout) waiting for \(description)",
-        sourceLocation: sourceLocation)
-      return
-    }
-    try Task.checkCancellation()
-    await Task.yield()
-  }
+  try #require(
+    await eventually { condition() }, "Timed out waiting for \(description)",
+    sourceLocation: sourceLocation)
 }
 
 /// A mock callback's reply can arrive before or after the test starts waiting.

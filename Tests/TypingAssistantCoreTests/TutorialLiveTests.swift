@@ -11,9 +11,7 @@ import TypingAssistantCore
 }
 
 @MainActor private func waitForPractice(_ condition: () -> Bool) async throws {
-  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-  while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-  try #require(condition())
+  try #require(await eventually { condition() })
 }
 
 @Test @MainActor func tutorialLiveUsesCurrentInputAndRejectsLateResults() async throws {
