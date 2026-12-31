@@ -53,6 +53,81 @@ class RepositoryTests(unittest.TestCase):
         for part in parts:
             self.assertIn(part, found[0])
 
+    def test_brain_rejects_an_orphan_even_with_a_link_in_example_code(self):
+        self.write("brain/codebase/focus.md", "# Focus\n")
+        self.assert_refused("brain/index.md", "# Brain\n```md\n- [Focus](codebase/focus.md)\n```\n",
+                            "brain/codebase/focus.md")
+
+    def test_brain_requires_an_index_and_rejects_broken_links(self):
+        self.assert_refused("brain/codebase/focus.md", "# Focus\n", "add the project index")
+        self.write("brain/index.md", "# Brain\n- [Focus](codebase/focus.md)\n")
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("brain/index.md", "# Brain\n- [Focus](codebase/focus.md)\n- [Gone](gone.md)\n",
+                            "gone.md")
+
+    def test_brain_rejects_duplicate_links_and_private_paths(self):
+        link = "- [Focus](codebase/focus.md)\n"
+        self.write("brain/codebase/focus.md", "# Focus\n")
+        self.assert_refused("brain/index.md", "# Brain\n" + link * 2, "duplicate link")
+        self.write("brain/index.md", "# Brain\n" + link)
+        self.assert_refused("brain/codebase/focus.md", "# Focus\n" + "/Users/" + "someone/private", "folder")
+
+    def test_brain_requires_markdown_links_and_portable_names(self):
+        self.assert_refused("brain/index.md", "# Brain\n- [[codebase/topic]]\n", "Markdown link")
+        self.write("brain/index.md", "# Brain\n- [Topic](codebase/Not-portable.md)\n")
+        self.assert_refused("brain/codebase/Not-portable.md", "# Topic\n", "lowercase")
+
+    def stage(self, *paths):
+        subprocess.run(["git", "add", "--", *paths], cwd=self.root, check=True)
+
+    def test_brain_checks_the_staged_index_before_a_note_is_added(self):
+        self.write("brain/index.md", "# Brain\n- [Focus](codebase/focus.md)\n")
+        self.write("brain/codebase/focus.md", "# Focus\n")
+        self.assertEqual(list(errors(self.root)), [])
+        self.stage("brain/index.md")
+        self.assertTrue(any("staged" in e and "focus.md" in e for e in errors(self.root)))
+        self.stage("brain/codebase/focus.md")
+        self.assertEqual(list(errors(self.root)), [])
+
+    def test_brain_checks_staged_content_even_if_the_worktree_is_fixed(self):
+        self.write("brain/index.md", "# Brain\n")
+        self.write("brain/codebase/focus.md", "# Focus\n")
+        self.stage("brain")
+        self.write("brain/index.md", "# Brain\n- [Focus](codebase/focus.md)\n")
+        self.assertTrue(any("staged" in e and "focus.md" in e for e in errors(self.root)))
+        self.stage("brain/index.md")
+        self.assertEqual(list(errors(self.root)), [])
+
+    def test_brain_requires_the_content_of_an_intent_to_add_note(self):
+        self.write("brain/index.md", "# Brain\n- [Focus](./codebase/focus.md)\n")
+        self.write("brain/codebase/focus.md", "# Focus\n")
+        self.stage("brain/index.md")
+        subprocess.run(["git", "add", "-N", "--", "brain/codebase/focus.md"], cwd=self.root, check=True)
+        self.assertTrue(any("staged" in e and "focus.md" in e for e in errors(self.root)))
+
+    def test_brain_catches_contact_details_left_only_in_the_index(self):
+        self.write("brain/index.md", "# Brain\n- [Focus](codebase/focus.md)\n")
+        self.write("brain/codebase/focus.md", "# Focus\nperson@example.invalid\n")
+        self.stage("brain")
+        self.write("brain/codebase/focus.md", "# Focus\n")
+        self.assertTrue(any("staged" in e and "email" in e for e in errors(self.root)))
+
+    def test_brain_accepts_dot_slash_and_counts_equivalent_links_once(self):
+        self.write("brain/codebase/focus.md", "# Focus\n")
+        index = "# Brain\n- [Focus](./codebase/focus.md)\n"
+        self.write("brain/index.md", index)
+        self.assertEqual(list(errors(self.root)), [])
+        self.assert_refused("brain/index.md", index + "- [Again](codebase/focus.md)\n", "duplicate link")
+
+    def test_brain_flags_contact_details_without_echoing_them(self):
+        self.write("brain/index.md", "# Brain\n- [Focus](codebase/focus.md)\n")
+        for detail in ("person@example.invalid", "~/Library/Example"):
+            with self.subTest(detail=detail):
+                self.write("brain/codebase/focus.md", "# Focus\n" + detail + "\n")
+                found = list(errors(self.root))
+                self.assertEqual(len(found), 1, found)
+                self.assertNotIn(detail, found[0])
+
     def test_accepts_a_clean_repository(self):
         self.assertEqual(list(errors(self.root)), [])
 
