@@ -59,7 +59,7 @@ import TypingAssistantCore
   #expect(
     items.map { $0.action.map(NSStringFromSelector) } == [
       "openQuickActions", "startCaptureText", "translateScreenshot", "toggleAutoFix",
-      "toggleSelectionButton", "toggleAppAssistant",
+      "toggleSuggest", "toggleSelectionButton", "toggleAppAssistant",
       "togglePause", "showTutorial", "showSettings", "quit",
     ])
   let quick = try #require(items.first)
@@ -67,14 +67,14 @@ import TypingAssistantCore
     Preferences.setAIEnabled(ai)
     Preferences.setCaptureTextEnabled(copies)
     delegate.menuWillOpen(menu)
-    #expect([0, 2, 4].allSatisfy { items[$0].isHidden != ai }, "\(ai) \(copies)")
+    #expect([0, 2, 5].allSatisfy { items[$0].isHidden != ai }, "\(ai) \(copies)")
     #expect(items[1].isHidden != copies && !items[3].isHidden, "\(ai) \(copies)")
     let shown = menu.items.filter { !$0.isHidden }
     #expect(
       !zip(shown, shown.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem },
       "\(ai) \(copies)")
   }
-  #expect(items[3].title == "Auto-fix wrong keyboard layout")
+  #expect(items[3].title == "Auto" && items[4].title == "Suggest")
   #expect(items[1].title == "Capture Text to Clipboard…")
   #expect(items[1].keyEquivalent == "7")
   #expect(items[2].title == "Translate Screenshot…")
