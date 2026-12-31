@@ -540,16 +540,16 @@ struct TextScenario: CustomStringConvertible {
         select: { [unowned self] in field.selectKeyboard($0) },
         ask: { [weak self] ask in Self.onMain { if self != nil { ask() } } }),
       commands: commands,
-      outcome: { Self.pressed?.line = $0 })
+      outcome: { Press.command?.line = $0 })
     self.line = line
   }
 
   /// The reader of the line has a thread of its own, and the world lives on the main one. The
   /// question still belongs to the press that the reader works for.
   private nonisolated static func onMain(_ ask: @escaping @MainActor @Sendable () -> Void) {
-    let pressed = pressed
+    let pressed = Press.command
     DispatchQueue.main.sync {
-      MainActor.assumeIsolated { $pressed.withValue(pressed) { ask() } }
+      MainActor.assumeIsolated { Press.$command.withValue(pressed) { ask() } }
     }
   }
 
@@ -843,24 +843,27 @@ extension TextWorld {
 
 // MARK: What Pim does
 
+/// Every task that the session starts for a press inherits it. Auto has none.
+/// Outside the class, because Swift 6.3 gives the macro's storage in there the main actor.
+private enum Press {
+  @TaskLocal static var command: TextWorld.Command?
+}
+
 extension TextWorld {
   private enum Act { case select, extend, move, write, copy, paste, undo }
 
-  /// Every task that the session starts for a press inherits it. Auto has none.
-  @TaskLocal private nonisolated static var pressed: Command?
-
   /// The command that works now.
-  private var active: Command? { Self.pressed ?? current }
+  private var active: Command? { Press.command ?? current }
 
   private func begin(_ action: ShortcutAction?) -> Command {
     // Pim asks for the target again around a Retype and for an answer in a card.
-    if let pressed = Self.pressed, pressed.hasBegun { return pressed }
+    if let pressed = Press.command, pressed.hasBegun { return pressed }
     let command =
-      Self.pressed
+      Press.command
       ?? Command(
         number: records.count + 1, action: action, keyboard: field.keyboardID,
         heldModifiers: !modifiers.isEmpty)
-    if Self.pressed == nil { records.append(command) }
+    if Press.command == nil { records.append(command) }
     // The session waits for one command before it looks at the next.
     if let current { end(current) }
     clock += 1
@@ -895,7 +898,7 @@ extension TextWorld {
   /// A press or a click that the line has taken.
   private func lineWorks(on command: Command, _ take: () -> Void) {
     start(command, by: .line)
-    Self.$pressed.withValue(command) { take() }
+    Press.$command.withValue(command) { take() }
     endWithLine(command)
   }
 
@@ -909,7 +912,7 @@ extension TextWorld {
   private func lineWrites(_ range: NSRange, _ text: String, in target: SimulatedField) {
     through(lineEye) {
       let command: Command
-      if let pressed = Self.pressed, pressed.writer == .line, pressed.ended == nil {
+      if let pressed = Press.command, pressed.writer == .line, pressed.ended == nil {
         command = pressed
       } else {
         command = made(.line, nil)
@@ -921,7 +924,7 @@ extension TextWorld {
       lineEye.writeTarget = target
       lineEye.writePID = front.pid
       command.lineText = text
-      _ = Self.$pressed.withValue(command) { write(.range, range, text) }
+      _ = Press.$command.withValue(command) { write(.range, range, text) }
     }
   }
 
@@ -1371,7 +1374,7 @@ extension TextWorld {
   private func voiceWorks(
     on command: Command, _ work: @escaping @MainActor (VoiceSession) async -> Void
   ) {
-    Self.$pressed.withValue(command) {
+    Press.$command.withValue(command) {
       Task { @MainActor [self] in
         await work(voice)
         end(command)
@@ -1679,7 +1682,7 @@ extension TextWorld {
 
   private func deliver(_ command: Command, _ action: ShortcutAction) {
     if shownAnswer != nil { command.start = snapshot(front.focused) }
-    let task = Self.$pressed.withValue(command) { run(action, for: command) }
+    let task = Press.$command.withValue(command) { run(action, for: command) }
     Task { @MainActor [self] in
       await task?.value
       end(command)
@@ -1717,7 +1720,7 @@ extension TextWorld {
       number: records.count + 1, action: .rewrite, keyboard: field.keyboardID,
       heldModifiers: !modifiers.isEmpty)
     records.append(command)
-    Self.$pressed.withValue(command) {
+    Press.$command.withValue(command) {
       _ = begin(.rewrite)
       Task { @MainActor [self] in
         await session.replaceAIResult()
