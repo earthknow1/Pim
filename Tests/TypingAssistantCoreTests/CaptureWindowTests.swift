@@ -210,11 +210,7 @@ private func document(
         context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
   }
   func until(_ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while !condition(), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(5))
-    }
-    try #require(condition())
+    try #require(await eventually { condition() })
   }
   /// Gives a late answer the time to do harm.
   func settle() async {

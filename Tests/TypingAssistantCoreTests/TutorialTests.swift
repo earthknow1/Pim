@@ -429,10 +429,7 @@ import TypingAssistantCore
     try sendTutorialShortcut(.option, editor: editor, in: window)
     if hold {
       // Wait for this press, not a failure left on screen by the previous one.
-      let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-      while fixture.trace.blockedCaptures == before && ContinuousClock.now < deadline {
-        try await Task.sleep(for: .milliseconds(10))
-      }
+      _ = await eventually { fixture.trace.blockedCaptures != before }
     } else {
       try sendTutorialShortcut([], editor: editor, in: window)
       try sendTutorialShortcut(.option, editor: editor, in: window)

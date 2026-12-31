@@ -665,6 +665,49 @@ final class SuiteNames: SyntaxVisitor {
   }
 }
 
+/// A limit that is long enough on the Mac of a developer is too short on a busy one, and CI refused
+/// two good changes that way. One wait for all has one limit.
+final class OwnClocks: SyntaxVisitor {
+  /// The wait itself, the run loop of real windows, and a search that may use some time and no more.
+  static let files: Set = ["Eventually.swift", "RandomTextTests.swift", "SettingsFixture.swift"]
+  private let location: SourceLocationConverter
+  private(set) var findings: [String] = []
+
+  init(_ tree: SourceFileSyntax, file: String) {
+    self.location = SourceLocationConverter(fileName: file, tree: tree)
+    super.init(viewMode: .sourceAccurate)
+  }
+
+  override func visit(_ sequence: SequenceExprSyntax) -> SyntaxVisitorContinueKind {
+    let parts = sequence.elements.map(\.trimmedDescription)
+    guard isInLoop(sequence),
+      zip(parts, parts.dropFirst()).contains(where: { left, right in
+        isClock(left) && isComparison(right) || isComparison(left) && isClock(right)
+      })
+    else { return .visitChildren }
+    let start = sequence.startLocation(converter: location)
+    findings.append(
+      "\(start.file):\(start.line):\(start.column): error: This loop has a time limit of its own, "
+        + "which a busy Mac runs out of. Wait with #expect(await eventually { … }), or with "
+        + "desk.wait { … } in a test of a line or a row.")
+    return .visitChildren
+  }
+
+  private func isClock(_ part: String) -> Bool {
+    part.contains(#/^((Continuous|Suspending)Clock|Date)?(\(\))?\.now$|^Date\(\)$/#)
+  }
+  private func isComparison(_ part: String) -> Bool { ["<", "<=", ">", ">="].contains(part) }
+
+  private func isInLoop(_ node: some SyntaxProtocol) -> Bool {
+    var parent = node.parent
+    while let current = parent, !current.is(FunctionDeclSyntax.self) {
+      if current.is(WhileStmtSyntax.self) || current.is(RepeatStmtSyntax.self) { return true }
+      parent = current.parent
+    }
+    return false
+  }
+}
+
 func check(_ source: String, file: String, settings: Bool) -> [String] {
   let tree = Parser.parse(source: source)
   let checker = UIChecks(tree, file: file, settings: settings)
@@ -689,6 +732,13 @@ func sharedSettings(_ source: String, file: String) -> [String] {
 func suiteNames(_ source: String, file: String) -> [String] {
   let tree = Parser.parse(source: source)
   let checker = SuiteNames(tree, file: file)
+  checker.walk(tree)
+  return checker.findings
+}
+
+func ownClocks(_ source: String, file: String) -> [String] {
+  let tree = Parser.parse(source: source)
+  let checker = OwnClocks(tree, file: file)
   checker.walk(tree)
   return checker.findings
 }
@@ -820,6 +870,25 @@ for example in [
   precondition(suiteNames(example, file: "accepted").isEmpty, "Wrongly refused \(example)")
 }
 
+for example in [
+  "func a() async { while !ready(), ContinuousClock.now < deadline { await Task.yield() } }",
+  "func a() async { while !isTrue() { guard ContinuousClock.now < end else { return false } } }",
+  "func a() async { while !(await held.started), .now < deadline { await Task.yield() } }",
+  "func a() async { repeat { look() } while !stable && ContinuousClock.now < deadline }",
+  "func a() { while work.isValid && Date() < deadline { step() } }",
+  "func a() { while deadline > ContinuousClock().now { step() } }",
+] {
+  precondition(!ownClocks(example, file: "rejected").isEmpty, "Rule missed \(example)")
+}
+for example in [
+  "func a() async { #expect(await eventually { ready() }) }",
+  "func a() { while desk.now < end { desk.now += .milliseconds(20) } }",
+  "func a() { let keys = { ContinuousClock.now < release ? .maskAlternate : [] } }",
+  "func a() { let before = ContinuousClock.now; for _ in 0..<9 { step() }; #expect(.now < before + limit) }",
+] {
+  precondition(ownClocks(example, file: "accepted").isEmpty, "Wrongly refused \(example)")
+}
+
 let root = URL(fileURLWithPath: "Sources", isDirectory: true)
 guard let paths = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else {
   fatalError("Run from the repository root.")
@@ -844,6 +913,9 @@ while let file = tests?.nextObject() as? String {
   let source = try String(contentsOfFile: "Tests/" + file, encoding: .utf8)
   errors += sharedSettings(source, file: "Tests/" + file)
   errors += suiteNames(source, file: "Tests/" + file)
+  if !OwnClocks.files.contains(String(file.split(separator: "/").last ?? "")) {
+    errors += ownClocks(source, file: "Tests/" + file)
+  }
   files += 1
 }
 for (rule, needed) in zip(onlyHere, needed) {

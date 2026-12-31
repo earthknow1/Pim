@@ -358,12 +358,9 @@ private enum ReturnStep: CustomStringConvertible, Sendable {
       try check()
     }
     // The app may never answer. The command runs all the same.
-    let limit = ContinuousClock.now.advanced(by: .seconds(5))
-    while valid != nil, ContinuousClock.now < limit {
-      try? await Task.sleep(for: .milliseconds(20))
-    }
+    let hasRun = await eventually { valid == nil }
     try check()
-    if valid != nil { throw BrokenRule(rule: "R3 a command still waits after five seconds") }
+    if !hasRun { throw BrokenRule(rule: "R3 a command still waits after \(patience)") }
   }
 }
 

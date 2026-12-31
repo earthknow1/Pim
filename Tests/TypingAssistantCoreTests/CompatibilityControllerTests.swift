@@ -259,11 +259,7 @@ func selectionClipboardDoesNotClaimAConcurrentWrite(duringCopy: Bool, copied: St
   #expect(harness.pasteboard.writeString("original clipboard"))
 
   let status = await harness.controller().performSelectionFallback(.layout, settings: .init())
-  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-  while !copyDelivered, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(5))
-  }
-  #expect(copyDelivered)
+  #expect(await eventually { copyDelivered })
   #expect(status == .replaced)
   #expect(harness.fallbackSelection == "สวัสดี")
   #expect(harness.pasteboard.copiedString() == "original clipboard")
@@ -380,11 +376,7 @@ func aSlowAppNeverPastesTheClipboardFromBeforeTheFix(copyDelay: Duration?) async
   #expect(harness.pasteboard.writeString("original clipboard"))
   #expect(
     await harness.controller().performSelectionFallback(.layout, settings: .init()) == .replaced)
-  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-  while harness.pastedText.isEmpty, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(5))
-  }
-  #expect(harness.pastedText == ["สวัสดี"])
+  #expect(await eventually { harness.pastedText == ["สวัสดี"] })
   #expect(harness.pasteboard.copiedString() == "original clipboard")
 }
 
@@ -804,11 +796,7 @@ final class CompatibilityHarness {
         committed = true
       })
   }
-  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-  while harness.pastedText.isEmpty, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(1))
-  }
-  #expect(harness.pastedText == ["สวัสดี"])
+  #expect(await eventually { harness.pastedText == ["สวัสดี"] })
   #expect(committed)
   #expect(controller.hasSelectionUndo)
   #expect(harness.keyboardID == KeyboardLayout.thai.rawValue)
@@ -868,11 +856,7 @@ final class CompatibilityHarness {
   harness.fallbackSelection = "l;ylfu"
   let controller = harness.controller()
   let work = Task { await controller.performSelectionFallback(.layout, settings: .init()) }
-  let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-  while harness.pastedText.isEmpty, ContinuousClock.now < deadline {
-    try? await Task.sleep(for: .milliseconds(5))
-  }
-  #expect(!harness.pastedText.isEmpty)
+  #expect(await eventually { !harness.pastedText.isEmpty })
   _ = harness.pasteboard.writeString("clipboard changed")
   #expect(await work.value == .replaced)
   #expect(harness.pasteboard.copiedString() == "clipboard changed")

@@ -51,7 +51,7 @@ private func captureFixture() throws -> CGImage {
   for value in [first, second, last, "previous"] {
     #expect(!log.contains(value))
   }
-  try await waitForQuickInput(timeout: .seconds(5)) { capture.status == nil }
+  try await waitForQuickInput { capture.status == nil }
   #expect(events.count == 3)
 }
 
@@ -156,9 +156,7 @@ private actor HeldRecognition {
   capture.canCopy = { true }
   let abandoned = CommandTrace(.captureText, record: record)
   capture.read(first, since: original, trace: abandoned)
-  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-  while !(await held.started), .now < deadline { await Task.yield() }
-  try #require(await held.started)
+  try #require(await eventually { await held.started })
   capture.cancel()
   #expect(board.changeCount == original)
   #expect(capture.status == nil)

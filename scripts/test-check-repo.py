@@ -201,6 +201,14 @@ class RepositoryTests(unittest.TestCase):
             ".github/workflows/other.yaml", WORKFLOW.replace("on: pull_request", "on: pull_request_target"),
             "other.yaml", "use pull_request")
 
+    def test_refuses_a_second_suite_in_the_job_of_the_change(self):
+        suite = "      - run: sh scripts/test.sh\n"
+        again = "      - if: failure()\n        run: |\n          cd base\n          sh scripts/test.sh\n"
+        self.assert_refused(".github/workflows/ci.yml", WORKFLOW + suite + again, "ci.yml:16", "job of its own")
+        job = "  base:\n    needs: checks\n    if: failure()\n    steps:\n"
+        self.write(".github/workflows/ci.yml", WORKFLOW + suite + job + suite)
+        self.assertEqual(list(errors(self.root)), [])
+
     def test_refuses_unchecked_downloads(self):
         check = DOWNLOAD.splitlines(keepends=True)[2]
         for content in (

@@ -51,7 +51,7 @@ let modelPreferenceKeys =
 
   private func root() throws -> SettingsAX {
     // AppKit can temporarily withdraw the parent from AX while attaching a sheet.
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    let deadline = ContinuousClock.now.advanced(by: patience)
     var match = SettingsAX.application.windows.first { $0.id == identifier }
     while match == nil, window.isVisible, ContinuousClock.now < deadline {
       settle(0.02)
@@ -61,7 +61,7 @@ let modelPreferenceKeys =
   }
 
   func waitForControl(_ id: String) throws -> SettingsAX {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    let deadline = ContinuousClock.now.advanced(by: patience)
     var control = try root().find(id)
     while control == nil, ContinuousClock.now < deadline {
       settle(0.02)

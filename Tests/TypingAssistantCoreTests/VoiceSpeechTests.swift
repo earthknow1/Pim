@@ -68,10 +68,7 @@ import Testing
   speech.start { events.append($0) }
   speech.append([Float](repeating: 0.1, count: 12_000))
   speech.finish()
-  let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-  while events.count < 2 && ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(10))
-  }
+  _ = await eventually { events.count >= 2 }
   #expect(events == [.ready, .final("ส่ง PDF ก่อน 10:30 น.")])
 }
 

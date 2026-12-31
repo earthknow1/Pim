@@ -211,34 +211,15 @@ import Testing
   }
 }
 
-@MainActor private func recoveryControl(_ id: String) async throws -> SettingsAX {
-  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-  while ContinuousClock.now < deadline {
-    if let window = SettingsAX.application.windows.first(where: { $0.id == "ai.result.window" }),
-      let control = window.find(id)
-    {
-      return control
-    }
-    try await Task.sleep(for: .milliseconds(20))
+@MainActor private func recoveryControl(
+  _ id: String, in window: String = "ai.result.window"
+) async throws -> SettingsAX {
+  var control: SettingsAX?
+  _ = await eventually {
+    control = SettingsAX.application.windows.first { $0.id == window }?.find(id)
+    return control != nil
   }
-  return try #require(
-    SettingsAX.application.windows.first { $0.id == "ai.result.window" }?.find(id),
-    "Missing result control \(id)")
-}
-
-@MainActor private func quickRecoveryControl(_ id: String) async throws -> SettingsAX {
-  let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-  while ContinuousClock.now < deadline {
-    if let window = SettingsAX.application.windows.first(where: { $0.id == "ai.quick.window" }),
-      let control = window.find(id)
-    {
-      return control
-    }
-    try await Task.sleep(for: .milliseconds(20))
-  }
-  return try #require(
-    SettingsAX.application.windows.first { $0.id == "ai.quick.window" }?.find(id),
-    "Missing Quick Actions control \(id)")
+  return try #require(control, "Missing control \(id) in \(window)")
 }
 
 @MainActor private func pressResultControl(_ id: String) async throws {
@@ -248,7 +229,7 @@ import Testing
 }
 
 @MainActor private func closeQuickDraft(_ fixture: RecoveryFixture) async throws {
-  let control = try await quickRecoveryControl("ai.quick.close")
+  let control = try await recoveryControl("ai.quick.close", in: "ai.quick.window")
   #expect(control.pressInEventLoop() == .success, "AXPress ai.quick.close")
   try await waitForQuickInput { !fixture.quick.isVisible }
 }
@@ -470,8 +451,9 @@ func failureLooksAndRecoversTheSameInBothPanels(action: ShortcutAction) async th
     fixture.quick.handle(.confirm)
     try await waitForQuickInput { fixture.quickModel.phase == .failed }
     let input = try await [
-      quickRecoveryControl("ai.quick.error").name, quickRecoveryControl("ai.quick.retry").name,
-      quickRecoveryControl("ai.quick.edit").name,
+      recoveryControl("ai.quick.error", in: "ai.quick.window").name,
+      recoveryControl("ai.quick.retry", in: "ai.quick.window").name,
+      recoveryControl("ai.quick.edit", in: "ai.quick.window").name,
     ]
     #expect(input == Array(selection.prefix(3)))
     if status == .translationMismatch, let dir = renderDirectory {

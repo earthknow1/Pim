@@ -22,6 +22,8 @@ Report skipped checks separately from passes.
 | Keep the settings of a test out of `~/Library/Preferences`. | `TestSettings.suite`, required by `sh scripts/check-ui.sh`. `scripts/run-swift-tests.sh` fails when a run leaves a file there. |
 | Decide in one place which keyboard goes on after a fix. Thai text in front keeps Thai. | `KeyboardLayout.afterFix(behind:)`. `sh scripts/check-ui.sh` refuses `.opposite` in the files that write. |
 | Look at the answer of each wait in a test, or it passes without its event. | `PretendDesk.wait` returns a result that must be used, and CI refuses compiler warnings. |
+| Never give a wait in a test a time limit of its own, and never act while the session still has a job. | `eventually` has the one limit and `PretendDesk.wait` also waits for the job. `sh scripts/check-ui.sh` refuses a loop with its own clock. |
+| Run the suite of another commit in a job of its own, so that the answer to the change comes first and alone. | `python3 scripts/check-repo.py` refuses a second `scripts/test.sh` in one job of a workflow. |
 | Give a second trial build of one commit its number with `PIM_TRIAL`, never with an empty commit. | `scripts/build-number.sh`. `python3 scripts/check-repo.py --commits` refuses a commit that changes no file. |
 
 ## Project memory

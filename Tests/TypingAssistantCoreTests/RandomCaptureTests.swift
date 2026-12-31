@@ -420,9 +420,9 @@ private actor Waiting<Value: Sendable> {
     await windows.open()
     await pictures.open()
     await texts.open()
-    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-    while desk.capture.isActive || desk.copy.isReading, ContinuousClock.now < deadline {
+    _ = await eventually {
       await settle()
+      return !desk.capture.isActive && !desk.copy.isReading
     }
     try check()
     guard !desk.capture.isActive, !desk.copy.isReading, ends == starts else {

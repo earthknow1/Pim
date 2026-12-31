@@ -231,7 +231,7 @@ import Testing
       !app.windows.contains { $0.isVisible && $0.accessibilityIdentifier() == "ai.quick.window" })
     #expect(NSPasteboard.general.changeCount == general)
   }
-  try await waitForQuickInput(timeout: .seconds(5)) { button.title.isEmpty }
+  try await waitForQuickInput { button.title.isEmpty }
   #expect(button.imagePosition == .imageOnly && button.accessibilityLabel() == "Pim")
 }
 
@@ -397,15 +397,11 @@ import Testing
 
 // WindowServer can briefly report the crosshair before the first cursor update settles.
 @MainActor private func waitForCaptureCrosshair(_ matches: () -> Bool) async throws {
-  let deadline = ContinuousClock.now.advanced(by: .milliseconds(500))
-  var previous = matches()
-  var stable = false
-  repeat {
+  let stable = try await eventually {
+    guard matches() else { return false }
     try await Task.sleep(for: .milliseconds(10))
-    let current = matches()
-    stable = previous && current
-    previous = current
-  } while !stable && ContinuousClock.now < deadline
+    return matches()
+  }
   try #require(stable, "Expected the system crosshair in two consecutive samples")
 }
 

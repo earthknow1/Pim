@@ -120,7 +120,17 @@ def workflow_errors(name, text):
     if not re.search(r"^permissions:", text, re.M):
         yield f"{name}: add 'permissions: contents: read' at the top, or the token can write"
     lines = text.splitlines()
+    suites = 0
     for number, line in enumerate(lines, 1):
+        if re.match(r"  [\w-]+:\s*$", line):
+            suites = 0
+        suites += len(re.findall(r"\bscripts/test\.sh\b", line))
+        if suites > 1:
+            suites = 0
+            yield (
+                f"{name}:{number}: run the suite of the base commit in a job of its own with 'needs:'; here"
+                " the answer to the change waits for it, and the log ends with the results of the base"
+            )
         if re.search(r"\bpermissions:\s*[\"']?write-all\b", line):
             yield f"{name}:{number}: write-all gives every right; name the one right that a step needs"
         if not (match := USES.match(line)) or match[1].startswith("./"):
