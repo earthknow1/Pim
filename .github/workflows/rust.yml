@@ -14,6 +14,8 @@ jobs:
   checks:
     timeout-minutes: 45
     runs-on: macos-26
+    outputs:
+      suite_failed: ${{ steps.swift_tests.outcome == 'failure' && steps.swift_ran.outputs.any }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -38,21 +40,17 @@ jobs:
           TA_SWIFT_TEST_RESULTS: ${{ runner.temp }}/pim-ci
           TA_UI_RULES_CHECKED: '1'
         run: sh scripts/test.sh
+      # A compile error leaves no results, and then the base suite has nothing to say.
+      - name: Note whether any Swift test ran
+        id: swift_ran
+        if: ${{ !cancelled() }}
+        run: test ! -s "$RUNNER_TEMP/pim-ci/swift.jsonl" || echo any=true >> "$GITHUB_OUTPUT"
       - name: Verify diagnostics cases completed in standard CI
         env:
           SWIFT_TEST_RESULTS: ${{ runner.temp }}/pim-ci
         run: |
           python3 scripts/check-diagnostics.py --swift-results \
             "$SWIFT_TEST_RESULTS/swift.jsonl" "$SWIFT_TEST_RESULTS/settings.jsonl"
-      - name: Compare the unmodified base suite if integration fails
-        if: ${{ !cancelled() && steps.swift_tests.outcome == 'failure' && github.event_name == 'pull_request' }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          git worktree add --detach "$RUNNER_TEMP/typing-assistant-base" "$BASE_SHA"
-          cd "$RUNNER_TEMP/typing-assistant-base"
-          sh scripts/test.sh
       - name: Native picker, panel and scroll interactions
         run: |
           picker_report=$(mktemp -d "$RUNNER_TEMP/pim-picker.XXXXXX")/report.jsonl
@@ -113,3 +111,27 @@ jobs:
           python3 scripts/check-diagnostics.py --require-swift-test \
             "$ocr_report" \
             "Tests/TypingAssistantCoreTests/OCRRecoveryTests.swift#ocrRecoveryRunsTheRealWorkerAfterPrimaryFailure"
+  # In a job of its own, so that the answer of the change does not wait for it and its log does not
+  # end with the results of another commit.
+  base:
+    name: The same suite without this change
+    needs: checks
+    if: ${{ failure() && github.event_name == 'pull_request' && needs.checks.outputs.suite_failed == 'true' }}
+    timeout-minutes: 45
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - run: PIM_ISOLATED_MAC=1 sh scripts/prepare-test-display.sh
+      - name: Swift suite of the base commit
+        env:
+          PIM_ISOLATED_MAC: '1'
+          TA_REQUIRE_MODELS: '1'
+          TA_UI_RULES_CHECKED: '1'
+        run: sh scripts/test.sh
