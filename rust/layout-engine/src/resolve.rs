@@ -757,6 +757,29 @@ pub fn resolve(
             }
         }
     }
+    if auto && closed {
+        // Two languages in one finished word: change the stretch that the letters on both sides of
+        // it disagree with, when nothing above has claimed it.
+        let mut i = 0;
+        while i < n {
+            let l = layouts[i];
+            let a = i;
+            while i < n && !use_it[i] && !held[i] && layouts[i] == l && score[i] > 3. {
+                i += 1
+            }
+            if a == i {
+                i += 1;
+                continue;
+            }
+            let whole = a == 0 && i == n;
+            let lone = a > 0 && score[a - 1] >= 0. || i < n && score[i] >= 0.;
+            let odds: f64 = score[a..i].iter().map(|s| (-s).exp()).sum();
+            if i - a >= 2 && !whole && !lone && odds <= 0.01 {
+                use_it[a..i].fill(true);
+                cert[a..i].fill(f32v(0.99));
+            }
+        }
+    }
     let mut out = vec![];
     let mut i = 0;
     while i < n {

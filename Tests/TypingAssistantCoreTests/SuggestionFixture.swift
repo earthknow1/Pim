@@ -462,6 +462,24 @@ enum ObservedEditor {
     _ = monitor.handle(.keyDown, event(key, flags), now: now)
   }
 
+  /// Return comes on the thread of the event tap, as on a Mac. What stands in the field when the tap
+  /// lets the key go is what a chat would send.
+  func pressReturn(_ flags: CGEventFlags = []) async -> (sent: String, waited: Duration) {
+    now += .milliseconds(200)
+    let (monitor, state, now) = (monitor, field.state, now)
+    return await withCheckedContinuation { reply in
+      Thread.detachNewThread {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true)!
+        event.flags = flags
+        event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+        let start = ContinuousClock.now
+        let passes = monitor.handle(.keyDown, event, now: now) != nil
+        let waited = start.duration(to: .now)
+        reply.resume(returning: (passes ? state.withLock { $0.text } : "Return is lost", waited))
+      }
+    }
+  }
+
   /// A Mac hands no keys to a tap while Secure Input is on, but the letters still reach the field.
   func type(_ text: String, _ layout: KeyboardLayout? = nil) {
     if let layout, layout != self.layout {

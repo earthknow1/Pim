@@ -35,6 +35,7 @@ While Pim is running, ⇧⌫ no longer deletes a character.
 
 New installations start with **Suggest** for keyboard layout mistakes.
 In **Settings → General**, choose **Auto** to correct confident layout mistakes as you type and switch keyboards without waiting for Space.
+If you press Return right after a word on the wrong keyboard, Pim corrects it before the message goes, when it is sure and has had time to check. ⇧⌫ cannot undo that correction.
 Choose **Suggest** to return to previews as you type.
 Click **Right** to apply the corrections visible in the preview or **Wrong** to skip the latest one.
 Press ⇧⌫ to apply all underlined changes together.

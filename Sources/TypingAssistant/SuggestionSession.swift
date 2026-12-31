@@ -204,6 +204,8 @@ enum SuggestionOutcome: String {
       edit: Edit, layout: KeyboardLayout?, ticket: InputMonitor.EditTicket,
       until: ContinuousClock.Instant, spellingUndo: SpellingEdit?
     )?
+  /// What Auto writes if Return comes now.
+  private var ready: (edit: SentenceEdit, ticket: InputMonitor.ReturnTicket)?
   private var writing = false
   private var latest: Latest?
   private var shown: Shown?
@@ -243,6 +245,10 @@ enum SuggestionOutcome: String {
 
   func start() {
     input.onSentenceCommand = { [weak self] id in self?.take(id) }
+    input.onReturn = { [weak self] id, done in
+      guard let self else { return done() }
+      fixBeforeReturn(id, done: done)
+    }
     input.onKeyNews = { [weak self] in self?.heard($0) }
     let changed = kTISNotifySelectedKeyboardInputSourceChanged as String
     let enabled = kTISNotifyEnabledKeyboardInputSourcesChanged as String
@@ -294,6 +300,7 @@ enum SuggestionOutcome: String {
     }
     input.onKeyNews = { _ in }
     input.onSentenceCommand = { _ in }
+    input.onReturn = { _, done in done() }
     forgetText()
     check.stop()
     // The session stays until the engine has forgotten the text, and then both go.
@@ -399,6 +406,7 @@ enum SuggestionOutcome: String {
   }
 
   private func forgetLayout() {
+    forgetReady()
     hide()
     latest = nil
     returnsAt = nil
@@ -571,7 +579,46 @@ enum SuggestionOutcome: String {
           paragraph: paragraph, field: field, revision: revision, question: $0.0, answer: $0.1)
       }
       await session.showNext()
+      await session.prepareForReturn()
       await session.showSpelling()
+    }
+  }
+
+  // MARK: Return
+
+  /// Auto found nothing to change yet. Would it, if Return ended the word here?
+  private func prepareForReturn() async {
+    forgetReady()
+    guard let latest, latest.question.mode == .auto, writable, latest.paragraph.after.isEmpty,
+      let engine, let answer = await engine.answerAtReturn(latest.question),
+      isCurrent(latest.revision),
+      let edit = SentenceEdit(
+        latest.question, answer, paragraph: latest.paragraph, field: latest.field, epoch: epoch,
+        revision: latest.revision, exceptions: record.exceptions)
+    else { return }
+    let ticket = InputMonitor.ReturnTicket(revision: edit.revision)
+    ready = (edit, ticket)
+    input.returnTicket.withLock { $0 = ticket }
+  }
+
+  private func forgetReady() {
+    ready = nil
+    input.returnTicket.withLock { $0 = nil }
+  }
+
+  private func fixBeforeReturn(_ id: UUID, done: @escaping @Sendable () -> Void) {
+    guard let ready, ready.ticket.id == id else { return done() }
+    forgetReady()
+    // Browsers can accept a key before they report it, so a fix right behind one could go wrong.
+    if parts.coverage(app.pid, record.webEditors) == .webOnly,
+      let last = input.keyHistory.withLock({ $0?.lastKeystroke }),
+      parts.now() < last.advanced(by: .milliseconds(150))
+    {
+      return done()
+    }
+    busy { session in
+      await session.apply(ready.edit, via: .auto)
+      done()
     }
   }
 

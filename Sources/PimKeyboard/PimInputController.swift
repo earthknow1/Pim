@@ -84,6 +84,9 @@ import TypingAssistantCore
     case .undo: return session.undo()
     case .toggleLanguage:
       if !event.isARepeat { switchTo(session.layout.opposite) }
+    case .enter:
+      session.finishAtReturn()
+      return false
     case .pass:
       session.finish()
       return false

@@ -4,6 +4,8 @@ type Range = (usize, usize);
 /// A longer field or token is not analyzed, the answer is then empty.
 pub const LONGEST_FIELD: usize = 65536;
 const LONGEST_TOKEN: usize = 4096;
+/// Auto leaves a shorter run of keys alone when Return ends it.
+const SHORTEST_AT_RETURN: usize = 4;
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Context {
     app: Option<String>,
@@ -266,6 +268,7 @@ impl Memory {
         }
     }
 }
+#[derive(Clone)]
 struct Request {
     t: Vec<u16>,
     layouts: Vec<u8>,
@@ -486,6 +489,57 @@ impl Engine {
     }
     pub fn analyze(&mut self, question: &Question) -> Answer {
         self.analyze_units(question, units(question.text))
+    }
+    /// What Auto would change if Return ended the last word now. The question itself leaves no trace
+    /// in the memory, so a host can ask it after every key and use the answer or not.
+    pub fn at_return(&mut self, question: &Question) -> Answer {
+        let mut t = units(question.text);
+        let n = t.len();
+        let run = t.iter().rev().take_while(|&&c| !ws(c)).count();
+        // A message that is sent cannot be taken back, and a short word says too little.
+        if question.mode != Mode::Auto
+            || question.caret.is_some_and(|caret| caret < n)
+            || run < SHORTEST_AT_RETURN
+            || n >= LONGEST_FIELD
+            || run >= LONGEST_TOKEN
+        {
+            return Answer {
+                corrections: Vec::new(),
+                next: None,
+                sentence: 0..n,
+                active: None,
+            };
+        }
+        t.push(32);
+        let layouts = question
+            .layouts
+            .map(|l| [l, &[Some(question.source)]].concat());
+        let closed = Question {
+            layouts: layouts.as_deref(),
+            caret: None,
+            ..*question
+        };
+        let (tick, accepted) = (self.mem.tick, self.mem.accepted);
+        let s = &mut self.state;
+        let (last, pending, recent) = (s.last.clone(), s.pending.clone(), s.recent.clone());
+        let (previous, carry) = (s.previous.take(), std::mem::take(&mut s.carry));
+        let mut answer = self.analyze_units(&closed, t);
+        // Nobody typed the space, so no range may reach it.
+        answer.sentence = answer.sentence.start.min(n)..answer.sentence.end.min(n);
+        for c in &mut answer.corrections {
+            c.home.end = c.home.end.min(n);
+        }
+        (self.mem.tick, self.mem.accepted) = (tick, accepted);
+        // The caches hold answers for whole keys, so they may keep what they learned here.
+        self.state = State {
+            previous,
+            last,
+            pending,
+            recent,
+            carry,
+            ..std::mem::take(&mut self.state)
+        };
+        answer
     }
     /// `t` stands for the text of the question and may hold unpaired surrogates.
     fn analyze_units(&mut self, question: &Question, t: Vec<u16>) -> Answer {

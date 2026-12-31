@@ -56,5 +56,7 @@ void ta_layout_engine_reset(const TALayoutEngine *engine);
 // an unknown mode or layout.
 // Everything the answer points to belongs to it. Read only, and free it once.
 TALayoutAnswer *ta_layout_engine_analyze(const TALayoutEngine *engine, TALayoutQuestion question);
+// What Auto would change if Return ended the last word now. Later answers do not depend on it.
+TALayoutAnswer *ta_layout_engine_at_return(const TALayoutEngine *engine, TALayoutQuestion question);
 void ta_layout_answer_free(TALayoutAnswer *answer);
 #endif

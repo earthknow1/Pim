@@ -488,6 +488,32 @@ private let below = "\nexample below"
     }
   }
 
+  /// "meet" on the Thai keyboard, which Auto leaves alone while the word can still go on.
+  @Test(arguments: ["return", "arrow", "too soon", "suggest", "kept"])
+  func returnEndsTheLastWordInAuto(_ what: String) async throws {
+    let field = Field(after: below)
+    let typist = try Typist(
+      field, engine: engine(), layout: .thai, what == "suggest" ? Typist.suggest : Typist.auto)
+    await typist.pressSlowly("mee")
+    typist.press("t")
+    if what != "too soon" { await typist.settle() }
+    #expect(field.string == "ทำำะ" + below)
+    if what == "kept" {
+      typist.session.correct()
+      typist.session.correct()
+      await typist.settle()
+    }
+    if what == "arrow" { typist.session.finish() } else { typist.session.finishAtReturn() }
+    #expect(field.string == (what == "return" ? "meet" : "ทำำะ") + below)
+    #expect(field.mark == nil && field.caret == NSRange(location: 4, length: 0))
+    #expect(field.replacements.isEmpty)
+    // Nothing of the old line comes back in the next one.
+    let text = field.string
+    typist.session.finishAtReturn()
+    await typist.settle()
+    #expect(field.string == text)
+  }
+
   @Test func suggestWaitsForShiftDelete() async throws {
     let field = Field(after: below)
     let typist = try Typist(field, engine: engine(), Typist.suggest)

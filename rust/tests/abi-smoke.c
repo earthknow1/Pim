@@ -60,6 +60,16 @@ static void check_layout_engine(const char *path) {
     assert(answer->active_location == 0 && answer->active_length == 9);
     ta_layout_answer_free(answer);
 
+    // Return ends the word that Auto still waits for.
+    ta_layout_engine_reset(engine);
+    uint8_t thai[4] = {2, 2, 2, 2};
+    TALayoutQuestion last = {.text = view("ทำำะ"), .layouts = {thai, 4}, .has_layouts = 1,
+        .mode = 1, .source_layout = 2};
+    answer = ta_layout_engine_at_return(engine, last);
+    assert(answer && answer->count == 1 && says(answer->corrections[0].replacement, "meet"));
+    ta_layout_answer_free(answer);
+    assert(ta_layout_engine_at_return(NULL, last) == NULL);
+
     const uint8_t invalid[] = {'l', 0xff};
     TALayoutQuestion wrong = question;
     wrong.text = (TAView){invalid, 2};

@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/InputMonitor.swift",
+  "boundary": "Starts when Return or keypad Enter reaches the event tap with a prepared Auto correction for exactly this text. Ends when the same key goes on, after a verified write or after 250 ms.",
+  "noLogReason": "Logging each Return would reveal when someone sends a message. A Return without a prepared correction takes the old path, and an uncertain write still warns the user.",
+  "metadata": [],
+  "privacy": "Keep the key, its time, the last word, its correction and the app out of diagnostics and exported logs. The prepared correction stays in memory until the next key.",
+  "test": "Tests/TypingAssistantCoreTests/LiveCorrectionTests.swift#autoFixesTheLastWordBeforeReturnSendsIt",
+  "verification": "With Auto on, type meet on the Thai keyboard in a synthetic field and press Return. The field holds meet before the key arrives. Repeat with a write that is refused or never ends, and Return still arrives within the limit."
+}

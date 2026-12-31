@@ -85,7 +85,7 @@ The list follows the active sentence and clears when you leave the field, pause 
 Pim never sends the spelling list to a model, adds it to layout correction history or writes the suggestions or clicks to disk.
 
 **Auto** and **Suggest** use this local engine in supported fields, including when Auto is enabled for just one app.
-Auto can change text and switch keyboards while you type.
+Auto can change text and switch keyboards while you type, and it can correct the last word when you press Return.
 Suggest waits for you to click the button on the suggestion or use the layout shortcut.
 Pim checks the surrounding paragraph before and after one range replacement, without pasting or posting keys.
 For Auto and a clicked suggestion, Pim keeps the original and corrected text in memory for Undo until further typing, interruption or 60 seconds.

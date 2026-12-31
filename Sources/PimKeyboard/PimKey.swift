@@ -4,7 +4,7 @@ import TypingAssistantCore
 
 enum PimKey: Equatable {
   case type(String)
-  case backspace, space, correct, undo, toggleLanguage, pass
+  case backspace, space, enter, correct, undo, toggleLanguage, pass
 
   init(
     code: UInt16, flags: NSEvent.ModifierFlags, layout: KeyboardLayout, table: KeyTable?,
@@ -30,6 +30,9 @@ enum PimKey: Equatable {
     switch (Int(code), modifiers) {
     case (kVK_Delete, []): self = .backspace
     case (kVK_Space, []): self = .space
+    case (kVK_Return, []), (kVK_Return, .shift), (kVK_ANSI_KeypadEnter, []),
+      (kVK_ANSI_KeypadEnter, .shift):
+      self = .enter
     default:
       guard modifiers.isSubset(of: .shift), !flags.contains(.numericPad),
         let value = table?.unit(
