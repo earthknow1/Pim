@@ -590,7 +590,7 @@ enum SuggestionOutcome: String {
     let edit = latest.flatMap { latest in
       SentenceEdit(
         latest.question, latest.answer, paragraph: latest.paragraph,
-        field: latest.field, epoch: epoch, revision: latest.revision,
+        field: latest.field, epoch: self.epoch, revision: latest.revision,
         exceptions: record.exceptions)
     }
     latest?.ranges = edit?.ranges ?? []
