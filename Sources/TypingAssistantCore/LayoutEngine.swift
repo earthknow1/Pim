@@ -99,6 +99,19 @@ public actor LayoutEngine {
   /// Nil when the question contradicts itself, for example with `layouts` of another length, when
   /// the text is over 4 MiB, or when the engine failed. The next question works again.
   public func analyze(_ question: LayoutQuestion, wholeWords: Bool = false) -> LayoutAnswer? {
+    ask(question, wholeWords: wholeWords, ta_layout_engine_analyze)
+  }
+
+  /// What Auto would change if Return ended the last word now. Ask it as often as you like: it
+  /// leaves no trace in the engine's memory.
+  public func answerAtReturn(_ question: LayoutQuestion) -> LayoutAnswer? {
+    ask(question, wholeWords: false, ta_layout_engine_at_return)
+  }
+
+  private func ask(
+    _ question: LayoutQuestion, wholeWords: Bool,
+    _ call: (OpaquePointer?, TALayoutQuestion) -> UnsafeMutablePointer<TALayoutAnswer>?
+  ) -> LayoutAnswer? {
     let layouts = question.layouts?.map { UInt8($0?.rustID ?? 0) }
     guard question.caret ?? 0 >= 0 else { return nil }
     knowsText = true
@@ -106,7 +119,7 @@ public actor LayoutEngine {
       RustText.withView(question.app) { app in
         RustText.withView(question.field) { field in
           (layouts ?? []).withUnsafeBufferPointer { units in
-            ta_layout_engine_analyze(
+            call(
               handle.pointer,
               TALayoutQuestion(
                 text: text, layouts: TAView(data: units.baseAddress, length: units.count),

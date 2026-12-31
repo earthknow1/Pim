@@ -67,6 +67,8 @@ struct KeyboardMark {
   private var history: [Edit] = []
 
   private var isJustCorrected = false
+  /// What Auto writes if Return ends the word at this revision.
+  private var atReturn: (typingRevision: Int, parts: [WordPart], layout: KeyboardLayout)?
 
   private var epoch = 0
   private var typingRevision = 0
@@ -186,8 +188,22 @@ struct KeyboardMark {
     return true
   }
 
+  /// Return ends the last word, and in a chat it also sends it. No answer is waited for.
+  func finishAtReturn() {
+    forgetLostMark()
+    if let atReturn, atReturn.typingRevision == typingRevision, let word, !word.isAnswered {
+      self.word?.convert(atReturn.parts, upTo: word.keys.count)
+      if self.word?.isFlipped == true { layout = atReturn.layout }
+    }
+    commitAndClear()
+  }
+
   func finish() {
     forgetLostMark()
+    commitAndClear()
+  }
+
+  private func commitAndClear() {
     if let word { client?.insert(word.text, replacing: nil) }
     clear()
   }
@@ -524,6 +540,7 @@ struct KeyboardMark {
         let answer = await engine.analyze(question.asked)
         guard epoch == session.epoch else { return }
         await session.receive(answer, to: question)
+        await session.prepareForReturn(question)
       }
       await session.review(typingRevision)
     }
@@ -569,18 +586,15 @@ struct KeyboardMark {
       keys: keys.count, isTyping: isTyping)
   }
 
-  private func receive(_ answer: LayoutAnswer?, to question: Question) async {
-    guard question.committedRevision == committedRevision,
-      question.word == nil || question.word == word?.id
-    else { return }
+  private func edits(
+    _ answer: LayoutAnswer?, to question: Question
+  ) -> (found: [Edit], destination: KeyboardLayout?) {
     let edit = answer.flatMap {
       SentenceEdit(
         question.asked, $0, paragraph: .init(before: question.asked.text, after: "", start: 0),
         field: field, epoch: epoch, revision: question.typingRevision,
         exceptions: options.exceptions)
     }
-    let active = question.asked.activeLayout
-    let isAuto = question.asked.mode == .auto
     var found: [Edit] = []
     if let edit {
       for (range, word) in zip(edit.ranges, edit.words) {
@@ -594,6 +608,38 @@ struct KeyboardMark {
       }
     }
     found.removeAll { !beginsHere($0.range, in: $0.previous) }
+    return (found, edit?.destination)
+  }
+
+  private func parts(of edits: [Edit]) -> [WordPart] {
+    edits.map { (start: $0.range.location - run.count, text: $0.replacement) }
+  }
+
+  /// Auto leaves a word alone that can still go on. Would it, if Return ended the word here?
+  private func prepareForReturn(_ question: Question) async {
+    func isCurrent() -> Bool {
+      question.typingRevision == typingRevision && question.committedRevision == committedRevision
+        && question.word == word?.id
+    }
+    guard question.asked.mode == .auto, question.isTyping, isCurrent(), let engine, let word,
+      !word.isConverted, !word.isAnswered
+    else { return }
+    let epoch = epoch
+    let answer = await engine.answerAtReturn(question.asked)
+    guard epoch == self.epoch, isCurrent() else { return }
+    let (found, destination) = edits(answer, to: question)
+    // What stands before the word is committed, and there is no time to change that too.
+    guard !found.isEmpty, found.allSatisfy({ isInWord($0.range) }) else { return }
+    atReturn = (typingRevision, parts(of: found), destination ?? layout)
+  }
+
+  private func receive(_ answer: LayoutAnswer?, to question: Question) async {
+    guard question.committedRevision == committedRevision,
+      question.word == nil || question.word == word?.id
+    else { return }
+    var (found, destination) = edits(answer, to: question)
+    let active = question.asked.activeLayout
+    let isAuto = question.asked.mode == .auto
     let inWord = found.filter { isInWord($0.range) }
     found.removeAll { NSMaxRange($0.range) > run.count || keepsLayout($0) }
     guard isAuto else {
@@ -602,9 +648,8 @@ struct KeyboardMark {
       layoutOffers = Self.offers(found, keeping: layoutOffers)
       return
     }
-    if !inWord.isEmpty, edit?.destination != active {
-      let parts = inWord.map { (start: $0.range.location - run.count, text: $0.replacement) }
-      await convertWord(parts, for: question)
+    if !inWord.isEmpty, destination != active {
+      await convertWord(parts(of: inWord), for: question)
       guard question.committedRevision == committedRevision else { return }
     }
     guard question.isTyping else { return }
@@ -616,7 +661,7 @@ struct KeyboardMark {
   }
 
   /// Browsers show marked text some milliseconds late, so the word may have to be read again.
-  private func convertWord(_ parts: [(start: Int, text: [UInt16])], for question: Question) async {
+  private func convertWord(_ parts: [WordPart], for question: Question) async {
     for _ in 0..<Self.retries where !canChangeWord {
       guard question.typingRevision == typingRevision else { return }
       await pause(.milliseconds(40))
@@ -754,6 +799,7 @@ struct KeyboardMark {
     retrying?.cancel()
     client?.sentMark = nil
     word = nil
+    atReturn = nil
     restart(at: nil)
     publish()
     guard engineKnowsText else { return }
@@ -773,6 +819,9 @@ private struct Unit {
 
   var isSpace: Bool { Script.isSpace(code) }
 }
+
+/// New letters for the keys of a word from `start` on.
+private typealias WordPart = (start: Int, text: [UInt16])
 
 @MainActor private struct Word {
   struct Key {
@@ -829,7 +878,7 @@ private struct Unit {
     checkLink()
   }
 
-  mutating func convert(_ parts: [(start: Int, text: [UInt16])], upTo count: Int) {
+  mutating func convert(_ parts: [WordPart], upTo count: Int) {
     for index in keys.indices { keys[index].new = index < count ? nil : keys[index].other }
     for part in parts {
       for (index, unit) in zip(part.start..., part.text) { keys[index].new = unit }

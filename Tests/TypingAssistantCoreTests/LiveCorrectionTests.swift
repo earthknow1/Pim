@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import TypingAssistant
@@ -592,6 +592,77 @@ import Testing
     #expect(await desk.wait { desk.layout == .thai })
     #expect(field.state.withLock { $0.text == "เรา สวัสดี" && $0.writes.count == 1 })
     #expect(desk.warnings == 0)
+  }
+
+  // MARK: Return
+
+  /// "meet" on the Thai keyboard, which Auto leaves alone while the word can still go on.
+  private func deskWithAnOpenWord(web: Bool = false) async -> PretendDesk {
+    let desk = PretendDesk()
+    desk.handlesLinks = web
+    desk.field.edit { $0.isWeb = web }
+    desk.record.setWebEditors(web)
+    Preferences.setAutoMode(true, defaults: desk.defaults)
+    desk.labs.update()
+    #expect(await desk.wait { desk.labs.session?.ownsAuto == true })
+    desk.type("ทำำะ", .thai)
+    #expect(await desk.wait { desk.monitor.returnTicket.withLock { $0 != nil } })
+    #expect(desk.field.state.withLock { $0.text == "ทำำะ" && $0.writes.isEmpty })
+    return desk
+  }
+
+  @Test(arguments: [false, true]) func autoFixesTheLastWordBeforeReturnSendsIt(web: Bool) async {
+    let desk = await deskWithAnOpenWord(web: web)
+    defer { desk.clear() }
+    #expect(await desk.pressReturn().sent == "meet")
+    #expect(desk.field.state.withLock { $0.writes.count } == 1)
+    #expect(desk.record.recent.first?.word == .init(typed: "ทำำะ", replacement: "meet"))
+    // The next Return has nothing to wait for.
+    #expect(desk.monitor.returnTicket.withLock { $0 == nil })
+    #expect(await desk.wait { desk.letters == 0 })
+  }
+
+  /// A key after the check, a shortcut with Return, or a word that is right.
+  @Test(arguments: ["key", "command", "right"])
+  func returnWithoutAFixPassesAtOnce(_ what: String) async {
+    let desk = await deskWithAnOpenWord()
+    defer { desk.clear() }
+    var asked = false
+    desk.monitor.onReturn = { _, done in
+      asked = true
+      done()
+    }
+    var flags: CGEventFlags = []
+    switch what {
+    case "key":
+      // The tap has the key, and main has not looked at the text again.
+      desk.press(0)
+      desk.field.type("ฟ".utf16.first!)
+    case "command": flags = .maskCommand
+    default:
+      desk.type(" สวัสดี")
+      #expect(await desk.wait { desk.monitor.returnTicket.withLock { $0 == nil } })
+    }
+    let text = desk.field.state.withLock { $0.text }
+    #expect(await desk.pressReturn(flags).sent == text)
+    await desk.settle()
+    #expect(!asked && desk.field.state.withLock { $0.text == text })
+  }
+
+  /// The person pressed Return, so it goes on whatever happens to the fix.
+  @Test(arguments: ["refused", "stuck"]) func returnNeverWaitsForLong(_ trouble: String) async {
+    let desk = await deskWithAnOpenWord()
+    defer { desk.clear() }
+    if trouble == "refused" {
+      desk.field.edit { $0.refuses = true }
+    } else {
+      desk.monitor.onReturn = { _, _ in }
+    }
+    let (sent, waited) = await desk.pressReturn()
+    #expect(sent == "ทำำะ")
+    #expect(waited < .milliseconds(750), "macOS turns off a tap that takes a second")
+    await desk.settle()
+    #expect(desk.record.recent.isEmpty)
   }
 
   @Test(arguments: [false, true])

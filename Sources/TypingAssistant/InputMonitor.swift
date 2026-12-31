@@ -400,6 +400,16 @@ extension ShortcutAction {
   }
   nonisolated let editTicket = OSAllocatedUnfairLock<EditTicket?>(initialState: nil)
   var onSentenceCommand: @MainActor (UUID) -> Void = { _ in }
+  /// A fix of the last word that Auto keeps ready for Return, for exactly this state of the text.
+  struct ReturnTicket: Sendable {
+    let id = UUID()
+    let revision: Int
+  }
+  nonisolated let returnTicket = OSAllocatedUnfairLock<ReturnTicket?>(initialState: nil)
+  /// Main writes the fix and then says so. Return waits for that in the event tap.
+  var onReturn: @MainActor (UUID, @escaping @Sendable () -> Void) -> Void = { _, done in done() }
+  /// macOS turns a tap off that keeps it waiting for about a second.
+  nonisolated static let longestReturnWait = Duration.milliseconds(250)
   private nonisolated let keyNews = OSAllocatedUnfairLock(initialState: (KeyNews(), isSent: true))
   var onKeyNews: @MainActor (KeyNews) -> Void = { _ in }
   private var appObservers: NotificationObservers?
@@ -927,6 +937,7 @@ extension ShortcutAction {
     } else {
       ticket = nil
     }
+    if case .invalidate = decision, type == .keyDown, !secureInput { fixBeforeReturn(event) }
     if ticket == nil, keyHistory.withLock({ $0 != nil }),
       let noted = Self.noted(type, event, decision, secureInput: secureInput)
     {
@@ -1061,6 +1072,33 @@ extension ShortcutAction {
       enqueue(typingUnits: max(actualLength, 1)) { $0.deliverTyping(boxed.event, mode: mode) }
     }
     return pass
+  }
+
+  /// In a chat Return sends the text, so a fix that is ready goes first. The keys behind it wait in
+  /// macOS and keep their order. Every other Return passes at once.
+  private nonisolated func fixBeforeReturn(_ event: CGEvent) {
+    let key = event.getIntegerValueField(.keyboardEventKeycode)
+    guard key == 36 || key == 76, !Thread.isMainThread,
+      event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
+      event.getIntegerValueField(.eventSourceUnixProcessID) == 0,
+      event.flags.intersection(Shortcut.modifierMask).subtracting(.maskShift).isEmpty,
+      let ticket = returnTicket.withLock({ ticket in
+        defer { ticket = nil }
+        return ticket
+      }),
+      keyHistory.withLock({ $0?.isOpen == true && $0?.revision == ticket.revision })
+    else { return }
+    let written = DispatchSemaphore(value: 0)
+    DispatchQueue.main.async { [weak self] in
+      guard let self else {
+        written.signal()
+        return
+      }
+      onReturn(ticket.id) { written.signal() }
+    }
+    let (seconds, attoseconds) = Self.longestReturnWait.components
+    _ = written.wait(
+      timeout: .now() + .milliseconds(Int(seconds * 1000 + attoseconds / 1_000_000_000_000_000)))
   }
 
   nonisolated func note(_ event: KeyHistory.Event, at now: ContinuousClock.Instant = .now) {

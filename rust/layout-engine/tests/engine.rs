@@ -267,3 +267,100 @@ fn nothing_new_is_offered_right_after_the_last_accepted_suggestion() {
     assert_eq!(offers(&mut engine, "l;ylfu"), 0);
     assert_eq!(offers(&mut engine, "l;ylfu"), 1);
 }
+
+fn typed(text: &str, layout: Layout) -> (Vec<Option<Layout>>, Vec<usize>) {
+    let ends = text
+        .char_indices()
+        .map(|(at, c)| at + c.len_utf8())
+        .collect();
+    (vec![Some(layout); text.encode_utf16().count()], ends)
+}
+
+fn asks<'a>(
+    text: &'a str,
+    layouts: &'a [Option<Layout>],
+    source: Layout,
+    mode: Mode,
+) -> Question<'a> {
+    Question {
+        text,
+        layouts: Some(&layouts[..text.encode_utf16().count()]),
+        source,
+        caret: None,
+        mode,
+        app: Some("app"),
+        field: Some("field"),
+    }
+}
+
+/// "meet" on the Thai keyboard could still become another word. Return says that it does not.
+#[test]
+fn return_ends_the_last_word() {
+    let mut engine = engine();
+    let text = "ทำำะ";
+    let (layouts, ends) = typed(text, Layout::Thai);
+    for &end in &ends {
+        let answer = engine.analyze(&asks(&text[..end], &layouts, Layout::Thai, Mode::Auto));
+        assert!(answer.corrections.is_empty());
+    }
+    let question = asks(text, &layouts, Layout::Thai, Mode::Auto);
+    let answer = engine.at_return(&question);
+    assert_eq!(answer.corrections.len(), 1);
+    assert_eq!(answer.corrections[0].replacement, "meet");
+    assert_eq!(answer.corrections[0].range, 0..4);
+    assert!(answer.corrections[0].certain);
+    assert!(answer.sentence.end <= 4 && answer.corrections[0].home.end <= 4);
+
+    // Three keys say too little, Suggest waits for a click, and a caret inside the text ends nothing.
+    let short = &text[..ends[2]];
+    let quiet = [
+        asks(short, &layouts, Layout::Thai, Mode::Auto),
+        asks(text, &layouts, Layout::Thai, Mode::Suggest),
+        Question {
+            caret: Some(2),
+            ..question
+        },
+    ];
+    for question in quiet {
+        assert!(engine.at_return(&question).corrections.is_empty());
+    }
+}
+
+/// The host asks about Return after every key, and mostly another key comes instead.
+#[test]
+fn the_question_at_return_leaves_no_trace() {
+    let (mut asked, mut plain) = (engine(), engine());
+    let mut answers = 0;
+    for (text, layout) in [
+        ("l;ylfu8iy[ ;yoouh", Layout::English),
+        ("ทำำะรืเ ะนกฟั fine", Layout::Thai),
+        ("please send l;ylfu now", Layout::English),
+    ] {
+        let (layouts, ends) = typed(text, layout);
+        for &end in &ends {
+            for mode in [Mode::Auto, Mode::Suggest] {
+                let question = asks(&text[..end], &layouts, layout, mode);
+                answers += asked.at_return(&question).corrections.len();
+                assert_eq!(asked.analyze(&question), plain.analyze(&question), "{text}");
+                answers += asked.at_return(&question).corrections.len();
+            }
+        }
+    }
+    assert!(answers > 10, "{answers}");
+}
+
+/// An English word typed on the Thai keyboard between two Thai words, all in one run.
+#[test]
+fn auto_corrects_a_stretch_between_two_words_that_are_right() {
+    let mut engine = engine();
+    let text = "เราทำำะรืเประกาศ ";
+    let (layouts, ends) = typed(text, Layout::Thai);
+    let mut last = None;
+    for &end in &ends {
+        last = Some(engine.analyze(&asks(&text[..end], &layouts, Layout::Thai, Mode::Auto)));
+    }
+    let corrections = last.unwrap().corrections;
+    assert_eq!(corrections.len(), 1);
+    assert_eq!(corrections[0].range, 3..10);
+    assert_eq!(corrections[0].replacement, "meeting");
+}

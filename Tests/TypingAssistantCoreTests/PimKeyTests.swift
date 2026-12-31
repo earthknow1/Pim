@@ -25,11 +25,17 @@ private func key(
 
 @Test func keyboardForwardsHostCommandsWithoutSynthesizingReturn() {
   for code in [
-    kVK_Return, kVK_Tab, kVK_Escape, kVK_ForwardDelete, kVK_UpArrow, kVK_DownArrow,
-    kVK_LeftArrow, kVK_RightArrow, kVK_ANSI_KeypadEnter,
+    kVK_Tab, kVK_Escape, kVK_ForwardDelete, kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow,
+    kVK_RightArrow,
   ] {
     #expect(key(code) == .pass)
     #expect(key(code, .shift) == .pass)
+  }
+  // The word may change first, and then the app gets the key as it is.
+  for code in [kVK_Return, kVK_ANSI_KeypadEnter] {
+    #expect(key(code) == .enter && key(code, .shift) == .enter)
+    #expect(key(code, .numericPad) == .enter)
+    #expect(key(code, .command) == .pass && key(code, .option) == .pass)
   }
   #expect(key(kVK_ANSI_V, .command) == .pass)
   #expect(key(kVK_ANSI_Z, .command) == .pass)

@@ -79,7 +79,7 @@ fn random_questions_never_harm_the_c_interface() {
 
 fn ask(engine: &Shared, mut random: Random) {
     let mut text = String::new();
-    let mut corrections = 0;
+    let mut corrections = [0; 2];
     for round in 0..2500 {
         if text.len() > 400 || random.below(30) == 0 {
             text.clear();
@@ -148,32 +148,47 @@ fn ask(engine: &Shared, mut random: Random) {
             }
             _ => false,
         };
-        // SAFETY: every view that passes the length checks borrows live memory.
-        let answer = unsafe { ta_layout_engine_analyze(engine.0, question) };
-        assert_eq!(answer.is_null(), refused, "{round}: {text:?}");
-        if refused {
-            continue;
-        }
-        // SAFETY: a live answer that this thread owns, with everything that it points to.
-        unsafe {
-            let result = &*answer;
-            let mut end = 0;
-            assert!(result.sentence_location + result.sentence_length <= units);
-            assert!(result.active_location + result.active_length <= units);
-            assert_eq!(result.flags & 1, u32::from(question.mode == 2));
-            for one in slice::from_raw_parts(result.corrections, result.count) {
-                assert!(one.location >= end && one.length > 0, "{round}: {text:?}");
-                end = one.location + one.length;
-                assert!(end <= units && one.sentence_location + one.sentence_length <= units);
-                let replacement =
-                    slice::from_raw_parts(one.replacement.data, one.replacement.length);
-                let replacement = str::from_utf8(replacement).unwrap();
-                assert_eq!(replacement.encode_utf16().count(), one.length);
-                assert!((0. ..=1.).contains(&one.confidence));
-                corrections += 1;
+        for at_return in [false, true] {
+            // SAFETY: every view that passes the length checks borrows live memory.
+            let answer = unsafe {
+                if at_return {
+                    ta_layout_engine_at_return(engine.0, question)
+                } else {
+                    ta_layout_engine_analyze(engine.0, question)
+                }
+            };
+            assert_eq!(answer.is_null(), refused, "{round}: {text:?}");
+            if refused {
+                continue;
             }
-            ta_layout_answer_free(answer);
+            // SAFETY: a live answer that this thread owns, with everything that it points to.
+            unsafe {
+                let result = &*answer;
+                let mut end = 0;
+                assert!(result.sentence_location + result.sentence_length <= units);
+                assert!(result.active_location + result.active_length <= units);
+                assert_eq!(
+                    result.flags & 1,
+                    u32::from(question.mode == 2 && !at_return)
+                );
+                for one in slice::from_raw_parts(result.corrections, result.count) {
+                    assert!(one.location >= end && one.length > 0, "{round}: {text:?}");
+                    end = one.location + one.length;
+                    assert!(end <= units && one.sentence_location + one.sentence_length <= units);
+                    let replacement =
+                        slice::from_raw_parts(one.replacement.data, one.replacement.length);
+                    let replacement = str::from_utf8(replacement).unwrap();
+                    assert_eq!(replacement.encode_utf16().count(), one.length);
+                    assert!((0. ..=1.).contains(&one.confidence));
+                    corrections[usize::from(at_return)] += 1;
+                }
+                ta_layout_answer_free(answer);
+            }
         }
     }
-    assert!(corrections > 100, "{corrections}");
+    // Most random texts end in too few letters for Return.
+    assert!(
+        corrections[0] > 100 && corrections[1] > 10,
+        "{corrections:?}"
+    );
 }

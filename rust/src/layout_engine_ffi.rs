@@ -188,6 +188,30 @@ pub unsafe extern "C" fn ta_layout_engine_analyze(
     engine: *const LayoutEngine,
     question: LayoutQuestion,
 ) -> *mut LayoutAnswer {
+    // SAFETY: the caller gives the same promises.
+    unsafe { ask(engine, question, Engine::analyze) }
+}
+
+/// What Auto would change if Return ended the last word now. Later answers do not depend on it.
+///
+/// # Safety
+/// `engine` is null or a live handle, and all views of the question are readable for this call.
+#[no_mangle]
+pub unsafe extern "C" fn ta_layout_engine_at_return(
+    engine: *const LayoutEngine,
+    question: LayoutQuestion,
+) -> *mut LayoutAnswer {
+    // SAFETY: the caller gives the same promises.
+    unsafe { ask(engine, question, Engine::at_return) }
+}
+
+/// # Safety
+/// `engine` is null or a live handle, and all views of the question are readable for this call.
+unsafe fn ask(
+    engine: *const LayoutEngine,
+    question: LayoutQuestion,
+    answer: impl Fn(&mut Engine, &Question) -> Answer,
+) -> *mut LayoutAnswer {
     guarded(|| {
         // SAFETY: a nonnull handle is live, and its lock keeps other calls out.
         let handle = unsafe { engine.as_ref()? };
@@ -237,7 +261,7 @@ pub unsafe extern "C" fn ta_layout_engine_analyze(
             field: (!field.is_empty()).then_some(field),
         };
         let mut engine = handle.engine.lock().unwrap_or_else(PoisonError::into_inner);
-        match catch_unwind(AssertUnwindSafe(|| engine.analyze(&question))) {
+        match catch_unwind(AssertUnwindSafe(|| answer(&mut engine, &question))) {
             Ok(answer) => {
                 let unfinished = answer.corrections.last().is_some_and(|last| {
                     last.range.end == caret.unwrap_or(units) && engine.ends_in_prefix(last)
