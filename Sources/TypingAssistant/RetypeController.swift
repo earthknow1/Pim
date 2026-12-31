@@ -90,7 +90,10 @@ import TypingAssistantCore
         return .unverified
       }
     }
-    if switchKeyboard { _ = environment.selectKeyboard(Keyboard.sourceID(for: layout.opposite)) }
+    // The whole run was fixed. What the prompt shows in front of it stays unread.
+    if switchKeyboard, let next = layout.afterFix(behind: nil) {
+      _ = environment.selectKeyboard(Keyboard.sourceID(for: next))
+    }
     return .replaced
   }
 

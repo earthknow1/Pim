@@ -4,7 +4,9 @@
 import AppKit
 import ApplicationServices
 
-let panes = ["general", "voice", "ai", "localModels", "shortcuts", "permissions"]
+let panes = [
+  "general", "voice", "ai", "captureText", "localModels", "shortcuts", "permissions", "labs",
+]
 let bundleID = "dev.earthknow.TypingAssistant"
 let appURL = URL(
   fileURLWithPath: ProcessInfo.processInfo.environment["TA_CAPTURE_APP"]
@@ -169,7 +171,12 @@ guard let sidebar = find(window, depth: 10, { identifier($0) == "sidebar" }) els
 let rowID = "sidebar.row.\(pane)"
 guard let rows = attribute(sidebar, kAXRowsAttribute) as? [AXUIElement],
   let row = rows.first(where: { find($0, depth: 4, { identifier($0) == rowID }) != nil })
-else { fail("Cannot find the sidebar row \(rowID)") }
+else {
+  if pane == "localModels" {
+    fail("Local Models requires Voice or Translate & Rewrite to be enabled in the test profile.")
+  }
+  fail("Cannot find the sidebar row \(rowID)")
+}
 if AXUIElementSetAttributeValue(sidebar, kAXSelectedRowsAttribute as CFString, [row] as CFArray)
   != .success
 {

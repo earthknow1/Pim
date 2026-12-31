@@ -113,8 +113,24 @@ import notify
 
   private let field = AccessibilityText(fixesEveryWebLine: Preferences.fixesEveryWebLine())
   private let input: InputMonitor
+  private lazy var labs: LabsSuggestions = {
+    var parts = SuggestionSession.Parts()
+    parts.commands = commands
+    parts.beginAcceptance = { [weak self] in
+      CommandTrace.line(app: self?.input.activeBundle) { $0.record() }
+    }
+    parts.uncertain = { [weak self] in
+      self?.messages.post(
+        Localized(
+          "ตรวจผลการแก้ไม่ได้ โปรดตรวจข้อความก่อนพิมพ์ต่อ",
+          "Pim couldn’t verify the edit. Check the text before continuing."
+        ).s, .problem)
+    }
+    return LabsSuggestions(input: input, parts: parts)
+  }()
   private var voiceStatus: VoiceStatus? { didSet { contextCheck.update() } }
   private lazy var voicePanel = VoiceStatusPanel()
+  /// Not `field`: a command that looks at another field would end the Undo of a dictation.
   private let voiceField = AccessibilityText(
     forDictation: true, fixesEveryWebLine: Preferences.fixesEveryWebLine())
   private lazy var voiceUnderline = VoiceUnderline()
@@ -154,10 +170,12 @@ import notify
   private let messageItem = NSMenuItem()
   private lazy var pauseItem = menuItem(#selector(togglePause))
   private lazy var floatingButtonItem = menuItem(#selector(toggleSelectionButton))
+  private lazy var suggestItem = menuItem(#selector(toggleSuggest))
   private lazy var autoFixItem = menuItem(#selector(toggleAutoFix))
   private lazy var tutorialItem = menuItem(#selector(showTutorial))
   private lazy var settingsItem = menuItem(#selector(showSettings), key: ",")
   private lazy var quickItem = menuItem(#selector(openQuickActions))
+  private let commandSeparator = NSMenuItem.separator()
   private lazy var captureItem = menuItem(#selector(startCaptureText))
   private lazy var translateItem = menuItem(#selector(translateScreenshot))
   private lazy var appItem = menuItem(#selector(toggleAppAssistant))
@@ -186,6 +204,7 @@ import notify
       enabled: { [weak input] in input?.suspended == false },
       hasPendingInput: { [weak input] in input?.hasPendingInput == true }),
     prepareTarget: { [field] in await field.warmFocusAsync() },
+    prepareLayout: { [field] in await field.warmFocusAsync(forLayout: true) },
     clearWarmedFocus: { [field] in field.clearWarmedFocus() },
     target: { [weak self] in self?.commandTarget($0) },
     canRewriteTranslation: { [weak input] in input?.allowsCommand(.rewrite) == true },
@@ -202,6 +221,8 @@ import notify
     count: { action, target, status in
       UsageCount.record(action: action, target: target, status: status)
     },
+    countMistakes: { MistakeCount.add($0) },
+    takeBackMistakes: { MistakeCount.takeBack($0) },
     pasted: { [field] in field.noteUnconfirmedWrite(in: $0) })
   private lazy var resultRecovery = AIResultRecovery(
     quickActions: quickActions, session: session, models: models,
@@ -273,6 +294,9 @@ import notify
       guard let self else { return }
       input.awaitsRegion = waits
       if waits {
+        // A menu command that VoiceOver or Voice Control presses sends no key, and the suggestion
+        // line must not end up in the picture.
+        input.note(.interruption)
         updateEscapeCapture()
         sayWithoutWindow(Announcement.capture(copying: screenshot.destination.copiesText))
       } else {
@@ -339,7 +363,7 @@ import notify
     termination.resume()
     terminationSource = termination
 
-    Task { await models.removeUnusedDownloads() }
+    removeUnusedDownloads()
     CapsLockDelay.startObserving(setting: settingsWindow.model.capsSetting)
     // The permission window marks the first launch later on.
     CapsLockDelay.start(
@@ -349,7 +373,7 @@ import notify
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.menu = makeStatusMenu()
     // Wait for the user to finish changing model assignments before reclaiming storage.
-    settingsWindow.onClose = { [models] in Task { await models.removeUnusedDownloads() } }
+    settingsWindow.onClose = { [weak self] in self?.removeUnusedDownloads() }
 
     input.voiceFieldContains = { [weak self] point in
       FocusedElement.withInputBudget { self?.voiceField.focusedFieldFrame?.contains(point) == true }
@@ -374,6 +398,7 @@ import notify
           ).s)
       }
     }
+    input.onBusyNotice = { [weak self] in self?.session.setBusyNotice($0) }
     input.onActionAtPoint = { [weak self] action, point, captureID in
       self?.spokenResult.stop()
       self?.runCommand(
@@ -440,14 +465,13 @@ import notify
       self?.spokenResult.inputArrived()
       self?.keyboardReturn.dropWork()
       guard let self, !input.suspended, ownAppIsFrontmost == false else { return }
-      voice.invalidateUndo()
-      guard input.quickMode != .editor else { return }
+      guard input.quickMode != .editor else { return voice.invalidateUndo() }
       quickActions.releaseMenuKeys()
       Signposts.measure("typing-path") {
-        FocusedElement.withInputBudget {
-          session.typed(text, layout: layout, mode: mode, asynchronous: true)
-          dismissSelectionButton()
-        }
+        MovedOn.typed(
+          text, layout: layout, mode: mode, line: labs.session, voice: voice.session,
+          session: session)
+        dismissSelectionButton()
       }
     }
     input.onInvalidate = { [weak self] in
@@ -456,8 +480,7 @@ import notify
         self.spokenResult.inputArrived()
         // A click or key in the other app can select another text for the command that waits.
         self.keyboardReturn.dropWork()
-        self.voice.invalidateUndo()
-        self.session.contextChanged()
+        MovedOn.elsewhere(voice: self.voice.session, session: self.session)
         let mouse = NSEvent.mouseLocation
         if self.quickActions.isMenu && !self.quickActions.contains(mouse) {
           self.quickActions.releaseMenuKeys()
@@ -467,6 +490,7 @@ import notify
         }
       }
     }
+    input.onPimKeyboardChange = { [weak self] in self?.session.contextChanged() }
 
     // Some apps report a focus change while focus stays; the Text origin check decides about Undo.
     field.onFocusChange = { [weak self] in
@@ -475,9 +499,6 @@ import notify
       else { return }
       FocusedElement.withInputBudget {
         self?.session.focusChanged()
-        // A new Text origin, such as a password field in the same app, ends the Undo record now.
-        _ = self?.field.context
-        self?.session.textDidChange(checkingUndo: true)
         // Focus may settle after mouse-up; hide an old badge without cancelling a fresh drag.
         self?.selectionButton.hide()
         self?.quickActions.releaseMenuKeys()
@@ -499,6 +520,7 @@ import notify
       MainActor.assumeIsolated {
         guard let self else { return }
         self.appKeyboard.sourceChanged(in: self.input.activeBundle)
+        self.input.keyboardChanged()
       }
     }
     workspaceObservers = NotificationObservers(
@@ -537,6 +559,7 @@ import notify
         repeats: true),
     ]
     enable()
+    labs.update()
     let requestedSettings = CommandLine.arguments.contains("--settings")
     switch PermissionSetup.launch(
       model: settingsWindow.model, requestedSettings: requestedSettings)
@@ -548,8 +571,13 @@ import notify
     case .settings:
       showSettings()
     case .background:
-      if settingsWindow.model.ai { settingsWindow.model.recheckScreenAccess() }
+      if settingsWindow.model.usesScreen { settingsWindow.model.recheckScreenAccess() }
     }
+  }
+
+  private func removeUnusedDownloads() {
+    guard Preferences.aiEnabled() else { return }
+    Task { [models] in await models.removeUnusedDownloads() }
   }
 
   private func validateContext() {
@@ -607,8 +635,8 @@ import notify
     let menu = NSMenu()
     menu.delegate = self
     menu.items = [
-      stateItem, messageItem, .separator(), quickItem, captureItem, translateItem, .separator(),
-      autoFixItem, floatingButtonItem,
+      stateItem, messageItem, .separator(), quickItem, captureItem, translateItem, commandSeparator,
+      autoFixItem, suggestItem, floatingButtonItem,
       .separator(),
       appItem, pauseItem, .separator(), tutorialItem, settingsItem, quitItem,
     ]
@@ -619,6 +647,7 @@ import notify
   }
 
   private func wireSettingsWindow() {
+    settingsWindow.model.copyCorrection = Self.copyResult
     settingsWindow.model.onScreenshotReady = { [ocrPreparation] in ocrPreparation.start() }
     settingsWindow.model.onSelectionButtonChange = { [weak self] in
       self?.refreshSelectionButtonMenu()
@@ -666,9 +695,10 @@ import notify
     } else {
       quickActions.bringBack()
       quickActions.targetChanged()
+      quickActions.dropDisabledChoice()
     }
     refreshModeMenu()
-    session.invalidate(preservingAIResult: enabled)
+    session.invalidate(preservingAIResult: enabled && Preferences.aiEnabled())
     dismissSelectionButton()
     refreshSelectionButtonMenu()
   }
@@ -756,9 +786,11 @@ import notify
       (quickItem, ShortcutAction.quickActions), (captureItem, .captureText),
       (translateItem, .screenshot),
     ] {
-      entry.isEnabled = available && Preferences.commandEnabled(action)
+      entry.isHidden = !Preferences.commandEnabled(action)
+      entry.isEnabled = available && !entry.isHidden
       Self.configureCommandItem(entry, action: action, shortcut: Preferences.shortcut(action))
     }
+    commandSeparator.isHidden = quickItem.isHidden && captureItem.isHidden
   }
 
   static func configureCommandItem(
@@ -778,7 +810,7 @@ import notify
 
   private func refreshSelectionButtonMenu() {
     floatingButtonItem.state = Preferences.showsSelectionButton() ? .on : .off
-    floatingButtonItem.isEnabled = Preferences.aiEnabled()
+    floatingButtonItem.isHidden = !Preferences.aiEnabled()
   }
 
   @objc private func toggleAppAssistant() {
@@ -940,16 +972,9 @@ import notify
     }
     if !action.isAI {
       quickActions.releaseMenuKeys()
-      if action == .undo && voice.canUndo {
-        Task { [weak self, bundle = input.activeBundle] in
-          guard let self else { return }
-          let undone = await voice.undo()
-          session.finishVoiceUndo(undone, canRetry: voice.canUndo, bundle: bundle)
-        }
-        return
-      }
-      voice.invalidateUndo()
-      session.handle(action)
+      CorrectionRoute.send(
+        action, bundle: input.activeBundle, line: labs.session, voice: voice.session,
+        session: session)
       return
     }
     let position = Preferences.resultPosition()
@@ -1058,10 +1083,23 @@ import notify
     let override = bundle.flatMap { Preferences.appModes()[$0] }
     autoFixItem.title =
       override == nil
-      ? S.autoFix.s
+      ? SettingsModel.TypingMode.auto.title
       : Localized("แก้ผิดแป้นอัตโนมัติในแอปนี้", "Auto-fix wrong keyboard layout in this app").s
+    suggestItem.title = SettingsModel.TypingMode.suggest.title
+    suggestItem.isHidden = override != nil
+    suggestItem.state = settingsWindow.model.typingMode == .suggest ? .on : .off
     autoFixItem.state = Preferences.mode(in: bundle) == "Auto" ? .on : .off
     autoFixItem.isEnabled = bundle == input.activeBundle && Preferences.assistantEnabled(in: bundle)
+    suggestItem.isEnabled = autoFixItem.isEnabled
+  }
+
+  @objc private func toggleSuggest() {
+    guard menuTarget == NSWorkspace.shared.frontmostApplication,
+      menuTarget?.bundleIdentifier == input.activeBundle,
+      Preferences.assistantEnabled(in: input.activeBundle),
+      input.activeBundle.flatMap({ Preferences.appModes()[$0] }) == nil
+    else { return }
+    settingsWindow.model.toggleTypingMode(.suggest)
   }
 
   @objc private func toggleAutoFix() {
@@ -1072,13 +1110,15 @@ import notify
       Preferences.setAppMode(mode == .auto ? .manual : .auto, for: bundle)
       settingsWindow.model.refreshSystem()
     } else {
-      Preferences.setAutoMode(Preferences.mode != "Auto")
+      settingsWindow.model.toggleTypingMode(.auto)
+      return
     }
     settingsWindow.refreshAssistance()
     modeChanged()
   }
 
   private func modeChanged() {
+    labs.update()
     session.contextChanged()
     relabelMenu()
     input.refreshState()
@@ -1189,8 +1229,8 @@ import notify
     return CommandPlan(method: facts.writable ? .clipboardFree : .keyboard)
   }
 
-  /// Re-read native focus after async Electron warmup. Layout can use Selection Clipboard
-  /// Fallback unless Secure Event Input or a password field is active.
+  /// Re-read native focus after async Electron warmup. Selection Clipboard Fallback may run unless
+  /// Secure Event Input or a password field is active. For AI something must look selected as well.
   private func commandTarget(_ request: CommandSession.TargetRequest) -> CommandSession.Target? {
     let action = request.action
     let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -1220,7 +1260,9 @@ import notify
       field.commandUsesKeyboardEvents = method == .keyboard
       return CommandSession.Target(
         method: method, blocked: nil, bundle: bundle,
-        hasSelection: selection.hasSelection, readableSelection: selection.text,
+        allowsClipboardFallback: selection.hasSelection || input.mayHaveSelectedText,
+        hasSelection: selection.hasSelection, selectionIsTooLong: selection.isTooLong,
+        readableSelection: selection.text,
         selectionOrigin: selection.origin, canReplaceAI: selection.destination ?? { false },
         sourceSelection: selection.dragSelection)
     }
@@ -1421,6 +1463,7 @@ import notify
 
   func applicationWillTerminate(_ notification: Notification) {
     voice.interrupt()
+    labs.stop()
     cancelScreenCapture()
     quickActions.hide()
     tutorial.dismiss()

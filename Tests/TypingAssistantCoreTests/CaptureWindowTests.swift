@@ -2,6 +2,7 @@ import AppKit
 import Testing
 
 @testable import TypingAssistant
+@testable import TypingAssistantCore
 
 // Return during a screen capture, through the connections of the app. The overlays are made but
 // never shown, no screen is read and nothing is said aloud.
@@ -98,7 +99,8 @@ private func document(
 }
 
 @MainActor final class Desk {
-  let input = InputMonitor(secureInputEnabled: { false }, isOwnAppFrontmost: { false })
+  let input = InputMonitor(
+    secureInputEnabled: { false }, isOwnAppFrontmost: { false }, keyTable: testKeyTable)
   let room = SpokenRoom()
   let board = NSPasteboard.withUniqueName()
   let capture = ScreenshotCapture(show: { _ in })
@@ -253,10 +255,30 @@ func returnReadsWhatADragOverTheFrontWindowWouldRead(copying: Bool) async throws
   #expect(desk.recorded.prefix(2) == ["region selected", "capture captured"])
 }
 
+/// VoiceOver and Voice Control press the menu command without a key, so only the capture itself can
+/// send the suggestion line away before the picture.
+@Test(arguments: [false, true]) @MainActor
+func aCaptureWithoutAKeyEndsTheSuggestion(copying: Bool) throws {
+  let desk = try Desk()
+  defer { desk.close() }
+  func count() -> Int? { desk.input.keyHistory.withLock { $0?.count } }
+  desk.input.note(.layout(.english))
+  let generation = try #require(desk.input.keyHistory.withLock { $0?.generation })
+  #expect(desk.input.keyHistory.withLock { $0?.open(since: generation) } == true)
+  // A key that this process posts would end the history, only a real one is noted.
+  desk.input.note(.key(4, shift: false, capsLock: false, isRepeat: false))
+  #expect(count() == 1)
+  desk.start(copying: copying)
+  #expect(desk.input.awaitsRegion && count() == 0)
+}
+
 /// A person who knows the shortcut presses Return before the overlay is up, and in a chat that Return
 /// would send the unfinished message.
 @Test(arguments: [false, true]) @MainActor
 func returnRightAfterTheShortcutWaitsForTheOverlay(copying: Bool) async throws {
+  let restore = preserveDefaults(featureKeys)
+  defer { restore() }
+  turnOn(copying ? .captureText : .ai)
   let desk = try Desk()
   defer { desk.close() }
   desk.input.onActionAtPoint = { [unowned desk] action, _, _ in

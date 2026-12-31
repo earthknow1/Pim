@@ -45,12 +45,12 @@ import TypingAssistantCore
 }
 
 @Test @MainActor func statusMenuUsesConfiguredShortcutAndDropsObsoleteCommands() throws {
-  let keys = ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" } + ["voice"]
-  let restore = preserveDefaults(keys + ["appLanguage", "aiEnabled"])
+  let keys = ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" } + featureKeys
+  let restore = preserveDefaults(keys + ["appLanguage"])
   for key in keys { UserDefaults.standard.removeObject(forKey: key) }
   defer { restore() }
   Preferences.setLanguage(.english)
-  Preferences.setAIEnabled(false)
+  turnOn(.ai, .captureText)
   let delegate = AppDelegate()
   let menu = delegate.makeStatusMenu()
   delegate.menuWillOpen(menu)
@@ -63,9 +63,17 @@ import TypingAssistantCore
       "togglePause", "showTutorial", "showSettings", "quit",
     ])
   let quick = try #require(items.first)
-  #expect(!quick.isEnabled)
-  #expect(!items[2].isEnabled)
-  #expect(!items[4].isEnabled)
+  for (ai, copies) in [(false, false), (false, true), (true, false), (true, true)] {
+    Preferences.setAIEnabled(ai)
+    Preferences.setCaptureTextEnabled(copies)
+    delegate.menuWillOpen(menu)
+    #expect([0, 2, 4].allSatisfy { items[$0].isHidden != ai }, "\(ai) \(copies)")
+    #expect(items[1].isHidden != copies && !items[3].isHidden, "\(ai) \(copies)")
+    let shown = menu.items.filter { !$0.isHidden }
+    #expect(
+      !zip(shown, shown.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem },
+      "\(ai) \(copies)")
+  }
   #expect(items[3].title == "Auto-fix wrong keyboard layout")
   #expect(items[1].title == "Capture Text to Clipboard…")
   #expect(items[1].keyEquivalent == "7")

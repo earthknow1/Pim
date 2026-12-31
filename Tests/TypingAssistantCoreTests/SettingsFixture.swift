@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import SwiftUI
 import Testing
 
 @testable import TypingAssistant
@@ -115,18 +116,10 @@ let modelPreferenceKeys =
     settle()
   }
 
-  func choose(_ title: String, in picker: String, options: [String]? = nil) throws {
-    let control = try #require(try root().find(picker))
-    let items = control.children
-    if let options { #expect(items.map(\.name) == options) }
-    let choice = try #require(items.first { $0.name == title }, "Missing option \(title)")
-    #expect(choice.press() == .success)
-    settle()
-  }
-
   func chooseMenu(_ title: String, in picker: String, options: [String]? = nil) throws {
     let control = try waitForControl(picker)
     try control.chooseMenuItem(title, options: options)
+    settle()
   }
 
   func render(to url: URL, window target: NSWindow? = nil) throws {
@@ -138,6 +131,23 @@ let modelPreferenceKeys =
     try capture.run()
     capture.waitUntilExit()
     try #require(capture.terminationStatus == 0)
+  }
+}
+
+/// Draws a view in light and dark without a window.
+@MainActor func savePictures(of content: some View, width: CGFloat, as name: String) throws {
+  for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+    let view = NSHostingView(
+      rootView: VStack(alignment: .leading, spacing: 0) { content }
+        .background(Color(nsColor: .windowBackgroundColor)))
+    view.appearance = NSAppearance(named: appearance)
+    view.frame.size = NSSize(width: width, height: view.fittingSize.height)
+    view.layoutSubtreeIfNeeded()
+    let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: image)
+    let file = "\(name)-\(appearance == .aqua ? "light" : "dark").png"
+    try image.representation(using: .png, properties: [:])?.write(
+      to: #require(renderDirectory).appendingPathComponent(file))
   }
 }
 
@@ -373,7 +383,6 @@ var renderDirectory: URL? {
         "AXMenuButton",
       ].contains(role)
     }
-    var selectedTitle: String? { children.first { $0.value == "1" }?.name }
     func find(_ id: String) -> Node? { all.first { $0.id == id } }
 
     @MainActor fileprivate init(_ ax: SettingsAX) {

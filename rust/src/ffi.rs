@@ -77,13 +77,13 @@ impl Options {
     }
 }
 
-fn guarded<T: Default>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn guarded<T: Default>(f: impl FnOnce() -> T) -> T {
     // A Rust panic must never unwind through a Swift or C frame.
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_default()
 }
 
 // Safety: the host must supply readable, initialized memory for every nonempty input view.
-unsafe fn bytes<'a>(view: View) -> Option<&'a [u8]> {
+pub(crate) unsafe fn bytes<'a>(view: View) -> Option<&'a [u8]> {
     if view.length == 0 {
         return Some(&[]);
     }
@@ -94,7 +94,7 @@ unsafe fn bytes<'a>(view: View) -> Option<&'a [u8]> {
     Some(unsafe { slice::from_raw_parts(view.data, view.length) })
 }
 
-unsafe fn text<'a>(view: View) -> Option<&'a str> {
+pub(crate) unsafe fn text<'a>(view: View) -> Option<&'a str> {
     // SAFETY: the caller supplies the same readable view contract as bytes.
     str::from_utf8(unsafe { bytes(view)? }).ok()
 }

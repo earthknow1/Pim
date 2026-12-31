@@ -14,7 +14,7 @@ if [ ! -s "$rust_notices" ]; then
   echo "error: no Rust standard library notices at $rust_notices; use the official rustup toolchain" >&2
   exit 1
 fi
-build=$(git rev-list --count HEAD)
+build=$(sh scripts/build-number.sh)
 commit=$(sh scripts/source-identity.sh)
 # Without --sdk, xcrun can pick the Command Line Tools SDK, which Xcode cannot look up.
 sdk_version=$(xcrun --sdk macosx --show-sdk-version)
@@ -49,6 +49,17 @@ codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingA
   --options runtime "$app_dir/Contents/Helpers/PimOCR"
 codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant.LocalModel \
   --options runtime "$app_dir/Contents/Helpers/TypingAssistantModel"
+# The build above made PimKeyboard too. Assemble its app from those files, never from dist, and
+# replace the copy of an earlier build only once the new one is signed and checked.
+stage=$(mktemp -d "$PWD/.build/keyboard.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+sh scripts/assemble-keyboard.sh "$stage/Pim Keyboard.app" "$binary_dir" .build/AppIcon.iconset \
+  "${sign_identity:--}" "$build" "$commit"
+keyboard="$app_dir/Contents/Helpers/Pim Keyboard.app"
+if [ -e "$keyboard" ] || [ -L "$keyboard" ]; then
+  mv "$keyboard" "$(mktemp -d "$PWD/.build/previous-keyboard.XXXXXX")/Pim Keyboard.archived"
+fi
+mv "$stage/Pim Keyboard.app" "$keyboard"
 codesign --force --sign "${sign_identity:--}" --identifier dev.earthknow.TypingAssistant \
   --options runtime --entitlements Resources/Pim.entitlements "$app_dir"
 codesign --verify --strict --deep "$app_dir"

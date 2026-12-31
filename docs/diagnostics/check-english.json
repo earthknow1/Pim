@@ -1,0 +1,14 @@
+{
+  "source": "Sources/TypingAssistant/EnglishCheck.swift",
+  "boundary": "Check starts at its tile or shortcut with a selection or a Quick Actions draft. Follow the text through both questions of every line and both comparisons of every unproven change to the card with the reasons, and from Replace to the verified write.",
+  "success": "Finish on the result stage with resultReady and the name of the Apple model, once for the whole text. Replace continues the same traceID on the replacement stage, and Undo keeps its own trace.",
+  "failure": "End with undeterminedLanguage without English, modelInputTooLong above the line limit, aiUnavailable without the Apple model, or the provider status when any line or comparison fails. Never show a text of which only a part was checked.",
+  "cancellation": "Escape, a newer command or switching Check off ends the trace once as cancelled. No further line or comparison is asked, and a late answer changes neither the card nor the field.",
+  "metadata": [
+    "time", "version", "build", "commit", "traceID", "origin", "stage", "action", "app",
+    "method", "status", "milliseconds", "model", "error"
+  ],
+  "privacy": "Exclude the text, both answers, the compared sentences, the corrected words, the reasons, the kinds of mistake, their number and the number of lines from logs and exports.",
+  "test": "Tests/TypingAssistantCoreTests/EnglishCheckTests.swift#aTraceTellsHowItEndedAndNothingOfTheText",
+  "verification": "Answer the questions and the comparisons from the test instead of the model. Read the encoded events, require the ending status and the action, and reject every word of the made-up sentence. The run with the real model is separate and needs PIM_CHECK_SET."
+}

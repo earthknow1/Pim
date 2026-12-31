@@ -9,7 +9,7 @@ enum UsageCount {
   static let sinceKey = "usageCountsSince"
 
   enum Category: String, CaseIterable {
-    case layout, auto, translation, rewrite, undo, quickActions, other
+    case layout, auto, translation, rewrite, check, undo, quickActions, other
 
     init(command: String, status: CommandStatus) {
       switch (command, status) {
@@ -25,6 +25,7 @@ enum UsageCount {
       case .auto: Localized("แก้อัตโนมัติ", "Auto").s
       case .translation: ShortcutAction.translation.title
       case .rewrite: ShortcutAction.rewrite.title
+      case .check: ShortcutAction.check.title
       case .undo: Localized("คืนข้อความเดิม", "Undo").s
       case .quickActions: ShortcutAction.quickActions.title
       case .other: Localized("คำสั่งอื่น", "Other commands").s

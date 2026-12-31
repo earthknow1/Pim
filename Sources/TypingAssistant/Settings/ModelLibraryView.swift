@@ -98,18 +98,20 @@ extension SettingsView {
         .accessibilityIdentifier("models.refresh")
       }
       VStack(alignment: .leading, spacing: SettingsStyle.headingGap) {
-        translationService
-        modelDivider
-        foundationService
-        modelDivider
-        speechService
+        if model.ai {
+          translationService
+          modelDivider
+          foundationService
+        }
+        if model.ai && model.voice.enabled { modelDivider }
+        if model.voice.enabled { speechService }
       }.modelCard().id(SettingsItem.ID.appleModelInfo)
       HStack {
         Text(Localized("โมเดลเสริม", "Add-on models").s).font(SettingsStyle.heading).fixedSize()
         Spacer()
         Text(model.storage).settingsDetail().multilineTextAlignment(.trailing)
       }.padding(.top, SettingsStyle.controlGap)
-      if model.models.cleanupFailed {
+      if model.ai && model.models.cleanupFailed {
         Text(
           Localized(
             "Pim ลบไฟล์โมเดลที่ไม่ได้ใช้บางรุ่นไม่สำเร็จ",
@@ -119,7 +121,7 @@ extension SettingsView {
         .settingsDetail().accessibilityIdentifier("models.cleanup")
       }
       let installed = Set(model.installedModels.map(\.id))
-      let options = model.modelOptions() + [model.lomasubItem]
+      let options = model.addOns()
       let installedItems = options.filter {
         if case .model(let id) = $0.id { return installed.contains(id) }
         return $0.id == .lomasubModel && model.voiceAssets.hasStoredFiles

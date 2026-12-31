@@ -153,6 +153,7 @@ python3 -B scripts/voice-lab/voice.py replay synthetic --case trim0 --repeat 5
 - [ผลสังเคราะห์ของ 085f512](baseline.md) รวมการอ่านกลับจากช่องข้อความและ Undo.
 - [เปรียบเทียบ Lomasub ทั้งสี่แบบบนชุด tune](lomasub-2026-12-16.md).
 - [เปรียบเทียบ Lomasub กับ OpenThai, Pruksa-Stream และ Paxa PoopeyASR-50M บนชุด tune](asr-2026-12-17.md).
+- [เปรียบเทียบ TinyASR บนชุด tune](asr-2026-12-30.md).
 - [วิธีตรวจ Voice ในแอป](../../docs/reference.md#ตรวจ-voice).
 
 ## ตรวจเครื่องมือโดยไม่ใช้ไมค์

@@ -683,7 +683,7 @@ private func recognitionError() -> NSError {
 @Test @MainActor func theLogSwitchAsksBeforeItDeletesFiles() async throws {
   let fm = FileManager.default
   let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  let suite = "TypingAssistantTests.\(UUID())"
+  let suite = TestSettings.suite("TypingAssistantTests")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer {
     try? fm.removeItem(at: folder)
@@ -726,7 +726,7 @@ private func recognitionError() -> NSError {
 @Test(arguments: [false, true]) @MainActor
 func switchingOffWaitsForTheCurrentLogWriteAndDropsWaitingEvents(reopen: Bool) async throws {
   let folder = try makeTemporaryDirectory()
-  let suite = "Log.\(UUID())"
+  let suite = TestSettings.suite("Log")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer {
     defaults.removePersistentDomain(forName: suite)
@@ -769,7 +769,7 @@ func switchingOffWaitsForTheCurrentLogWriteAndDropsWaitingEvents(reopen: Bool) a
 func deletingTheLogRefusesAChangedFolder(link: Bool) async throws {
   let fm = FileManager.default
   let root = try makeTemporaryDirectory()
-  let suite = "Log.\(UUID())"
+  let suite = TestSettings.suite("Log")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer {
     defaults.removePersistentDomain(forName: suite)
@@ -802,7 +802,7 @@ func deletingTheLogRefusesAChangedFolder(link: Bool) async throws {
 @Test @MainActor func retryingLogDeletionClearsTheFailureAfterTheFolderReturns() async throws {
   let fm = FileManager.default
   let root = try makeTemporaryDirectory()
-  let suite = "Log.\(UUID())"
+  let suite = TestSettings.suite("Log")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer {
     defaults.removePersistentDomain(forName: suite)
@@ -834,7 +834,7 @@ func aLinkedLogFolderReportsWhyTheFilesStay(parent: Bool) async throws {
   let fm = FileManager.default
   let root = try makeTemporaryDirectory()
   defer { try? fm.removeItem(at: root) }
-  let suite = "Log.\(UUID())"
+  let suite = TestSettings.suite("Log")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   let real = root.appending(path: "archive/Pim")

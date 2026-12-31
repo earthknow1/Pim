@@ -22,6 +22,12 @@ struct SettingsView: View {
 
   private enum Focus: Hashable { case search, sidebar }
 
+  private struct PageContent: Equatable {
+    let page: SettingsModel.Destination
+    let ai: Bool
+    let voice: Bool
+  }
+
   var body: some View {
     GeometryReader { geometry in
       HStack(spacing: 0) {
@@ -35,7 +41,7 @@ struct SettingsView: View {
           navigation
           Divider()
           ZStack {
-            ForEach(SettingsPane.allCases, id: \.self) { pane in
+            ForEach(model.panes, id: \.self) { pane in
               page(pane)
                 .opacity(model.pane == pane ? 1 : 0)
                 .allowsHitTesting(model.pane == pane)
@@ -51,15 +57,20 @@ struct SettingsView: View {
       switch dialog {
       case .applications: AppRulesSheet(model: model)
       case .usage: UsageSheet()
+      case .mistakes: MistakeSheet()
       case .exceptions: ExceptionsSheet(model: model)
       case .glossary: GlossarySheet()
       }
     }
-    .task(id: model.destination) {
+    .task(id: PageContent(page: model.destination, ai: model.ai, voice: model.voice.enabled)) {
       if model.pane == .localModels { await model.refreshModelLibrary() }
-      if model.pane == .ai { await model.refreshAppleServices() }
-      if model.pane == .voice { model.refreshVoice() }
+      if model.pane == .ai, model.ai { await model.refreshAppleServices() }
+      if model.pane == .voice, model.voice.enabled { model.refreshVoice() }
       if model.pane == .permissions { model.refreshVoiceAccess() }
+      if model.pane == .labs {
+        model.labs.refresh()
+        model.keyboardLab.refresh(checkMenu: true)
+      }
     }
     .alert(
       pendingConfirmation?.title ?? "",
@@ -227,7 +238,11 @@ struct SettingsView: View {
           } else if pane == .ai && model.destination == .languages {
             modelLanguages
           } else {
-            if pane == .shortcuts { shortcutsHeader }
+            if pane == .shortcuts {
+              Text(S.shortcutInstruction.s).settingsDetail()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(Array(model.groups(for: pane).enumerated()), id: \.offset) { index, group in
               if pane == .ai && index == 0 {
                 modelSelection(group)
@@ -298,17 +313,6 @@ struct SettingsView: View {
     }
   }
 
-  private var shortcutsHeader: some View {
-    VStack(alignment: .leading, spacing: SettingsStyle.detailGap) {
-      Text(S.shortcutInstruction.s).settingsDetail()
-      if !model.ai {
-        Text(S.aiDisabledHint.s).settingsDetail().accessibilityIdentifier("settings.aiDisabled")
-      }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .fixedSize(horizontal: false, vertical: true)
-  }
-
   func row(_ item: SettingsItem) -> some View {
     HStack(alignment: .top, spacing: SettingsStyle.rowGap) {
       Group {
@@ -343,6 +347,15 @@ struct SettingsView: View {
           Text(detail).settingsDetail()
             .accessibilitySortPriority(3)
             .accessibilityIdentifier("row.detail")
+        }
+        if item.id == .labsPimKeyboard, let error = model.keyboardLab.errorMessage {
+          Text(error).settingsDetail().accessibilityIdentifier("labs.pimKeyboard.error")
+        }
+        if item.id == .labsCorrections, model.pane == .labs {
+          ForEach(model.labs.recent) { entry in
+            Divider().padding(.vertical, SettingsStyle.detailGap)
+            RecentCorrectionRow(model: model, entry: entry)
+          }
         }
         if item.id == .voiceMicrophone, let access = model.deniedVoiceAccess {
           Button(access.actionTitle) { access.open() }
@@ -387,20 +400,13 @@ struct SettingsView: View {
   }
 
   private func itemEnabled(_ id: SettingsItem.ID) -> Bool {
-    switch id {
-    case .shortcut(let action): model.enabled(action)
-    case .selectionButton, .modelName: model.ai
-    case .notice: model.noticesEnabled
-    default: true
-    }
+    if case .notice = id { model.noticesEnabled } else { true }
   }
 
   @ViewBuilder private func controls(_ item: SettingsItem) -> some View {
     switch item.id {
     case .voiceEnabled:
-      toggle(item, "voice.enabled", model.voice.enabled) { enabled in
-        model.editVoice { $0.enabled = enabled }
-      }
+      toggle(item, "voice.enabled", model.voice.enabled, model.setVoiceEnabled)
     case .voiceModelName:
       toggle(item, "voice.modelName", model.showsVoiceModelName, model.setShowsVoiceModelName)
     case .voiceEngine, .voiceLanguage, .voiceMicrophone, .voiceAssets, .voiceShortcuts:
@@ -409,12 +415,23 @@ struct SettingsView: View {
       voiceAssetControls
     case .voiceShortcut(let gesture):
       voiceShortcutControl(gesture, item: item)
+    case .labsPimKeyboard, .labsStatus, .labsWebEditors, .labsCorrections, .labsCounts,
+      .labsFile:
+      labsControl(item)
     case .caps:
       toggle(item, "capsNoDelay", model.caps, model.setCaps)
     case .auto:
-      toggle(item, "autoFix", model.auto, model.setAuto)
-    case .smartFix:
-      toggle(item, "smartFix", model.smartFix, model.setSmartFix)
+      choice(item.title, model.typingMode, set: model.setTypingMode) { $0.title }
+        .help(item.help).accessibilityIdentifier("typingMode")
+    case .spelling:
+      spellingMenu(item)
+    case .captureText:
+      toggle(item, "captureText.enabled", model.captureText, model.setCaptureText)
+    case .captureShortcut:
+      Button(S.openShortcuts.s) {
+        model.select(.shortcuts)
+        model.revealRow(.shortcut(.captureText))
+      }.accessibilityIdentifier("captureText.shortcut")
     case .exceptions:
       Button(Localized("แก้ไข…", "Edit…").s) { model.dialog = .exceptions }
         .accessibilityIdentifier("exceptions.open")
@@ -428,23 +445,34 @@ struct SettingsView: View {
     case .modelName:
       toggle(item, "ai.modelName", model.showsModelName, model.setShowsModelName)
     case .resultPosition:
-      choice(item, model.resultPosition, set: model.setResultPosition) { $0.title }
-        .settingsPicker().help(item.help).accessibilityIdentifier("ai.resultPosition")
+      choice(item.title, model.resultPosition, set: model.setResultPosition) { $0.title }
+        .help(item.help).accessibilityIdentifier("ai.resultPosition")
     case .resultMode(let action):
-      choice(item, model.resultMode(for: action), set: { model.setResultMode($0, for: action) }) {
+      choice(
+        item.title, model.resultMode(for: action), set: { model.setResultMode($0, for: action) }
+      ) {
         $0.title
       }
-      .settingsPicker().accessibilityIdentifier("ai.resultMode.\(action.rawValue)")
+      .accessibilityIdentifier("ai.resultMode.\(action.rawValue)")
     case .comparison(let action):
-      choice(item, model.comparison(for: action), set: { model.setComparison($0, for: action) }) {
+      choice(
+        item.title, model.comparison(for: action), set: { model.setComparison($0, for: action) }
+      ) {
         $0.title
       }
-      .settingsPicker().accessibilityIdentifier("ai.comparison.\(action.rawValue)")
+      .accessibilityIdentifier("ai.comparison.\(action.rawValue)")
     case .tone:
-      choice(item, model.tone, set: model.setTone) {
+      choice(item.title, model.tone, set: model.setTone) {
         $0.title(thai: Preferences.resolvedLanguage == .thai)
       }
-      .settingsPicker().help(item.help).accessibilityIdentifier("ai.rewriteTone")
+      .help(item.help).accessibilityIdentifier("ai.rewriteTone")
+    case .checkEnglish:
+      toggle(item, "ai.checkEnglish", model.checksEnglish, model.setChecksEnglish)
+    case .countMistakes:
+      toggle(item, "ai.countMistakes", model.countsMistakes, model.setCountsMistakes)
+    case .mistakes:
+      Button(Localized("ดูเรื่องที่ผิดบ่อย…", "View repeated mistakes…").s) { model.dialog = .mistakes }
+        .accessibilityIdentifier("mistakes.open")
     case .translationTarget:
       TranslationTargetPicker(
         title: item.title,
@@ -480,16 +508,8 @@ struct SettingsView: View {
     case .login:
       toggle(item, "login", model.login, model.setLogin)
     case .language:
-      Picker(
-        item.title, selection: Binding(get: { model.language }, set: { model.setLanguage($0) })
-      ) {
-        ForEach(AppLanguage.allCases, id: \.self) {
-          Text(SettingsModel.languages[$0] ?? $0.rawValue).tag($0)
-        }
-      }
-      .pickerStyle(.segmented).labelsHidden().fixedSize()
-      .accessibilityIdentifier("language")
-      .help(item.help)
+      choice(item.title, model.language, set: model.setLanguage) { $0.label.s }
+        .help(item.help).accessibilityIdentifier("language")
     case .voicePermission(let access):
       let id = "permission." + access.rawValue
       switch model.voiceAccess[access] {
@@ -689,17 +709,36 @@ struct SettingsView: View {
     }
   }
 
-  func choice<Value: CaseIterable & Hashable>(
-    _ item: SettingsItem, _ get: @autoclosure @escaping @MainActor () -> Value,
-    set: @escaping @MainActor (Value) -> Void, title: @escaping (Value) -> String
-  ) -> some View where Value.AllCases: RandomAccessCollection {
-    Picker(item.title, selection: Binding(get: { get() }, set: { set($0) })) {
-      ForEach(Value.allCases, id: \.self) { Text(title($0)).tag($0) }
+  private func spellingMenu(_ item: SettingsItem) -> some View {
+    Menu(model.spellingSummary) {
+      ForEach(SpellingLanguage.allCases, id: \.self) { language in
+        Toggle(
+          language.title,
+          isOn: Binding(
+            get: { model.isSpellingEnabled(language) },
+            set: { model.setSpelling(language, enabled: $0) }
+          )
+        )
+      }
     }
-    .labelsHidden()
+    .settingsMenu()
+    .accessibilityLabel(Text(item.title))
+    .accessibilityValue(Text(model.spellingSummary))
+    .accessibilityIdentifier("spelling")
   }
 
-  private func toggle(
+  func choice<Value: CaseIterable & Hashable>(
+    _ title: String, _ get: @autoclosure @escaping @MainActor () -> Value,
+    set: @escaping @MainActor (Value) -> Void,
+    label: @escaping (Value) -> String
+  ) -> some View where Value.AllCases: RandomAccessCollection {
+    Picker(title, selection: Binding(get: { get() }, set: { set($0) })) {
+      ForEach(Value.allCases, id: \.self) { Text(label($0)).tag($0) }
+    }
+    .settingsPicker()
+  }
+
+  func toggle(
     _ item: SettingsItem, _ id: String, _ isOn: Bool, _ set: @escaping @MainActor (Bool) -> Void
   ) -> some View {
     Toggle(item.title, isOn: Binding(get: { isOn }, set: { set($0) }))
@@ -785,11 +824,16 @@ extension View {
       .fixedSize(horizontal: false, vertical: true)
   }
 
-  @ViewBuilder func settingsPicker(width: CGFloat = SettingsStyle.aiPickerWidth) -> some View {
+  func settingsPicker(width: CGFloat = SettingsStyle.pickerWidth) -> some View {
+    labelsHidden().pickerStyle(.menu).settingsMenu(width: width)
+  }
+
+  @ViewBuilder func settingsMenu(width: CGFloat = SettingsStyle.pickerWidth) -> some View {
+    let menu = controlSize(.small)
     if #available(macOS 26, *) {
-      buttonSizing(.flexible).frame(width: width)
+      menu.buttonSizing(.flexible).frame(width: width, alignment: .trailing)
     } else {
-      frame(width: width, alignment: .trailing)
+      menu.frame(width: width, alignment: .trailing)
     }
   }
 }

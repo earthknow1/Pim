@@ -442,8 +442,8 @@ func voiceCaptureRechecksCancellationAfterPreparation(cancel: Bool) async {
   #expect(statuses == ["ready", "inserted", "replaced"])
   #expect(field.view.string.hasPrefix("เดิม "))
   #expect(field.view.string.contains("ประชุม"))
-  #expect(controller.canUndo)
-  #expect(await controller.undo())
+  #expect(controller.session.canUndo)
+  #expect(await controller.session.undo())
   #expect(field.view.string == "เดิม ")
 }
 
@@ -496,7 +496,7 @@ func voiceCaptureRechecksCancellationAfterPreparation(cancel: Bool) async {
   #expect(captures == 1)
   #expect(field.view.string == "intro นัด ไทย 10:30")
   #expect(events.map(\.status) == ["ready", "inserted", "replaced"])
-  #expect(await controller.undo())
+  #expect(await controller.session.undo())
   #expect(field.view.string == "intro ไทย 10:30")
 }
 
@@ -540,7 +540,7 @@ func voiceCaptureRechecksCancellationAfterPreparation(cancel: Bool) async {
   try await waitForVoice { !voice.isActive }
   #expect(field.view.string == "draft first second")
   #expect(events.map(\.status) == ["cancelled", "inserted", "replaced"])
-  #expect(await voice.undo())
+  #expect(await voice.session.undo())
   #expect(field.view.string == "draft first")
 }
 
@@ -679,9 +679,9 @@ func voiceCaptureRechecksCancellationAfterPreparation(cancel: Bool) async {
   #expect(field.view.string == (accepted ? "keep words" : "keep word"))
   let status = accepted ? "replaced" : input == "escape" ? "cancelled" : "stale"
   #expect(events.last?.status == status)
-  #expect(voice.canUndo == accepted)
+  #expect(voice.session.canUndo == accepted)
   if accepted {
-    #expect(await voice.undo())
+    #expect(await voice.session.undo())
     #expect(field.view.string == "keep ")
   }
 
@@ -694,7 +694,7 @@ func voiceCaptureRechecksCancellationAfterPreparation(cancel: Bool) async {
   callbacks[1](.final("fresh"))
   try await waitForVoice { !voice.isActive }
   #expect(field.view.string.contains("fresh"))
-  #expect(await voice.undo())
+  #expect(await voice.session.undo())
   #expect(field.view.string == beforeRestart)
 }
 

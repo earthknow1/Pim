@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/LabsRecord.swift",
+  "boundary": "Right applies the visible corrections as one edit. After readback, Labs keeps up to 20 recent corrections in memory and removes entries for a verified Undo.",
+  "noLogReason": "The recent corrections list already gives feedback on successful edits. Recording individual words or acceptance events in diagnostics would disclose typing activity.",
+  "metadata": [],
+  "privacy": "Never copy original or corrected words from recent history to logs, exports or preferences. Forget them on Clear or quit. Saving an exception requires a separate user action.",
+  "test": "Tests/TypingAssistantCoreTests/LiveCorrectionTests.swift#rightReplacesOnceEvenWithoutBounds",
+  "verification": "Accept two synthetic suggestions twice in quick succession, with and without web text bounds. Check one write and two in-memory entries, then verify Undo restores the original text and removes both entries."
+}

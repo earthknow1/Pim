@@ -404,11 +404,11 @@ struct TextReplacement {
   public func clearWarmedFocus() { warmedFocus = nil }
 
   /// Warms Electron's AX tree asynchronously before preflight without blocking the main thread.
-  public func warmFocusAsync() async {
+  public func warmFocusAsync(forLayout layout: Bool = false) async {
     warmedFocus = nil
     guard ControlAccess.isFull, !IsSecureEventInputEnabled(), let pid = KeyboardFocus.pid
     else { return }
-    guard let element = await FocusedElement.ofAsync(pid: pid), !Task.isCancelled,
+    guard let element = await FocusedElement.ofAsync(pid: pid, layout: layout), !Task.isCancelled,
       ControlAccess.isFull, !IsSecureEventInputEnabled(), KeyboardFocus.pid == pid
     else { return }
     warmedFocus = (pid, element, .now)
@@ -448,7 +448,7 @@ struct TextReplacement {
     isTerminal(bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
   }
 
-  static func isTerminal(bundle: String?) -> Bool {
+  package static func isTerminal(bundle: String?) -> Bool {
     guard let bundle else { return false }
     return retypeTerminals.contains(bundle)
       || ["net.kovidgoyal.kitty", "org.alacritty", "dev.warp.Warp-Stable"].contains(bundle)
@@ -823,6 +823,8 @@ struct TextReplacement {
   package struct AISelectionAccess {
     package var dragSelection: DragSelection?
     package var hasSelection = false
+    /// Text is selected, and it is more than a command may take.
+    package var isTooLong = false
     package var bounds: CGRect?
     package var containerBounds: CGRect?
     package var text: String?
@@ -1001,8 +1003,10 @@ struct TextReplacement {
 
     // An unsupported read can fall through. A changed selection ends the entire acquisition,
     // even if the provider restores the original range before the command's final check.
+    var isTooLong = (selectedRange?.length ?? 0) > 16_384
     @MainActor func checked(_ text: String?) throws -> String? {
       guard matchesDrag() else { throw CommandStatus.stale }
+      if let text, !Command.translation.acceptsSourceLength(text) { isTooLong = true }
       return text
     }
     @MainActor func selectedText() throws -> String? {
@@ -1036,15 +1040,18 @@ struct TextReplacement {
         else { return nil }
         return first
       })
-    guard query.active(), let selection, selectedRange != nil || selection.text != nil else {
-      return .init()
-    }
+    guard query.active(), let selection,
+      selectedRange != nil || selection.text != nil || isTooLong
+    else { return .init() }
     let origin = AISelectionOrigin(
       element: target, focus: query.focused, window: query.window, range: selectedRange,
       marker: selection.marker)
+    // Without a range, a shorter second reading may be a part of the first one.
+    isTooLong = isTooLong && (selection.text == nil || selectedRange == nil)
+    let text = isTooLong ? nil : selection.text
     return AISelectionAccess(
-      dragSelection: selection.text == nil ? nil : original,
-      hasSelection: true, text: selection.text, origin: origin)
+      dragSelection: text != nil || isTooLong ? original : nil,
+      hasSelection: true, isTooLong: isTooLong, text: text, origin: origin)
   }
 
   static func selectionMarkerBounds(_ marker: CFTypeRef, read: (CFTypeRef) -> CGRect?) -> CGRect? {
@@ -1350,11 +1357,22 @@ struct TextReplacement {
     return error == .attributeUnsupported || error == .noValue
   }
 
+  nonisolated static let rangeReplacement = "AXReplaceRangeWithText"
+
+  nonisolated static func replaceRange(_ range: NSRange, with text: String, in element: AXUIElement)
+    -> (AXError, Bool?)
+  {
+    guard let value = rangeValue(range) else { return (.illegalArgument, nil) }
+    let parameters = ["AXReplacementRange": value, "AXReplacementText": text] as CFDictionary
+    let reply = element.directParameterizedAttribute(rangeReplacement, parameters)
+    return (reply.status, reply.value as? Bool)
+  }
+
   private func fieldCapabilities(_ element: AXUIElement) -> FieldCapabilities {
     if let capabilities, CFEqual(capabilities.element, element) { return capabilities }
     capabilities = nil
     let names = parameterizedAttributes(element)
-    let supportsRange = names?.contains("AXReplaceRangeWithText") == true
+    let supportsRange = names?.contains(Self.rangeReplacement) == true
     let writable =
       supportsRange
       ? true
@@ -1619,10 +1637,7 @@ struct TextReplacement {
             }
         },
         write: { range, text in
-          guard let value = Self.rangeValue(range) else { return (.illegalArgument, nil) }
-          let parameters = ["AXReplacementRange": value, "AXReplacementText": text] as CFDictionary
-          let reply = element.directParameterizedAttribute("AXReplaceRangeWithText", parameters)
-          return (reply.status, reply.value as? Bool)
+          Self.replaceRange(range, with: text, in: element)
         },
         readback: { range, text, caret in
           await self.verifiedReplacement(
@@ -2075,7 +2090,7 @@ struct TextReplacement {
     element.attribute(kAXSelectedTextRangeAttribute).value.flatMap { range($0) }
   }
 
-  static func range(_ raw: CFTypeRef) -> NSRange? {
+  nonisolated static func range(_ raw: CFTypeRef) -> NSRange? {
     // The other app chooses these numbers, and callers add text lengths to them.
     let offsets = 0...Int(Int32.max)
     guard let range = decodeValue(raw, as: .cfRange, into: CFRange()),
@@ -2084,7 +2099,9 @@ struct TextReplacement {
     return NSRange(location: range.location, length: range.length)
   }
 
-  static func decodeValue<T>(_ raw: CFTypeRef?, as type: AXValueType, into initial: T) -> T? {
+  nonisolated static func decodeValue<T>(
+    _ raw: CFTypeRef?, as type: AXValueType, into initial: T
+  ) -> T? {
     guard let raw, CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
     var value = initial
     guard
@@ -2107,7 +2124,7 @@ struct TextReplacement {
     return element.setAttribute(kAXSelectedTextRangeAttribute, to: value) == .success
   }
 
-  private static func rangeValue(_ range: NSRange) -> AXValue? {
+  nonisolated static func rangeValue(_ range: NSRange) -> AXValue? {
     var value = CFRange(location: range.location, length: range.length)
     return AXValueCreate(.cfRange, &value)
   }
@@ -2115,7 +2132,7 @@ struct TextReplacement {
 
 @MainActor extension AXUIElement {
   // Bounds and explicit range writes use the AX call without changing the query budget.
-  fileprivate func directParameterizedAttribute(_ name: String, _ parameter: CFTypeRef)
+  nonisolated fileprivate func directParameterizedAttribute(_ name: String, _ parameter: CFTypeRef)
     -> (status: AXError, value: CFTypeRef?)
   {
     var value: CFTypeRef?

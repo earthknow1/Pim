@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistant/MistakeCount.swift",
+  "boundary": "Counting starts only when Replace writes a Check result into the selection. The kinds of the latest Undo record stay in the session, and Undo in Pim takes their counts back.",
+  "noLogReason": "Counting writes no trace of its own: the kinds, their numbers and the day stay in the app's own settings. The existing Check replacement and Undo traces stay as they are.",
+  "metadata": [],
+  "privacy": "Store only the kind of mistake, its number and the day counting started, on this Mac. Never store or log the words, a sentence, its length, the app or a time of use.",
+  "test": "Tests/TypingAssistantCoreTests/MistakeCountTests.swift#whatIsStoredHoldsNoWordOfTheText",
+  "verification": "Replace a synthetic Check sentence and read back every value in the test suite's defaults domain. Require only the expected kind counts and the day, and reject every word of the source and corrected sentence."
+}

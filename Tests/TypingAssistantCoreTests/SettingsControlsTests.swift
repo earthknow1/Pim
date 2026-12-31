@@ -1,6 +1,7 @@
 import Foundation
 import ServiceManagement
 import Testing
+import TypingAssistantCore
 
 @testable import TypingAssistant
 
@@ -13,6 +14,9 @@ import Testing
 }
 
 @Test @MainActor func settingsSearchPrefersAnExactTitleOverAnEarlierKeyword() {
+  let restoreFeatures = preserveDefaults(featureKeys)
+  defer { restoreFeatures() }
+  turnOn(.ai)
   for language in [AppLanguage.english, .thai] {
     let restore = overrideSettingsAppearance(language, mode: .apple)
     defer { restore() }
@@ -224,4 +228,178 @@ func settingsCapsReconnectDuringDisable(reenable: Bool, cancelled: Bool) async t
   #expect(writes == (cancelled ? [false] : [false, true]))
   #expect(setting.enabled && Preferences.capsLockNoDelay)
   #expect(setting.failed == !reenable)
+}
+
+@Test @MainActor func pickingTheSameTypingModeKeepsItOnAndDoesNotChangeSpelling() throws {
+  let restore = preserveDefaults([
+    "layoutMode", LabsRecord.switchKey, LabsRecord.spellingKey, LabsRecord.englishSpellingKey,
+  ])
+  defer { restore() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  Preferences.selectMode("Manual")
+  let labs = LabsRecord(defaults: .standard, folder: root)
+  labs.setOn(false)
+  labs.setSpelling(.thai, enabled: true)
+  labs.setSpelling(.english, enabled: false)
+  let model = SettingsModel(labs: labs)
+  var changes = 0
+  model.onModeChange = { changes += 1 }
+
+  #expect(model.typingMode == .off)
+  for (index, mode) in [SettingsModel.TypingMode.suggest, .auto, .off].enumerated() {
+    model.setTypingMode(mode)
+    model.setTypingMode(mode)
+    #expect(changes == index + 1)
+    #expect(
+      model.typingMode == mode && labs.spellingLanguages == [.thai] && labs.spellingEnabled)
+    #expect(labs.isOn == (mode == .suggest))
+    #expect(Preferences.mode == (mode == .auto ? "Auto" : "Manual"))
+    let reopened = SettingsModel(labs: LabsRecord(defaults: .standard, folder: root))
+    #expect(reopened.typingMode == mode && reopened.spellingLanguages == [.thai])
+  }
+  #expect(labs.detection(in: nil) == nil)
+  #expect(Preferences.commandEnabled(.layout) && Preferences.commandEnabled(.undo))
+
+  for mode in [SettingsModel.TypingMode.suggest, .auto] {
+    model.toggleTypingMode(mode)
+    #expect(model.typingMode == mode)
+    model.toggleTypingMode(mode)
+    #expect(model.typingMode == .off)
+  }
+}
+
+@Test(arguments: [AppLanguage.english, .thai])
+@MainActor func typingModeExplainsOnlyTheAvailableShortcut(language: AppLanguage) throws {
+  let restore = preserveDefaults([
+    "layoutMode", LabsRecord.switchKey, "shortcut.layout", "appLanguage",
+  ])
+  defer { restore() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  Preferences.setLanguage(language)
+  let model = SettingsModel(labs: LabsRecord(defaults: .standard, folder: root))
+  func detail() throws -> String {
+    try #require(model.groups(for: .general).flatMap(\.items).first { $0.id == .auto }?.detail)
+  }
+  let key = Shortcut(key: 40, flags: [.maskControl, .maskShift])
+  model.assign(key, to: .shortcut(.layout))
+  model.setTypingMode(.suggest)
+  let suggest = try detail()
+  #expect(suggest.contains(key.title) && !suggest.contains("Right"))
+  model.setTypingMode(.auto)
+  let automatic = try detail()
+  #expect(!automatic.contains(key.title) && !automatic.contains("Right"))
+  model.setTypingMode(.off)
+  let off = try detail()
+  #expect(off.contains(key.title) && !off.contains("Right"))
+  model.assign(.unassigned, to: .shortcut(.layout))
+  for mode in [SettingsModel.TypingMode.suggest, .off] {
+    model.setTypingMode(mode)
+    let text = try detail()
+    #expect(!text.contains(key.title) && !text.contains("⇧⌫") && !text.contains("—"))
+  }
+}
+
+@Test @MainActor func spellingLanguagesPersistAllCombinationsIndependentlyOfTypingMode() throws {
+  let restore = preserveDefaults([
+    "layoutMode", LabsRecord.switchKey, LabsRecord.spellingKey, LabsRecord.englishSpellingKey,
+  ])
+  defer { restore() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  for key in [LabsRecord.switchKey, LabsRecord.spellingKey, LabsRecord.englishSpellingKey] {
+    UserDefaults.standard.removeObject(forKey: key)
+  }
+  Preferences.selectMode("Manual")
+  let labs = LabsRecord(defaults: .standard, folder: root)
+  let model = SettingsModel(labs: labs)
+  var modeChanges = 0
+  model.onModeChange = { modeChanges += 1 }
+
+  let steps: [(language: SpellingLanguage, enabled: Bool, expected: Set<SpellingLanguage>)] = [
+    (.thai, true, [.thai]),
+    (.english, true, [.thai, .english]),
+    (.thai, false, [.english]),
+    (.english, false, []),
+  ]
+  #expect(model.spellingLanguages.isEmpty && !labs.spellingEnabled)
+  model.setSpelling(.thai, enabled: false)
+  model.setSpelling(.english, enabled: false)
+  #expect(modeChanges == 0)
+
+  for (index, step) in steps.enumerated() {
+    model.setSpelling(step.language, enabled: step.enabled)
+    model.setSpelling(step.language, enabled: step.enabled)
+    #expect(modeChanges == index + 1)
+    #expect(model.spellingLanguages == step.expected)
+    #expect(model.isSpellingEnabled(.thai) == step.expected.contains(.thai))
+    #expect(model.isSpellingEnabled(.english) == step.expected.contains(.english))
+    #expect(labs.spellingEnabled == !step.expected.isEmpty)
+    #expect(model.typingMode == .off && !labs.isOn && Preferences.mode == "Manual")
+    let reopened = SettingsModel(labs: LabsRecord(defaults: .standard, folder: root))
+    #expect(reopened.spellingLanguages == step.expected)
+    #expect(reopened.typingMode == .off)
+  }
+
+  for mode in SettingsModel.TypingMode.allCases {
+    model.setTypingMode(mode)
+    let before = modeChanges
+    model.setSpelling(.english, enabled: true)
+    #expect(modeChanges == before + 1)
+    #expect(model.typingMode == mode && model.spellingLanguages == [.english])
+    model.setSpelling(.english, enabled: false)
+    #expect(modeChanges == before + 2)
+    #expect(model.typingMode == mode && model.spellingLanguages.isEmpty)
+  }
+}
+
+@Test(arguments: [AppLanguage.english, .thai])
+@MainActor func spellingSummaryAndDetailReflectActiveLanguages(language: AppLanguage) throws {
+  let restore = preserveDefaults([
+    "appLanguage", LabsRecord.spellingKey, LabsRecord.englishSpellingKey,
+  ])
+  defer { restore() }
+  let root = try makeTemporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  for key in [LabsRecord.spellingKey, LabsRecord.englishSpellingKey] {
+    UserDefaults.standard.removeObject(forKey: key)
+  }
+  Preferences.setLanguage(language)
+  let labs = LabsRecord(defaults: .standard, folder: root)
+  let model = SettingsModel(labs: labs)
+
+  let thaiWord = language == .thai ? "ภาษาไทย" : "Thai"
+  let englishWord = language == .thai ? "ภาษาอังกฤษ" : "English"
+  #expect(SpellingLanguage.thai.title == (language == .thai ? "ไทย" : "Thai"))
+  #expect(SpellingLanguage.english.title == (language == .thai ? "อังกฤษ" : "English"))
+
+  func spellingItem() throws -> SettingsItem {
+    try #require(model.groups(for: .general).flatMap(\.items).first { $0.id == .spelling })
+  }
+
+  let combinations: [(thai: Bool, english: Bool, summary: String)] = [
+    (false, false, language == .thai ? "เปิด 0 จาก 2" : "0 of 2 on"),
+    (true, false, language == .thai ? "เปิด 1 จาก 2" : "1 of 2 on"),
+    (false, true, language == .thai ? "เปิด 1 จาก 2" : "1 of 2 on"),
+    (true, true, language == .thai ? "เปิด 2 จาก 2" : "2 of 2 on"),
+  ]
+  for state in combinations {
+    model.setSpelling(.thai, enabled: state.thai)
+    model.setSpelling(.english, enabled: state.english)
+    #expect(model.spellingSummary == state.summary)
+    let item = try spellingItem()
+    #expect(item.title == S.spelling.s)
+    let detail = try #require(item.detail)
+    switch (state.thai, state.english) {
+    case (false, false):
+      #expect(detail == S.spellingDetail.s)
+    case (true, false):
+      #expect(detail.contains(thaiWord) && !detail.contains(englishWord))
+    case (false, true):
+      #expect(detail.contains(englishWord) && !detail.contains(thaiWord))
+    case (true, true):
+      #expect(detail.contains(thaiWord) && detail.contains(englishWord))
+    }
+  }
 }

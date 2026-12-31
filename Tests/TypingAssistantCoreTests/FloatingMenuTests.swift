@@ -12,7 +12,7 @@ import Testing
   return panel
 }
 
-@MainActor private func markerRange(_ start: UInt8, _ end: UInt8) -> AXTextMarkerRange {
+@MainActor func markerRange(_ start: UInt8, _ end: UInt8) -> AXTextMarkerRange {
   AXTextMarkerRangeCreate(
     nil, AXTextMarkerCreate(nil, [start], 1), AXTextMarkerCreate(nil, [end], 1))
 }

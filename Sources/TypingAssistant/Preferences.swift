@@ -14,23 +14,39 @@ enum ModelMode: String, CaseIterable {
   }
 }
 
-enum ShortcutAction: String, CaseIterable, Sendable {
-  case layout, undo, quickActions, rewrite, translation, screenshot, captureText
+enum OptionalFeature: CaseIterable, Sendable {
+  case voice, ai, captureText, check
+}
 
+typealias ShortcutAction = ShortcutID
+typealias Shortcut = KeyboardShortcut
+
+extension ShortcutAction {
   /// Floating AI controls stay English-only regardless of App language.
   var floatingTitle: String {
     switch self {
     case .translation: "Translate"
     case .rewrite: "Rewrite"
+    case .check: "Check"
     case .quickActions: "Quick Actions"
     case .screenshot: "Translate Screenshot"
     case .captureText: "Capture Text to Clipboard"
     case .layout, .undo: ""
     }
   }
-  var floatingLoadingTitle: String { self == .translation ? "Translating…" : "Rewriting…" }
+  var floatingLoadingTitle: String {
+    switch self {
+    case .translation: "Translating…"
+    case .check: "Checking…"
+    default: "Rewriting…"
+    }
+  }
   var floatingFailureTitle: String {
-    self == .translation ? "Couldn’t translate" : "Couldn’t rewrite"
+    switch self {
+    case .translation: "Couldn’t translate"
+    case .check: "Couldn’t check"
+    default: "Couldn’t rewrite"
+    }
   }
   @MainActor var shortcutHelp: String {
     let shortcut = Preferences.shortcut(self)
@@ -40,11 +56,19 @@ enum ShortcutAction: String, CaseIterable, Sendable {
 
   var isAI: Bool { self == .quickActions || self == .screenshot || aiCommand != nil }
   var isScreenCapture: Bool { self == .screenshot || self == .captureText }
+  var feature: OptionalFeature? {
+    switch self {
+    case .check: .check
+    case .captureText: .captureText
+    default: isAI ? .ai : nil
+    }
+  }
 
   var aiCommand: Command? {
     switch self {
     case .translation: .translation
     case .rewrite: .rewrite
+    case .check: .check
     case .layout, .undo, .quickActions, .screenshot, .captureText: nil
     }
   }
@@ -58,6 +82,7 @@ enum ShortcutAction: String, CaseIterable, Sendable {
     case .captureText: Localized("คัดลอกข้อความจากหน้าจอ", "Capture Text to Clipboard").s
     case .translation: Localized("แปลภาษา", "Translate").s
     case .rewrite: Localized("เรียบเรียงใหม่", "Rewrite").s
+    case .check: Localized("ตรวจภาษาอังกฤษ", "Check English").s
     }
   }
 
@@ -85,8 +110,8 @@ enum ShortcutAction: String, CaseIterable, Sendable {
       ).s
     case .captureText:
       Localized(
-        "กดปุ่มลัดแล้วลากครอบพื้นที่บนจอเพื่อคัดลอกข้อความ ใช้ได้แม้ปิด AI และต้องอนุญาตให้ Pim บันทึกหน้าจอ",
-        "Press the shortcut, then drag over a screen area to copy its text. Works without AI and requires Screen Recording."
+        "กดปุ่มลัดแล้วลากครอบพื้นที่บนจอเพื่อคัดลอกข้อความ ต้องอนุญาตให้ Pim บันทึกหน้าจอ",
+        "Press the shortcut, then drag over a screen area to copy its text. Requires Screen Recording."
       ).s
     case .translation:
       Localized(
@@ -98,64 +123,17 @@ enum ShortcutAction: String, CaseIterable, Sendable {
         "เรียบเรียงข้อความที่เลือกใหม่โดยคงภาษาเดิม ถ้าไม่ได้เลือกข้อความ จะเปิดคำสั่งด่วนให้พิมพ์หรือวาง",
         "Rewrite the selection in the same language. With no selection, Quick Actions opens so you can type or paste."
       ).s
-    }
-  }
-
-  var defaultShortcut: Shortcut {
-    switch self {
-    case .layout: Shortcut(key: 51, flags: .maskShift)
-    case .undo: .controlOptionCommand(22)
-    case .screenshot: .controlOptionCommand(23)
-    case .captureText: .controlOptionCommand(26)
-    case .translation: .controlOptionCommand(28)
-    case .rewrite: .controlOptionCommand(25)
-    case .quickActions: .controlOptionCommand(29)
+    case .check:
+      Localized(
+        "หาจุดที่ผิดในข้อความภาษาอังกฤษที่เลือก พร้อมบอกเหตุผล ข้อความเดิมจะเปลี่ยนเมื่อกด Replace เท่านั้น",
+        "Finds mistakes in the English text you selected and says why. Your text changes only when you press Replace."
+      ).s
     }
   }
 }
 
-struct Shortcut: Codable, Equatable, Sendable {
-  static let unassigned = Shortcut(key: -1, flags: [])
-  fileprivate static func controlOptionCommand(_ key: Int64) -> Shortcut {
-    Shortcut(key: key, flags: [.maskControl, .maskAlternate, .maskCommand])
-  }
-
-  let key: Int64
-  let modifiers: UInt64
-  static let modifierMask: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand, .maskShift]
-
-  init(key: Int64, flags: CGEventFlags) {
-    self.key = key
-    modifiers = flags.intersection(Self.modifierMask).rawValue
-  }
-
+extension Shortcut {
   @MainActor var title: String { label(thai: Preferences.resolvedLanguage == .thai) }
-
-  func label(thai: Bool) -> String {
-    if self == .unassigned { return "—" }
-    let flags = CGEventFlags(rawValue: modifiers)
-    let prefix = [
-      (CGEventFlags.maskControl, "⌃"), (.maskAlternate, "⌥"),
-      (.maskShift, "⇧"), (.maskCommand, "⌘"),
-    ]
-    .filter { flags.contains($0.0) }.map(\.1).joined()
-    return prefix + (keyName ?? (thai ? "ปุ่ม \(key)" : "Key \(key)"))
-  }
-
-  var keyName: String? {
-    let names: [Int64: String] = [
-      0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V",
-      11: "B", 12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T", 18: "1", 19: "2", 20: "3",
-      21: "4",
-      22: "6", 23: "5", 24: "=", 25: "9", 26: "7", 27: "-", 28: "8", 29: "0", 30: "]", 31: "O",
-      32: "U",
-      33: "[", 34: "I", 35: "P", 36: "↩", 37: "L", 38: "J", 39: "'", 40: "K", 41: ";",
-      42: "\\",
-      43: ",", 44: "/", 45: "N", 46: "M", 47: ".", 48: "⇥", 49: "␣", 50: "`", 51: "⌫",
-      53: "⎋", 57: "⇪", 123: "←", 124: "→", 125: "↓", 126: "↑",
-    ]
-    return names[key]
-  }
 }
 
 enum ModelTask: String, CaseIterable {
@@ -256,6 +234,18 @@ enum AppKeyboard: CaseIterable {
 }
 
 @MainActor enum Preferences {
+  struct KeyboardRestore {
+    private static let key = "keyboardLab.previousInputSource"
+    private let defaults: UserDefaults
+
+    init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    var sourceID: String? {
+      get { defaults.string(forKey: Self.key) }
+      nonmutating set { defaults.set(newValue, forKey: Self.key) }
+    }
+  }
+
   private nonisolated static let recordingLock = OSAllocatedUnfairLock(initialState: false)
   nonisolated static var isRecording: Bool { recordingLock.withLock { $0 } }
 
@@ -265,16 +255,32 @@ enum AppKeyboard: CaseIterable {
   }
 
   private static func savedShortcut(_ action: ShortcutAction, defaults: UserDefaults) -> Shortcut? {
-    guard let data = defaults.data(forKey: "shortcut.\(action.rawValue)") else { return nil }
-    return try? JSONDecoder().decode(Shortcut.self, from: data)
+    action.saved(in: defaults)
   }
 
   private static let shortcutMigration = "migratedNumberRowShortcuts"
+
+  private static func seedFeatures(defaults: UserDefaults) {
+    let ranBefore =
+      [
+        shortcutMigration, "modelMode", "automaticModels", "layoutMode", "aiEnabled",
+        "hasSeenPermissionSetup",
+      ].contains { defaults.object(forKey: $0) != nil }
+      || ShortcutAction.allCases.contains { savedShortcut($0, defaults: defaults) != nil }
+    func seed(_ value: Bool, _ key: String) {
+      if defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+    }
+    seed(ranBefore, captureTextKey)
+    if !ranBefore { seed(true, LabsRecord.switchKey) }
+    // Last, because this key alone makes the next start count as an upgrade.
+    seed(ranBefore, "aiEnabled")
+  }
 
   static func migrateDefaults(
     defaults: UserDefaults = .standard,
     diagnosticsDirectory: URL = URL.libraryDirectory.appending(path: "Logs/Pim")
   ) {
+    seedFeatures(defaults: defaults)
     // Both 0.12 and 0.13 wrote the shortcut marker. Check it before creating it on first launch.
     if defaults.object(forKey: "modelMode") == nil {
       var mode = modelMode(defaults: defaults)
@@ -329,13 +335,7 @@ enum AppKeyboard: CaseIterable {
   static func shortcut(
     _ action: ShortcutAction, defaults: UserDefaults = .standard
   ) -> Shortcut {
-    if let custom = savedShortcut(action, defaults: defaults) { return custom }
-    if ShortcutAction.allCases.contains(where: {
-      savedShortcut($0, defaults: defaults) == action.defaultShortcut
-    }) || voice(defaults: defaults).shortcuts.contains(action.defaultShortcut) {
-      return .unassigned
-    }
-    return action.defaultShortcut
+    ShortcutBindings(defaults).shortcut(action)
   }
 
   /// Off is stored like any other choice, so a relaunch or a new default never turns it back on.
@@ -558,7 +558,7 @@ enum AppKeyboard: CaseIterable {
     defaults.set(enabled, forKey: "diagnosticLog")
   }
 
-  /// Legacy Suggest resolves to Manual now that modes are simplified to Manual and Auto.
+  /// The correction engine stays manual for suggestions. A legacy mode alone never opts in.
   static var mode: String { mode(defaults: .standard) }
   static func mode(defaults: UserDefaults) -> String {
     defaults.string(forKey: "layoutMode") == "Auto" ? "Auto" : "Manual"
@@ -570,23 +570,12 @@ enum AppKeyboard: CaseIterable {
   static func setAutoMode(_ enabled: Bool, defaults: UserDefaults = .standard) {
     selectMode(enabled ? "Auto" : "Manual", defaults: defaults)
   }
-  static var ownBundle: String { "dev.earthknow.TypingAssistant" }
+  static var ownBundle: String { KeyboardPreferences.domain }
 
   static func layoutSettings(defaults: UserDefaults = .standard) -> Settings {
-    let record = defaults.dictionary(forKey: "layoutExceptions")
-    var words = LayoutExceptions.standard
-    if let changes = record as? [String: [String]] {
-      words.subtract(changes["removed"] ?? [])
-      words.formUnion(changes["added"] ?? [])
-    } else if let added = record?["added"] as? [String] {
-      let normalized = added.map(LayoutExceptions.normalized)
-      if normalized.allSatisfy({ !$0.isEmpty && !$0.contains(where: \.isWhitespace) }) {
-        words.formUnion(normalized)
-      }
-    }
     return Settings(
       smartFix: defaults.bool(forKey: "smartFix"),
-      exceptions: LayoutExceptions(words: words))
+      exceptions: KeyboardPreferences.exceptions(defaults))
   }
 
   static func setExceptionWords(_ words: Set<String>, defaults: UserDefaults = .standard) {
@@ -649,6 +638,11 @@ enum AppKeyboard: CaseIterable {
   static func appModes(defaults: UserDefaults = .standard) -> [String: AppMode] {
     (defaults.dictionary(forKey: "appModes") as? [String: String] ?? [:])
       .compactMapValues(AppMode.init(rawValue:))
+  }
+
+  static func allowsSuggestions(in bundle: String, defaults: UserDefaults = .standard) -> Bool {
+    assistantEnabled(in: bundle, defaults: defaults)
+      && (appModes(defaults: defaults)[bundle] ?? .inherited) == .inherited
   }
 
   static func mode(in bundle: String?, defaults: UserDefaults = .standard) -> String {
@@ -789,11 +783,35 @@ enum AppKeyboard: CaseIterable {
   }
 
   static func commandEnabled(_ action: ShortcutAction, defaults: UserDefaults = .standard) -> Bool {
-    !action.isAI || aiEnabled(defaults: defaults)
+    action.feature.map { featureEnabled($0, defaults: defaults) } ?? true
+  }
+
+  static func featureEnabled(
+    _ feature: OptionalFeature, defaults: UserDefaults = .standard
+  ) -> Bool {
+    switch feature {
+    case .voice: voice(defaults: defaults).enabled
+    case .ai: aiEnabled(defaults: defaults)
+    case .captureText: defaults.bool(forKey: captureTextKey)
+    case .check: aiEnabled(defaults: defaults) && defaults.bool(forKey: checkKey)
+    }
+  }
+
+  private static let checkKey = "checkEnglishEnabled"
+  static func checksEnglish(defaults: UserDefaults = .standard) -> Bool {
+    defaults.bool(forKey: checkKey)
+  }
+  static func setChecksEnglish(_ enabled: Bool, defaults: UserDefaults = .standard) {
+    defaults.set(enabled, forKey: checkKey)
+  }
+
+  private static let captureTextKey = "captureTextEnabled"
+  static func setCaptureTextEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
+    defaults.set(enabled, forKey: captureTextKey)
   }
 
   static func aiEnabled(defaults: UserDefaults = .standard) -> Bool {
-    defaults.object(forKey: "aiEnabled") as? Bool ?? true
+    defaults.bool(forKey: "aiEnabled")
   }
   static func setAIEnabled(_ enabled: Bool, defaults: UserDefaults = .standard) {
     defaults.set(enabled, forKey: "aiEnabled")

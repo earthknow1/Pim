@@ -3,6 +3,14 @@ import TypingAssistantCore
 
 enum AppLanguage: String, CaseIterable {
   case system, thai, english
+
+  var label: Localized {
+    switch self {
+    case .system: S.languageSystem
+    case .thai: S.languageThai
+    case .english: S.languageEnglish
+    }
+  }
 }
 
 /// Paired copy for the menu bar, Settings and notices.
@@ -65,6 +73,8 @@ enum S {
   static let settingsMenu = Localized("การตั้งค่า…", "Settings…")
   static let copiedTextBusy = Localized(
     "คลิปบอร์ดกำลังใช้งานอยู่ ลองอีกครั้ง", "The clipboard is busy. Try again.")
+  static let busyShortcut = Localized(
+    "Pim ยังไม่ว่าง เลยไม่ได้แก้ข้อความ ลองกดอีกครั้ง", "Pim was busy. No edit was made. Try again.")
   static let windowChanged = Localized(
     "หน้าต่างเปลี่ยนไปก่อนที่ Pim จะอ่าน ลองอีกครั้ง",
     "The window changed before Pim could read it. Try again.")
@@ -112,6 +122,9 @@ enum S {
   // Command results
   static let replaced = Localized("แทนที่แล้ว", "Replaced")
   static let undone = Localized("คืนข้อความเดิมแล้ว", "Restored")
+  static let fieldNotReady = Localized(
+    "Pim ยังอ่านช่องพิมพ์ไม่ได้ ถ้าเพิ่งเปิดแอป ให้รอสักครู่แล้วลองอีกครั้ง",
+    "Pim couldn’t read the field. If you just opened the app, wait a moment and try again.")
   static let unavailable = Localized(
     "ใช้คำสั่งนี้กับข้อความหรือช่องนี้ไม่ได้ ถ้าเลือกไว้ยาวมาก ลองเลือกให้สั้นลง",
     "Pim can’t use this command on this text or field. If you selected a lot, try a shorter part.")
@@ -192,9 +205,7 @@ enum S {
   static let permissionsPane = Localized("สิทธิ์การเข้าถึง", "Permissions")
   static let aiPane = Localized("แปลและเรียบเรียงใหม่", "Translate & Rewrite")
   static let voicePane = Localized("พิมพ์ด้วยเสียง", "Voice")
-  static let aiDisabledHint = Localized(
-    "เปิด AI ในหน้าแปลและเรียบเรียงใหม่เพื่อใช้ปุ่มลัด AI",
-    "Enable AI in Translate & Rewrite to use AI shortcuts.")
+  static let captureTextPane = Localized("คัดลอกจากจอ", "Capture Text")
   static let shortcuts = Localized("ปุ่มลัด", "Shortcuts")
   static let sectionsLabel = Localized("หมวดการตั้งค่า", "Settings sections")
   static let search = Localized("ค้นหาการตั้งค่า", "Search settings")
@@ -220,16 +231,27 @@ enum S {
     "ตั้งค่า Caps Lock ไม่สำเร็จ ลองอีกครั้ง", "Couldn’t change the Caps Lock setting. Try again.")
 
   static let autoFix = Localized("แก้ผิดแป้นอัตโนมัติ", "Auto-fix wrong keyboard layout")
-  static let autoFixSummary = Localized(
-    "แก้คำเมื่อกด Space แล้วหยุดพิมพ์ครู่หนึ่ง ถ้าปิดไว้ ยังกดปุ่มลัดเพื่อแก้ได้",
-    "Fixes a word after you press Space and pause briefly. When this is off, the shortcut still works."
-  )
   static let autoFixDetail = Localized(
-    "Pim ตรวจคำบน Mac และไม่บันทึกสิ่งที่พิมพ์ลงเครื่อง จำไว้ชั่วคราวเพื่อแก้และคืนข้อความ แล้วลืมภายใน 60 วินาทีหลังหยุดพิมพ์ ใช้ได้แม้ปิด AI",
-    "Pim checks words on this Mac and doesn’t save what you type. It keeps recent typing in memory to fix and undo, and forgets it within 60 seconds after you stop. Works with AI off."
+    "Pim ตรวจคำบน Mac แม้ปิด AI ดูหรือล้างคำที่แก้ล่าสุดได้ในหน้าทดลอง ประวัติจะหายไปเมื่อออกจาก Pim",
+    "Pim checks words on this Mac, even with AI off. Review or clear recent corrections in Labs. The history clears when you quit Pim."
+  )
+
+  static let spelling = Localized("ตรวจคำสะกด", "Check spelling")
+  static let spellingDetail = Localized(
+    "แนะนำคำที่สะกดผิดขณะพิมพ์ เลือกเปิดภาษาไทย ภาษาอังกฤษ หรือทั้งสองภาษา",
+    "Suggest spelling corrections as you type. Turn on Thai, English, or both."
   )
 
   static let aiEnabled = Localized("เปิดใช้คำสั่ง AI", "Enable AI commands")
+  static let aiPurpose = Localized(
+    "แปลและเรียบเรียงข้อความบน Mac รวมถึงแปลข้อความในภาพ",
+    "Translate and rewrite text on this Mac, including text in images."
+  )
+  static let captureTextEnabled = Localized("เปิดใช้การคัดลอกจากจอ", "Enable Capture Text")
+  static let captureTextPurpose = Localized(
+    "ลากครอบพื้นที่บนจอเพื่อคัดลอกข้อความในนั้น ไม่ต้องเปิดคำสั่ง AI",
+    "Drag over an area of the screen to copy its text. AI commands can stay off."
+  )
   static let aiEnabledSummary = Localized(
     "เลือกข้อความ หรือเปิดคำสั่งด่วนเพื่อพิมพ์ วางข้อความ หรือวางรูป",
     "Use selected text or open Quick Actions to type, paste text, or paste an image."
@@ -307,6 +329,12 @@ enum S {
   static let screenPermissionDetail = Localized(
     "แปลหรือคัดลอกข้อความเฉพาะบริเวณที่ลากเลือกบน Mac โดยไม่บันทึกภาพ",
     "Translate or copy text from the selected area on this Mac without saving the image.")
+  static let screenPermissionTranslate = Localized(
+    "แปลข้อความเฉพาะบริเวณที่ลากเลือกบน Mac โดยไม่บันทึกภาพ",
+    "Translate text from the selected area on this Mac without saving the image.")
+  static let screenPermissionCopy = Localized(
+    "คัดลอกข้อความเฉพาะบริเวณที่ลากเลือกบน Mac โดยไม่บันทึกภาพ",
+    "Copy text from the selected area on this Mac without saving the image.")
   static let requestScreenPermission = Localized("ขอสิทธิ์…", "Request Access…")
   static let openPermission = Localized("เปิดการตั้งค่าระบบ…", "Open System Settings…")
   static let recheckPermission = Localized("ตรวจอีกครั้ง", "Check again")
@@ -332,6 +360,10 @@ enum S {
   static let shortcutTaken = Localized(
     "“%@” ใช้ปุ่มลัดนี้อยู่แล้ว เลือกปุ่มอื่นหรือปิดปุ่มลัดของคำสั่งนั้นก่อน",
     "“%@” already uses this shortcut. Choose another one or turn that one off first.")
+  static let shortcutKept = Localized(
+    "“%@” ปิดอยู่ แต่ยังเก็บปุ่มลัดนี้ไว้ เลือกปุ่มอื่น หรือเปิดฟีเจอร์นั้นเพื่อเปลี่ยนปุ่ม",
+    "“%@” is off but keeps this shortcut. Choose another one, or turn that feature on to change it."
+  )
   static let recording = Localized("กดชุดปุ่มใหม่…", "Press new keys…")
   static let shortcutRejected = Localized("ใช้ชุดปุ่มนี้ไม่ได้", "Unavailable shortcut")
   static let shortcutRejectedHelp = Localized(
@@ -398,8 +430,8 @@ extension CommandStatus {
     case .unverified: S.unverified.s
     case .clipboardProtected:
       Localized(
-        "ยังไม่ได้แก้ เพราะช่องนี้ต้องใช้คลิปบอร์ด แต่ที่คัดลอกไว้อาจเป็นรหัสผ่าน คัดลอกอย่างอื่นแล้วลองอีกครั้ง",
-        "Not fixed. This field needs the clipboard, and what you copied may be a password. Copy something else and try again."
+        "ยังไม่ได้แก้อะไร เพราะตรงนี้ต้องใช้คลิปบอร์ด แต่ที่คัดลอกไว้อาจเป็นรหัสผ่าน คัดลอกอย่างอื่นแล้วลองอีกครั้ง",
+        "Nothing was changed. Pim needs the clipboard here, and what you copied may be a password. Copy something else and try again."
       ).s
     }
   }
@@ -410,9 +442,11 @@ extension CommandStatus {
   func panelMessage(for action: ShortcutAction, fromImage: Bool = false) -> String {
     switch self {
     case .undeterminedLanguage:
-      action == .translation
-        ? "Choose a language in the To menu or add more text."
-        : "Add more text so Pim can identify the language."
+      switch action {
+      case .translation: "Choose a language in the To menu or add more text."
+      case .check: "Check reads English. Select at least two English words."
+      default: "Add more text so Pim can identify the language."
+      }
     case .modelInputTooLong:
       "This text is too long for the model. Try a shorter passage."
     case .modelUnavailable, .aiUnavailable:

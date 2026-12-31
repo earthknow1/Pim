@@ -1,0 +1,172 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ตำแหน่งสวิตช์ฟีเจอร์เสริมใน Pim</title><style>body{margin:0;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Thonburi",sans-serif;color-scheme:light dark;color:var(--foreground,CanvasText)} .sample{display:flex;align-items:center;gap:12px;margin:0 0 13px;flex-wrap:wrap}.choice{background:light-dark(#efeff1,#28282b);padding:3px;display:flex;gap:3px;border-radius:11px}.choice button{color:inherit;font:inherit;font-weight:500;border:0;background:transparent;padding:6px 12px;border-radius:8px}.choice [aria-pressed=true]{background:light-dark(#fff,#4a4a4f);box-shadow:0 1px 3px #0002;font-weight:600}.sample span{color:light-dark(#595960,#bcbcc1)} @media(max-width:530px){.choice{width:100%}.choice button{flex:1;padding:7px 2px;font-size:12px}.sample{gap:6px}}@media(pointer:coarse){.choice button{min-height:44px}}</style></head><body><div class="sample"><span>ตัวอย่างการตั้งค่า</span><div class="choice" role="group" aria-label="เปรียบเทียบสองแบบ"></div></div><div id="pim-options" lang="th">
+<style>
+#pim-options{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Thonburi","Noto Sans Thai",sans-serif;color-scheme:light dark;--ink:light-dark(#202124,#f5f5f6);--sub:light-dark(#5e6169,#bdbec5);--line:light-dark(#d9dade,#46464a);--panel:light-dark(#fff,#212124);--row:light-dark(#f5f5f7,#303034);--rail:light-dark(#ececef,#2a2a2e);--selected:light-dark(#9b1647,#b12658);--action:light-dark(#c32e64,#d63870);--symbol:light-dark(#096ac9,#78bbff);--edge:light-dark(#0002,#fff2);color:var(--ink)}
+#pim-options *{box-sizing:border-box}
+#pim-options [hidden]{display:none!important}
+#pim-options :is(input,button,select){font:inherit;color:inherit;margin:0;min-width:0}
+#pim-options :is(input,button,select):focus-visible{outline:3px solid var(--symbol);outline-offset:2px}
+#pim-options button{border:0;background:transparent;padding:0}
+#pim-options .mac{border:1px solid var(--edge);border-radius:16px;overflow:hidden;display:grid;grid-template-columns:clamp(193px,27%,210px) minmax(0,1fr);background:var(--panel);min-height:374px;text-align:left}
+#pim-options svg{display:block;flex:none}
+#pim-options .side{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:0 10px}
+#pim-options .lights{display:flex;align-items:center;height:52px;gap:8px;padding-left:9px}
+#pim-options .lights i{display:block;width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 .6px #0002;background:#ff5f57}
+#pim-options .lights i+i{background:#febc2e}
+#pim-options .lights i+i+i{background:#28c840}
+#pim-options .search{display:flex;align-items:center;gap:6px;border:1px solid var(--edge);padding:5px 9px;background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:12px;color:var(--sub);margin-bottom:12px}
+#pim-options .search input{width:100%;border:0;background:transparent;padding:0;line-height:20px;font-size:13px;color:var(--ink)}
+#pim-options .search input::placeholder{color:var(--sub)}
+#pim-options .side nav{display:grid;gap:2px}
+#pim-options nav button{display:flex;gap:9px;align-items:center;text-align:left;min-height:34px;border-radius:9px;padding:5px 10px;font-size:13px}
+#pim-options nav button:hover{background:var(--edge)}
+#pim-options nav [aria-current=page],#pim-options nav [aria-current=page]:hover{color:white;font-weight:600;background:var(--selected)}
+#pim-options .mark{color:light-dark(#9b1647,#ffe3eb);margin:auto 6px 15px;padding-top:16px}
+#pim-options .title{padding:0 20px;height:52px;display:flex;gap:14px;align-items:center;background:color-mix(in srgb,var(--panel) 55%,var(--row));border-bottom:1px solid var(--line);font-size:18px;font-weight:600}
+#pim-options .arrows{display:flex;align-items:center;background:var(--panel);border-radius:22px;border:1px solid var(--edge);padding:2px}
+#pim-options .arrows button{padding:5px;border-radius:22px}
+#pim-options .arrows button:disabled{opacity:.3}
+#pim-options .arrows button:enabled:hover{background:var(--rail)}
+#pim-options .body{padding:21px;display:grid;gap:14px}
+#pim-options .box{background:var(--row);border:1px solid color-mix(in srgb,var(--ink) 5%,transparent);border-radius:16px;padding:0 16px}
+#pim-options .setting{display:flex;gap:11px;align-items:center;min-height:71px;padding:14px 0}
+#pim-options .glyph{border-radius:7px;display:grid;place-items:center;background:color-mix(in srgb,var(--symbol) 11%,transparent);color:var(--symbol);flex:0 0 28px;height:28px}
+#pim-options .copy{flex:1;min-width:0}
+#pim-options strong{font-weight:550}
+#pim-options small{display:block;color:var(--sub);font-size:12.5px;margin-top:3px;line-height:1.5}
+#pim-options [role=switch]{appearance:none;position:relative;display:block;width:34px;height:20px;flex:none;border-radius:20px;background:light-dark(#b4b5b9,#737478);box-shadow:inset 0 0 0 .5px #0002;transition:background .14s ease-out}
+#pim-options [role=switch]:checked{background:var(--action)}
+#pim-options [role=switch]:before{content:"";position:absolute;left:2px;top:2px;height:16px;width:16px;border-radius:100%;background:white;box-shadow:0 1px 2px #0003;transition:transform .14s ease-out}
+#pim-options [role=switch]:checked:before{transform:translateX(14px)}
+#pim-options .more{border-top:1px solid var(--line);margin-left:39px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 0;flex-wrap:wrap;font-size:13px}
+#pim-options select{border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:3px 5px;max-width:100%}
+#pim-options .note{color:var(--sub);font-size:12px;margin:6px 8px;line-height:1.5}
+#pim-options .vis{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@media(max-width:615px){
+#pim-options .mac{grid-template-columns:1fr;grid-template-rows:auto 1fr;min-height:380px}
+#pim-options .side{border-right:0;border-bottom:1px solid var(--line);padding:9px}
+#pim-options .side nav{display:flex;gap:5px;flex-wrap:wrap}
+#pim-options .side nav button{padding:5px 8px;gap:6px}
+#pim-options .lights,#pim-options .mark,#pim-options .search,#pim-options nav button[data-aux]{display:none}
+#pim-options .body{padding:13px;gap:12px}
+#pim-options .box{padding:0 12px}
+#pim-options .title{height:47px;padding:0 13px;font-size:16px;gap:9px}
+#pim-options .setting{gap:8px;font-size:13px}
+#pim-options .more{margin-left:0}
+}
+@media(pointer:coarse){#pim-options nav button,#pim-options .arrows button{min-height:44px;min-width:44px}}
+@media(prefers-reduced-motion:reduce){#pim-options [role=switch],#pim-options [role=switch]:before{transition:none}}
+</style>
+<div class="viz-carousel" aria-label="ตำแหน่งสวิตช์ในหน้าตั้งค่า" data-previous-label="แบบก่อนหน้า" data-next-label="แบบถัดไป">
+<section data-variant="รวมในหน้าฟีเจอร์เสริม" aria-label="รวมในหน้าฟีเจอร์เสริม" hidden></section>
+<section data-variant="แยกหน้าตามฟีเจอร์" aria-label="แยกหน้าตามฟีเจอร์"></section>
+</div>
+<template>
+  <div class="mac">
+    <div class="side">
+      <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+      <label class="search"><span data-icon="find"></span><input type="search" aria-label="ค้นหาการตั้งค่า" placeholder="ค้นหาการตั้งค่า"></label>
+      <nav aria-label="หมวดการตั้งค่า"></nav>
+      <div class="note" hidden>ไม่พบการตั้งค่า</div>
+      <div class="mark"><svg viewBox="0 0 112 58" width="43" height="23" aria-label="Pim" fill="currentColor"><g transform="translate(1.5 0)">
+        <path transform="translate(2 6) scale(.565) rotate(-9 35 41)" fill-rule="evenodd" d="M1 70V31C1 10 15 0 36 0C57 0 71 12 71 32C71 52 54 67 24 61V70A11.5 11.5 0 0 1 1 70ZM20 25V34A4.7 4.7 0 0 0 29.4 34V25A4.7 4.7 0 0 0 20 25ZM40 26L50 21Q55 19 56 24Q56 26 53 27L46 30L53 33Q57 35 55 38Q54 41 50 39L40 34Q35 30 40 26Z"/>
+        <circle cx="49" cy="11" r="6"/><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="10.5" d="M50 25L52 44M66 25L68 44M67 33C66 19 83 19 84 31L85 44M84 33C83 19 100 19 101 31L103 44"/></g></svg></div>
+    </div>
+    <div>
+      <div class="title"><div class="arrows"><button type="button" data-icon="left" aria-label="ย้อนกลับ"></button><button type="button" data-icon="right" aria-label="ไปข้างหน้า"></button></div><span aria-live="polite"></span></div>
+      <div class="body">
+        <div class="box" data-page="voice">
+          <label class="setting"><span class="glyph" data-icon="voice"></span><span class="copy"><strong>พิมพ์ด้วยเสียง</strong><small>พูดแทนการพิมพ์ในช่องข้อความ</small></span><input type="checkbox" role="switch" aria-label="พิมพ์ด้วยเสียง"></label>
+          <label class="more" hidden>ถอดเสียงด้วย<select aria-label="ถอดเสียงด้วย"><option>Apple Speech</option><option>Lomasub MLX INT8</option></select></label>
+        </div>
+        <div class="box" data-page="ai">
+          <label class="setting"><span class="glyph" data-icon="ai"></span><span class="copy"><strong>แปลและเรียบเรียงใหม่</strong><small>ใช้ AI แปลหรือปรับสำนวนข้อความที่เลือก</small></span><input type="checkbox" role="switch" aria-label="แปลและเรียบเรียงใหม่"></label>
+          <label class="more" hidden>โหมด AI<select aria-label="โหมด AI"><option>Apple</option><option>ให้ Pim เลือก</option><option>กำหนดเอง</option></select></label>
+        </div>
+        <div class="box" data-page="general" hidden><div class="setting"><span class="glyph" data-icon="keys"></span><span class="copy"><strong>แก้ข้อความที่พิมพ์ผิดแป้น</strong><small>กด ⇧⌫ เพื่อแก้ข้อความไทยหรืออังกฤษที่พิมพ์ผิดแป้น</small></span></div></div>
+        <div class="box" data-page="keys" hidden><div class="setting"><span class="glyph" data-icon="keys"></span><span class="copy">แก้ข้อความที่พิมพ์ผิดแป้น</span><b>⇧⌫</b></div><div class="more" data-for="voice">กดค้างเพื่อพูด <b>fn</b></div><div class="more" data-for="ai">แปลภาษา <b>⌃⌥⌘8</b></div></div>
+        <div class="box" data-page="access" hidden><div class="setting"><span class="glyph" data-icon="access"></span><span class="copy">การช่วยการเข้าถึง<small>ใช้แก้ข้อความในแอปอื่น</small></span></div><div class="more" data-for="voice">ไมโครโฟน</div></div>
+        <div class="box" data-page="lab" hidden><div class="setting"><span class="glyph" data-icon="lab"></span>ทดสอบการแนะนำในช่องข้อความบนเว็บ</div></div>
+        <div class="vis" role="status"></div>
+      </div>
+    </div>
+  </div>
+</template>
+<script>
+(()=>{
+  const root=document.getElementById("pim-options");
+  const names={general:"ทั่วไป",group:"ฟีเจอร์เสริม",voice:"พิมพ์ด้วยเสียง",ai:"แปลและเรียบเรียงใหม่",keys:"ปุ่มลัด",access:"สิทธิ์การเข้าถึง",lab:"ทดลอง"};
+  const paths={
+    general:"M12 2l2 2.5 3.1-.4 1.2 3 2.9 1.2-.6 3.2L22 14l-2.5 2-.3 3-3.2.3L14 22l-3-1.5-3 .6-1.4-2.9-3-1.2.5-3.1L2 11.5 4.5 9l.1-3L8 5l1.3-2.6Z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+    group:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 17.5h7m-3.5-3.5v7",
+    voice:"M8 6a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0z M5 11v1a7 7 0 0 0 14 0v-1 M12 19v3m-3 0h6",
+    ai:"M6 3h12q4 0 4 4v7q0 4-4 4H9l-5 4v-4q-2-1-2-4V7q0-4 4-4Z M8.5 14 12 7l3.5 7 M10 11h4",
+    keys:"M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2Z M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15.2h8",
+    access:"M6 12V5a1.7 1.7 0 0 1 3.4 0v6-8a1.6 1.6 0 0 1 3.2 0v8-7a1.6 1.6 0 0 1 3.2 0v7-5a1.7 1.7 0 0 1 3.4 0v9a7 7 0 0 1-12 5l-5-6q-1-3 2-2l3 3",
+    lab:"M8 2h8 M10 2v8L4 20q-.5 2 2 2h12q2.5 0 2-2l-6-10V2 M8 15h8",
+    find:"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6",left:"M15 5l-7 7 7 7",right:"M9 5l7 7-7 7"
+  };
+  const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>';
+  const views=[...root.querySelectorAll("[data-variant]")], settings={voice:false,ai:false},choices={voice:0,ai:0};
+  const refresh=[];
+  function save(){window.openai?.setWidgetState?.({modelContent:null,privateContent:{settings,choices}})?.catch(()=>{});}
+  function load(data){
+    for(const key of Object.keys(settings)){
+      settings[key]=data?.settings?.[key]===true;
+      const ix=data?.choices?.[key];
+      choices[key]=Number.isInteger(ix)&&ix>=0&&ix<=(key==="ai"?2:1)?ix:0;
+    }
+    refresh.forEach(fn=>fn());
+  }
+  views.forEach((part,index)=>{
+    part.append(root.querySelector("template").content.cloneNode(true));
+    const one=s=>part.querySelector(s),all=s=>[...part.querySelectorAll(s)];
+    const pages=["general",...(index?["voice","ai"]:["group"]),"keys","access","lab"];
+    const history=[pages[1]];let i=0;
+    const [back,next]=all(".arrows button"),query=one("input[type=search]");
+    all("[data-icon]").forEach(e=>e.innerHTML=icon(e.dataset.icon));
+    pages.forEach(k=>{
+      const b=document.createElement("button");b.type="button";b.dataset.nav=k;
+      b.innerHTML=icon(k)+names[k];if(["access","lab"].includes(k))b.dataset.aux="";
+      b.onclick=()=>go(k);one("nav").append(b);
+    });
+    function go(k){
+      if(history[i]!==k){history.splice(i+1,history.length,k);i++;}
+      query.value="";draw();
+    }
+    function draw(){
+      const active=history[i],q=query.value.trim().toLowerCase();
+      back.disabled=i===0;next.disabled=i===history.length-1;one(".title span").textContent=names[active];
+      all("[data-nav]").forEach(b=>{
+        const k=b.dataset.nav;
+        if(k===active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");
+        const add=(k==="group"||k==="voice"?names.voice+" dictation voice "+(settings.voice?" Apple Speech Lomasub ถอดเสียง":""):"")+
+          (k==="group"||k==="ai"?names.ai+" ai "+(settings.ai?" โหมด AI ให้ Pim เลือก":""):"");
+        b.hidden=!(names[k]+" "+add).toLowerCase().includes(q);
+      });
+      one(".note").hidden=!!one("[data-nav]:not([hidden])");
+      all("[data-page]").forEach(el=>{
+        const k=el.dataset.page;
+        el.hidden=k!==active&&!(active==="group"&&k in settings);
+        if(k in settings){
+          el.querySelector("input").checked=settings[k];el.querySelector(".more").hidden=!settings[k];
+          el.querySelector("select").selectedIndex=choices[k];
+        }
+      });
+      all("[data-for]").forEach(e=>e.hidden=!settings[e.dataset.for]);
+    }
+    all("[role=switch],select").forEach(el=>el.onchange=()=>{
+      const k=el.closest("[data-page]").dataset.page;
+      if(el.tagName==="SELECT")choices[k]=el.selectedIndex;
+      else{settings[k]=el.checked;one(".vis").textContent=names[k]+(el.checked?" เปิดแล้ว":" ปิดแล้ว");}
+      refresh.forEach(fn=>fn());save();
+    });
+    back.onclick=()=>{if(i>0)i--;draw();};next.onclick=()=>{if(i<history.length-1)i++;draw();};
+    query.oninput=draw;query.onkeydown=e=>{if(e.key==="Enter")one("[data-nav]:not([hidden])")?.click();};
+    refresh.push(draw);
+  });
+  load(window.openai?.widgetState?.privateContent);
+  window.addEventListener("openai:set_globals",e=>{const state=e.detail?.globals?.widgetState;if(state)load(state.privateContent);});
+})();
+</script>
+</div>
+<script>(()=>{const list=Array.from(document.querySelectorAll("#pim-options section[data-variant]"));const bar=document.querySelector(".choice");const buttons=list.map((s,i)=>{const b=document.createElement("button");b.type="button";b.textContent=s.dataset.variant;b.setAttribute("aria-pressed",String(!s.hidden));b.onclick=()=>list.forEach((v,j)=>{v.hidden=i!==j;buttons[j].setAttribute("aria-pressed",String(i===j));});bar.append(b);return b;});})();</script></body></html>

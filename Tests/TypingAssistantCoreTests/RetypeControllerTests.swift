@@ -272,7 +272,7 @@ func retypeStopsAtTheMatchingKeyUpWhenCancelled(event: Int) async {
 }
 
 @Test @MainActor func appOverridesKeepLegacyKeyboardRulesIndependentOfAssistance() throws {
-  let name = "retype-\(UUID().uuidString)"
+  let name = TestSettings.suite("retype")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let bundle = "com.github.wez.wezterm"

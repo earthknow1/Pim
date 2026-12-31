@@ -1081,7 +1081,7 @@ extension LineCase {
 }
 
 @Test @MainActor func everyLineIsOff() throws {
-  let defaults = try #require(UserDefaults(suiteName: "everyLineIsOff-\(UUID())"))
+  let defaults = try #require(UserDefaults(suiteName: TestSettings.suite("everyLineIsOff")))
   #expect(!Preferences.fixesEveryWebLine(defaults: defaults))
 }
 

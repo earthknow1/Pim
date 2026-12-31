@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistantCore/EnglishSpelling.swift",
+  "boundary": "Check eligible English words in the current sentence using bundled data. Show English and Thai suggestions together in typing order, with each language controlled by its own selection in General.",
+  "noLogReason": "A spelling change can identify what someone is writing. The suggestion panel, changed word and Undo in the field provide the necessary feedback without recording the input or the click.",
+  "metadata": [],
+  "privacy": "Keep the paragraph and candidate words in memory. No network spell service, clipboard lookup, layout answer counter or wrong-word file receives a spelling suggestion.",
+  "test": "Tests/TypingAssistantCoreTests/LiveSpellingTests.swift#mixedWordsAreFixedInAnyOrderAndUndone",
+  "verification": "Enable both languages. Type Speling followed by ไกล้ with a space after each word. Apply the English suggestion, undo it and fix the Thai word first. Verify the other word and surrounding text after each edit. Switch off English and check that an old English suggestion cannot change the text."
+}

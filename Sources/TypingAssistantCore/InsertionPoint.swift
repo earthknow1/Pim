@@ -68,6 +68,20 @@ public enum InsertionPointText {
     return nil
   }
 
+  /// Whether a sentence goes on in Thai behind an English word, by the text in front of it.
+  /// Thai letters that read as English were typed on the wrong keyboard and count against it.
+  @MainActor fileprivate static func goesOnInThai(after text: String) -> Bool {
+    func letters(_ text: some StringProtocol) -> Int {
+      text.unicodeScalars.count { script(of: $0) == .thai && $0.properties.isAlphabetic }
+    }
+    return text.split(whereSeparator: \.isWhitespace).reduce(0) { sum, word in
+      let thai = letters(word)
+      guard thai > 0 else { return sum }
+      let slip = LayoutDetection.detect(before: word + " ", mode: .suggest)
+      return sum + thai - (slip?.layout == .thai ? 2 * letters(slip?.source ?? "") : 0)
+    } > 0
+  }
+
   public static func readWindow(
     available: Int, limit: Int = readLimit, read: (Int) -> String?
   ) -> (text: String, truncated: Bool, boundary: String?)? {
@@ -126,5 +140,14 @@ extension TextAccess {
     return InsertionPointText.snapshot(
       context: context, paragraphStart: paragraphStart(in: context.origin),
       read: { read($0, in: context.origin, checking: checking) })
+  }
+}
+
+extension KeyboardLayout {
+  /// The keyboard to go on with behind text that was typed on this one and is fixed now, nil to stay.
+  /// Every way to fix asks here, because the rule was once put right for one way at a time.
+  /// `before` is the text in front of the fix. Nil: it cannot be known, as with a Selection.
+  @MainActor public func afterFix(behind before: String?) -> Self? {
+    self == .thai && before.map(InsertionPointText.goesOnInThai) == true ? nil : opposite
   }
 }

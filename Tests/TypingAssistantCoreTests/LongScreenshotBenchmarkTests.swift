@@ -16,7 +16,7 @@ import TypingAssistantCore
   defer { models.cancelAll() }
   try #require(models.runtimeAvailable && models.state(of: .chinda4) == .installed)
   let ocr = models.helperURL.deletingLastPathComponent().appendingPathComponent("PimOCR")
-  let suite = "benchmark.\(UUID())"
+  let suite = TestSettings.suite("benchmark")
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   models.setMode(.recommended, defaults: defaults)

@@ -1,0 +1,9 @@
+{
+  "source": "Sources/TypingAssistantCore/ThaiSpelling.swift",
+  "boundary": "When spelling is enabled, scan only eligible typed Thai in the active sentence. Offer a separate correction for each matching occurrence, even when the keyboard layout mode is Auto.",
+  "noLogReason": "Keystrokes, suggestions and acceptance events would reveal the contents or timing of private typing. The signed bundle check verifies the offline list and the tests exercise it with synthetic text.",
+  "metadata": [],
+  "privacy": "Do not persist spellings, surrounding text, field identifiers, dismissed entries or suggestion counts to preferences, telemetry or diagnostic logs.",
+  "test": "Tests/TypingAssistantCoreTests/ThaiSpellingTests.swift#spellingKeepsOccurrencesInTheCurrentSentence",
+  "verification": "With AI and dictation off, enable Thai spelling in General. Type พรุ้งนี้จะไปกินข้าว and then ไกล้บ้าน. Expect two suggestions and no edits until a click. Choose one and check that the other remains. Confirm the correctly spelled sentence has no suggestions."
+}

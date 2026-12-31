@@ -2,7 +2,7 @@ import AppKit
 
 /// What a short message asks of the reader. Only a problem has to be read and acted on.
 enum NoticeKind: Equatable {
-  case done, undoable, problem
+  case done, undoable, problem, busy
 
   /// Time to find the message plus about 15 characters a second, which suits Thai and English.
   func readingTime(_ text: String) -> Duration {
@@ -37,6 +37,7 @@ enum NoticeKind: Equatable {
 
   /// For the menu only.
   func keep(_ text: String, _ kind: NoticeKind) {
+    if kind == .busy { return }
     latest = kind == .problem ? Entry(text: text, time: Date()) : nil
   }
 

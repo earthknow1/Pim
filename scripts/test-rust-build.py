@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory(prefix="typing-assistant-rust-build-") as direc
     for name in [
         "Package.swift",
         "scripts/build-rust.sh",
+        ".cargo/config.toml",
         "Sources/CTypingAssistantRust/bridge.c",
         "Sources/CTypingAssistantRust/include/TypingAssistantRust.h",
         "Sources/TypingAssistantCore/ResourceBundle.swift",
@@ -34,11 +35,16 @@ with tempfile.TemporaryDirectory(prefix="typing-assistant-rust-build-") as direc
         "Sources/TypingAssistantCore/Resources/Langslip/LICENSE.txt",
         "Sources/TypingAssistantCore/Resources/Langslip/NOTICE.md",
         "Tests/TypingAssistantCoreTests/Fixtures/layout-detection.tsv",
+        "Tests/TypingAssistantCoreTests/Fixtures/layout-engine.tsv",
     ]:
         destination = root / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repository / name, destination)
-    write("Cargo.toml", '[package]\nname="typing-assistant-core"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="rust/src/lib.rs"\ncrate-type=["staticlib"]\n')
+    write("Cargo.toml", '[package]\nname="typing-assistant-core"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="rust/src/lib.rs"\ncrate-type=["staticlib"]\n[dependencies]\nprobe="1"\n')
+    # Panics in a vendored crate name its source file, which must not name the build folder.
+    write("rust/vendor/probe/Cargo.toml", '[package]\nname="probe"\nversion="1.0.0"\nedition="2021"\n')
+    write("rust/vendor/probe/.cargo-checksum.json", '{"files":{}}')
+    write("rust/vendor/probe/src/lib.rs", "pub fn same(value: u32) -> u32 {\n    assert!(std::process::id() != 0);\n    value\n}\n")
     write("Tests/TypingAssistantCoreTests/Placeholder.swift", "// Build-only fixture.\n")
     write("Sources/TypingAssistantCore/Probe.swift", '''
 import CTypingAssistantRust
@@ -55,18 +61,23 @@ public func probe() -> UInt32 {
 ''')
     write("Sources/PimVision/Placeholder.swift", "// Build-only fixture.\n")
     write("Sources/PimOCR/main.swift", "// Build-only fixture.\n")
+    write("Sources/PimInputKit/include/PimInputKit.h", "// Build-only fixture.\n")
+    write("Sources/PimInputKit/Placeholder.m", "// Build-only fixture.\n")
+    write("Sources/PimKeyboard/main.swift", "// Build-only fixture.\n")
     write("Sources/TypingAssistant/main.swift", "import TypingAssistantCore\nprint(probe())\n")
     for name in [
         "layout-english.lm", "layout-thai.lm", "en_words.txt", "RightType-LICENSE.txt", "DATA-NOTICE.md",
+        "thai-spelling.tsv", "english-spelling.tsv",
     ]:
         path = root / "Sources/TypingAssistantCore/Resources" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(bytes([84, 65, 76, 77, 0, 255]))
+    write("Sources/TypingAssistantCore/Resources/LayoutEngine/engine.bin", "Build-only fixture.\n")
 
     def rust(value):
         write("rust/src/lib.rs", f'''#[no_mangle]
 pub extern "C" fn ta_engine_available(_: *const ()) -> u32 {{
-    {value} + if cfg!(debug_assertions) {{ 0 }} else {{ 10 }}
+    probe::same({value}) + if cfg!(debug_assertions) {{ 0 }} else {{ 10 }}
 }}
 ''')
 
@@ -145,7 +156,10 @@ exit 97
         assert args.count("--config") == 1
         key, _, value = args[args.index("--config") + 1].partition("=")
         assert key == "build.rustflags"
-        assert json.loads(value) == [f"--remap-path-prefix={path}=/rust"]
+        assert json.loads(value) == [
+            f"--remap-path-prefix={path}=/rust",
+            f"--remap-path-prefix={root.resolve()}=/pim",
+        ]
 
     rust(1)
     run("cargo", "generate-lockfile", "--offline")

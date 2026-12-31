@@ -214,7 +214,7 @@ private func writeSparseDownload(_ model: LocalModel, in root: URL) throws {
     _ expected: ModelMode, translation: String, marker: Bool = true, history: String = old,
     saved: [String: Any] = [:]
   ) throws {
-    let suite = "upgrade.\(UUID())"
+    let suite = TestSettings.suite("upgrade")
     let prefs = try #require(UserDefaults(suiteName: suite))
     defer { prefs.removePersistentDomain(forName: suite) }
     if marker { prefs.set(true, forKey: "migratedNumberRowShortcuts") }
@@ -258,7 +258,7 @@ private func writeSparseDownload(_ model: LocalModel, in root: URL) throws {
 
 @Test @MainActor func automaticModelSelectionUsesInstalledPacksAndPreservesExplicitChoices() throws
 {
-  let name = "automatic.\(UUID())"
+  let name = TestSettings.suite("automatic")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let manager = FileManager.default
@@ -378,7 +378,7 @@ private func writeSparseDownload(_ model: LocalModel, in root: URL) throws {
     ])
   guard LocalModel.packs.contains(model) else { return }
   #expect(LocalModel.packs == [.gemmaANE])
-  let name = "gemma.\(UUID())"
+  let name = TestSettings.suite("gemma")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -640,7 +640,7 @@ private func writeSparseDownload(_ model: LocalModel, in root: URL) throws {
 @MainActor func pendingRemovalUsesAppleOnlyForAutomaticRequests(
   command: Command, mode: ModelMode
 ) async throws {
-  let name = "PimTests.removal.\(UUID())"
+  let name = TestSettings.suite("PimTests.removal")
   let defaults = try #require(UserDefaults(suiteName: name))
   let root = try makeTemporaryDirectory()
   defer {
@@ -788,7 +788,7 @@ private func writeSparseDownload(_ model: LocalModel, in root: URL) throws {
 }
 
 @Test @MainActor func returningToCustomPreservesRetiredTaskAndLanguageFallbacks() throws {
-  let name = "PimTests.returnToCustom.\(UUID())"
+  let name = TestSettings.suite("PimTests.returnToCustom")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let root = URL.temporaryDirectory.appending(path: name)

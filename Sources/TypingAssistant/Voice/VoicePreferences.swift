@@ -1,4 +1,5 @@
 import Foundation
+import TypingAssistantCore
 
 enum VoiceEngine: String, Codable, CaseIterable, Sendable { case apple, lomasub }
 

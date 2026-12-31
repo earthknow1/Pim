@@ -836,6 +836,9 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
 }
 
 @Test @MainActor func settingsShowWhatAnUnfinishedDownloadKeeps() throws {
+  let restore = preserveDefaults(featureKeys)
+  defer { restore() }
+  turnOn(.ai)
   let root = try makeTemporaryDirectory()
   defer { try? FileManager.default.removeItem(at: root) }
   let file = root.appending(path: "Partial-ChindaMT-4B.gguf")
@@ -932,6 +935,30 @@ func aTagThatChangesForTheSameFileCostsANewStartButNotForEver(changes: Int) asyn
       assets.cancel()
       await work.value
       #expect(files(other) == ["Partial-model.safetensors"])
+    }
+  }
+
+  @Test @MainActor func turningDictationOffStopsTheDownloadAndKeepsItsBytes() async throws {
+    let restore = preserveDefaults(featureKeys)
+    defer { restore() }
+    try await withServer { index, _ in
+      index == 0
+        ? .init(body: syntheticModel(50_000, seed: 3))
+        : .init(body: body, pause: .milliseconds(100))
+    } test: { server, root in
+      let assets = voiceAssets(root, server.url.deletingLastPathComponent())
+      let settings = SettingsModel(
+        models: LocalModelStore(directory: root.appending(path: "text")), voiceAssets: assets)
+      settings.setVoiceEnabled(true)
+      #expect(!assets.isBusy && server.requests.isEmpty)
+      let work = assets.prepare()
+      try await waitForQuickInput { assets.partialBytes > 60_000 }
+      settings.setVoiceEnabled(false)
+      await work.value
+      #expect(!assets.isBusy && assets.status == .notInstalled)
+      #expect(assets.partialBytes > 60_000)
+      settings.setVoiceEnabled(true)
+      #expect(!assets.isBusy && server.requests.count == 2)
     }
   }
 

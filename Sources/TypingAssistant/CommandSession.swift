@@ -20,9 +20,11 @@ import TypingAssistantCore
     /// A text field or terminal window with no exposed insertion point (ADR 0017).
     var retype = false
     /// Allows Tier 3 Selection Clipboard Fallback when AX cannot read/write the range.
+    /// An AI command only reads that way.
     var allowsClipboardFallback = false
     var layoutContext: TextContext?
     var hasSelection = false
+    var selectionIsTooLong = false
     var readableSelection: String? = nil
     var selectionOrigin: AccessibilityText.AISelectionOrigin?
     var canReplaceAI: () -> Bool = { true }
@@ -35,6 +37,9 @@ import TypingAssistantCore
     let text: String
     let writable: AISelection?
     var origin: AccessibilityText.AISelectionOrigin?
+    /// Read with Copy, because the app shows Pim no Selection. It cannot be read again to compare,
+    /// so the text stays what it was, and the answer can only be copied.
+    var isCopy = false
   }
 
   enum Invocation {
@@ -57,6 +62,7 @@ import TypingAssistantCore
     var modelName: String?
     var original: String?
     var translationTarget: TranslationLanguage?
+    var mistakes: [GrammarCheck.Mistake] = []
     var options = AIOptions()
     var rewriteOfTranslation = false
     var inlineError: String?
@@ -97,6 +103,7 @@ import TypingAssistantCore
     let failure: AIFailure
     let target: Target
     var selection: AISelection?
+    let source: QuickSelection
   }
 
   private enum AIPhase {
@@ -126,6 +133,8 @@ import TypingAssistantCore
   private let compatibility: CompatibilityController
   private let retype: RetypeController?
   private let prepareTarget: @MainActor () async -> Void
+  private let prepareLayout: @MainActor () async -> Void
+  var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
   private let clearWarmedFocus: () -> Void
   private let target: (TargetRequest) -> Target?
   private let canRewriteTranslation: () -> Bool
@@ -144,7 +153,11 @@ import TypingAssistantCore
   private let onActiveWorkChange: (Bool) -> Void
   private let diagnose: CommandTrace.Recorder
   private let count: (ShortcutAction?, Target, CommandStatus) -> Void
+  private let countMistakes: ([GrammarRule.Kind]) -> [GrammarRule.Kind]
+  private let takeBackMistakes: ([GrammarRule.Kind]) -> Void
   private let pasted: (UUID) -> Void
+  /// What the latest Undo record added to the count of repeated mistakes.
+  private var countedMistakes: [GrammarRule.Kind] = []
   private let startExpiry: (@escaping @MainActor () -> Void) -> Timer
   private let timeToSeeResult: Duration
   private var operation: (task: Task<Void, Never>, action: ShortcutAction?, trace: CommandTrace)?
@@ -170,6 +183,7 @@ import TypingAssistantCore
     commands: CommandController, compatibility: CompatibilityController,
     retype: RetypeController? = nil,
     prepareTarget: @escaping @MainActor () async -> Void = {},
+    prepareLayout: (@MainActor () async -> Void)? = nil,
     clearWarmedFocus: @escaping () -> Void = {},
     target: @escaping (TargetRequest) -> Target?,
     canRewriteTranslation: @escaping () -> Bool = { true },
@@ -180,6 +194,8 @@ import TypingAssistantCore
     onActiveWorkChange: @escaping (Bool) -> Void = { _ in },
     diagnose: @escaping CommandTrace.Recorder = { _ in },
     count: @escaping (ShortcutAction?, Target, CommandStatus) -> Void = { _, _, _ in },
+    countMistakes: @escaping ([GrammarRule.Kind]) -> [GrammarRule.Kind] = { _ in [] },
+    takeBackMistakes: @escaping ([GrammarRule.Kind]) -> Void = { _ in },
     pasted: @escaping (UUID) -> Void = { _ in },
     timeToSeeResult: Duration = .milliseconds(700),
     startExpiry: @escaping (@escaping @MainActor () -> Void) -> Timer = { expire in
@@ -192,6 +208,7 @@ import TypingAssistantCore
     self.compatibility = compatibility
     self.retype = retype
     self.prepareTarget = prepareTarget
+    self.prepareLayout = prepareLayout ?? prepareTarget
     self.clearWarmedFocus = clearWarmedFocus
     self.target = target
     self.canRewriteTranslation = canRewriteTranslation
@@ -202,10 +219,15 @@ import TypingAssistantCore
     self.onActiveWorkChange = onActiveWorkChange
     self.diagnose = diagnose
     self.count = count
+    self.countMistakes = countMistakes
+    self.takeBackMistakes = takeBackMistakes
     self.pasted = pasted
     self.timeToSeeResult = timeToSeeResult
     self.startExpiry = startExpiry
-    commands.onUndoRecorded = { [weak self] in self?.scheduleUndoExpiry() }
+    commands.onUndoRecorded = { [weak self] in
+      self?.scheduleUndoExpiry()
+      self?.countedMistakes = []
+    }
     commands.onUndoInvalidated = { [weak self] in
       self?.clearUndoNotice()
     }
@@ -276,7 +298,7 @@ import TypingAssistantCore
     endWorkForInput()
     let hadSelectionUndo = compatibility.hasSelectionUndo
     compatibility.clearSelectionUndo()
-    if hadSelectionUndo || commands.canRepeatLayout {
+    if hadSelectionUndo || commands.canRepeatLayout || noticeKind == .busy {
       dismissNotice()
     } else {
       yieldNoticeToTyping()
@@ -315,14 +337,19 @@ import TypingAssistantCore
       if !commands.hasUndo, compatibility.hasSelectionUndo {
         return (await compatibility.undoSelectionFallback(), .standard)
       }
-      return (await commands.undo(), target.method)
+      let status = await commands.undo()
+      if status == .undone {
+        takeBackMistakes(countedMistakes)
+        countedMistakes = []
+      }
+      return (status, target.method)
     case nil:
       // A shortcut can arrive during a modifier wait or before a keyboard retry.
       // Only arbitrate submission. A write already sent must finish its readback.
       let status = await commands.acceptDetection { self.operation?.action == nil }
       return (status, target.method)
     case .layout: command = .layout
-    case .quickActions, .translation, .rewrite, .screenshot, .captureText:
+    case .quickActions, .translation, .rewrite, .check, .screenshot, .captureText:
       return (.failed, target.method)
     }
 
@@ -373,14 +400,23 @@ import TypingAssistantCore
   }
 
   private func runAI(
-    _ action: ShortcutAction, target: Target, settings: Settings, anchor: AIResultAnchor?,
+    _ action: ShortcutAction, target: inout Target, settings: Settings, anchor: AIResultAnchor?,
     showProgress: Bool, invocation: Invocation, expectedValueRevision: UUID?, trace: CommandTrace
   ) async -> CommandStatus? {
     let source: String
     var editable: AISelection?
+    var isCopy = false
     if let blocked = target.blocked { return blocked }
+    if case .choice(let original) = invocation, original.isCopy {
+      target.method = .standard
+      return await generateAnswer(
+        action, source: original, target: target, options: settings.ai, anchor: anchor,
+        showProgress: showProgress, trace: trace)
+    }
     let drag = invocation.drag
     if let drag, target.sourceSelection != drag { return .stale }
+    // Before the empty chooser, which would look as if nothing had been selected.
+    if target.selectionIsTooLong { return .modelInputTooLong }
     let selection = Signposts.measure("ai-read-selection") {
       commands.selectedTextForAI(
         canReplace: target.canReplaceAI, expectedValueRevision: expectedValueRevision,
@@ -402,7 +438,19 @@ import TypingAssistantCore
       }
       if let readable = target.readableSelection {
         source = readable
+      } else if status != .stale,
+        let copied = await copiedSelection(for: action, target: target, by: invocation)
+      {
+        guard !Task.isCancelled else { return .cancelled }
+        switch copied {
+        case .success(let text): source = text
+        case .failure(let status): return status
+        }
+        target.method = .standard
+        trace.event.method = target.method.rawValue
+        isCopy = true
       } else {
+        guard !Task.isCancelled else { return .cancelled }
         guard !target.hasSelection, status == .noSelection || status == .unavailable else {
           return status
         }
@@ -431,25 +479,44 @@ import TypingAssistantCore
       }
     }
     guard !Task.isCancelled else { return .cancelled }
+    let accepted = QuickSelection(
+      text: source, writable: editable, origin: target.selectionOrigin, isCopy: isCopy)
     if action == .quickActions {
       clearAIResult()
       trace.end(.chooserOpened)
-      let selection = QuickSelection(
-        text: source, writable: editable, origin: target.selectionOrigin)
-      emit(.showQuickActions(.quickActions, selection: selection, anchor: anchor))
+      emit(.showQuickActions(.quickActions, selection: accepted, anchor: anchor))
       return nil
     }
     return await generateAnswer(
-      action, source: source, editable: editable, target: target, options: settings.ai,
-      anchor: anchor, showProgress: showProgress, trace: trace)
+      action, source: accepted, target: target, options: settings.ai, anchor: anchor,
+      showProgress: showProgress, trace: trace)
+  }
+
+  /// Nil when nothing was copied. Then the command goes on as if nothing had been selected.
+  private func copiedSelection(
+    for action: ShortcutAction, target: Target, by invocation: Invocation
+  ) async -> Result<String, CommandStatus>? {
+    guard case .shortcut = invocation, target.allowsClipboardFallback else { return nil }
+    switch await compatibility.copySelection() {
+    case .success(let text):
+      return Command.translation.acceptsSourceLength(text)
+        ? .success(text) : .failure(.modelInputTooLong)
+    case .failure(.stale): return .failure(.stale)
+    // Whoever opens Quick Actions gets the window, also with a password on the clipboard.
+    case .failure(.clipboardProtected) where action != .quickActions:
+      return .failure(.clipboardProtected)
+    case .failure: return nil
+    }
   }
 
   /// Returns nil when the command continues in the language chooser instead of finishing here.
   private func generateAnswer(
-    _ action: ShortcutAction, source: String, editable: AISelection?, target: Target,
+    _ action: ShortcutAction, source selection: QuickSelection, target: Target,
     options: AIOptions, anchor: AIResultAnchor?, showProgress: Bool, trace: CommandTrace
   ) async -> CommandStatus? {
     guard let command = action.aiCommand else { return .unavailable }
+    let source = selection.text
+    let editable = selection.writable
     let mode = resultMode(action)
     let inputAtStart = inputRevision
     pendingAI = editable
@@ -472,6 +539,7 @@ import TypingAssistantCore
         await commands.generateAI(command, source: source, settings: Settings(ai: options))
       }
     }
+    let mistakes = progress.takeMistakes()
     aiPhase = .idle
     validateAISelection(using: commands.recheckSelection)
     var writable = pendingAI
@@ -481,7 +549,7 @@ import TypingAssistantCore
       guard !Task.isCancelled, editable == nil || writable != nil else { return .stale }
       trace.finish(.undeterminedLanguage)
       let selection = QuickSelection(
-        text: source, writable: writable, origin: target.selectionOrigin)
+        text: source, writable: writable, origin: selection.origin, isCopy: selection.isCopy)
       emit(
         .showQuickActions(
           .translation, selection: selection, anchor: anchor,
@@ -495,7 +563,8 @@ import TypingAssistantCore
         let failure = AIFailure(
           action: action, status: status, source: source, options: options,
           sourceBundle: target.bundle, anchor: anchor)
-        presentedFailure = PresentedFailure(failure: failure, target: target, selection: writable)
+        presentedFailure = PresentedFailure(
+          failure: failure, target: target, selection: writable, source: selection)
         emit(.showAIFailure(failure))
       }
       return status
@@ -524,12 +593,15 @@ import TypingAssistantCore
         writable = nil
       }
       dismissNotice()
+      // Nothing to write and nothing new to copy. The same shortcut checks again.
+      let isRight = action == .check && text == source
+      if isRight { writable = nil }
       let result = AIResult(
         action: action, text: text, anchor: anchor, canReplace: writable != nil,
         modelName: response.modelName, original: source, translationTarget: translationTarget,
-        options: options, sourceBundle: target.bundle,
-        sourceIsUntouched: editable == nil && target.selectionOrigin != nil
-          && inputRevision == inputAtStart)
+        mistakes: mistakes, options: options, sourceBundle: target.bundle,
+        sourceIsUntouched: editable == nil && (selection.origin != nil || selection.isCopy)
+          && inputRevision == inputAtStart && !isRight)
       var destination = target
       destination.readableSelection = nil
       destination.selectionOrigin = nil
@@ -537,7 +609,9 @@ import TypingAssistantCore
       translationBeforeRewrite = nil
       presentedAI = PresentedAI(
         result: result, target: destination, selection: writable,
-        source: QuickSelection(text: source, writable: nil, origin: target.selectionOrigin),
+        source: QuickSelection(
+          text: source, writable: nil, origin: isRight ? nil : selection.origin,
+          isCopy: selection.isCopy),
         trace: trace)
       showsAIProgress = false
       emit(.showAIResult(result))
@@ -557,9 +631,12 @@ import TypingAssistantCore
     let task = startOperation(failure.action, trace: trace) { [self] in
       guard !Task.isCancelled else { return }
       presentedFailure = nil
+      let source = QuickSelection(
+        text: failure.source, writable: failed.selection, origin: failed.source.origin,
+        isCopy: failed.source.isCopy)
       let status = await generateAnswer(
-        failure.action, source: failure.source, editable: failed.selection, target: failed.target,
-        options: failure.options, anchor: failure.anchor, showProgress: true, trace: trace)
+        failure.action, source: source, target: failed.target, options: failure.options,
+        anchor: failure.anchor, showProgress: true, trace: trace)
       guard !Task.isCancelled, let status else { return }
       trace.finish(status)
       count(failure.action, failed.target, status)
@@ -589,8 +666,11 @@ import TypingAssistantCore
     _ action: ShortcutAction?, trace: CommandTrace, presenting effect: Effect? = nil,
     work: @escaping @MainActor () async -> Void
   ) -> Task<Void, Never> {
+    let correcting = action == nil || action == .layout || action == .undo
+    let end = correcting ? commands.corrections.begin() : nil
     let task = Task { @MainActor [self] in
       await work()
+      end?()
       if Task.isCancelled { trace.end(.cancelled) }
       if operation?.trace === trace {
         operation = nil
@@ -829,6 +909,9 @@ import TypingAssistantCore
       count(presentation.result.action, target, status)
       if status == .unverified { cancelLayoutWaiters() }
       if status == .replaced {
+        // A change without a known rule may be a matter of taste.
+        let kinds = presentation.result.mistakes.compactMap(\.rule?.kind)
+        if !kinds.isEmpty { countedMistakes = countMistakes(kinds) }
         clearAIResult()
         announceReplacement(by: presentation.result.action, anchor: presentation.result.anchor)
       } else {
@@ -918,6 +1001,13 @@ import TypingAssistantCore
     validateAISelection(using: commands.recheckSelection)
     if presentedAI?.selection != nil {
       return scheduleAIReplacement(for: shown.result.id, unseen: unseen)
+    }
+    // Reading it once more would press Copy again. No key and no click since then is enough.
+    if shown.source.isCopy, shown.result.sourceIsUntouched {
+      return Task {
+        guard !unseen, isShowingResult(shown.result.id) else { return }
+        copyAIResult(repeatedShortcut: true)
+      }
     }
     guard let origin = shown.source.origin else { return nil }
     let reuse = Task { @MainActor [weak self] in
@@ -1018,7 +1108,11 @@ import TypingAssistantCore
         trace.end(.cancelled)
         return
       }
-      await prepareTarget()
+      // A repeated press validates the previous write, which can still send value notifications.
+      let recoverLayout = action == .layout && !commands.canRepeatLayout
+      let layoutPID = recoverLayout ? frontmostPID() : nil
+      let valueRevision = commands.valueRevision
+      await (recoverLayout ? prepareLayout : prepareTarget)()
       guard !Task.isCancelled else { return }
       // Input cancels the command behind this one, which may not have passed that on yet.
       guard inputAtStart == inputRevision else {
@@ -1032,6 +1126,17 @@ import TypingAssistantCore
       if action == nil, operation?.trace !== trace {
         commands.contextChanged()
         trace.end(.cancelled)
+        return
+      }
+      // Activation normally cancels this task. The notification can trail the focus reply.
+      if recoverLayout, layoutPID != frontmostPID() {
+        trace.end(.blocked)
+        showNotice(S.windowChanged.s)
+        return
+      }
+      if recoverLayout, valueRevision != commands.valueRevision {
+        trace.finish(.stale)
+        showNotice(CommandStatus.stale.message)
         return
       }
       let preflight = commands.layoutPreflight
@@ -1066,7 +1171,7 @@ import TypingAssistantCore
       } else if let action, action.isAI {
         guard
           let status = await runAI(
-            action, target: currentTarget, settings: settings, anchor: anchor,
+            action, target: &currentTarget, settings: settings, anchor: anchor,
             showProgress: regularNotices, invocation: invocation,
             expectedValueRevision: floatingRevision, trace: trace)
         else {
@@ -1121,8 +1226,10 @@ import TypingAssistantCore
       guard shouldExplain(result, autoField: autoField) else { return }
       if action == nil, noticeRevision == noticeAtStart { dismissNotice() }
       // Another command may have shown a warning while the editor published this write.
-      if isLayout, noticeRevision != noticeAtStart, noticeTask != nil { return }
+      let newerNotice = noticeRevision != noticeAtStart && noticeKind != .busy
+      if isLayout, newerNotice, noticeTask != nil { return }
       if result == .replaced || result == .undone {
+        setBusyNotice(nil)
         let retyped = result == .replaced && retypes && usedMethod == .keyboard
         let extended = usedMethod != .standard && commands.replacedBeyondLastWordSpan
         if regularNotices && !retyped && (action != .layout || extended || result == .undone) {
@@ -1144,7 +1251,11 @@ import TypingAssistantCore
       } else if !interruptedRetype, result != .resultReady,
         !(action?.isAI == true && presentedFailure != nil)
       {
-        showNotice(result.message, anchor: anchor)
+        // A new page may not expose its field yet. A missing context cannot prove incompatibility.
+        let missingField =
+          action == .layout && typedLast && result == .unavailable && currentTarget.blocked == nil
+          && currentTarget.allowsClipboardFallback && currentTarget.layoutContext == nil
+        showNotice(missingField ? S.fieldNotReady.s : result.message, anchor: anchor)
       }
     }
   }
@@ -1175,7 +1286,9 @@ import TypingAssistantCore
   /// Pause, Settings changes other than the mode, opening Settings, app switches, quitting and
   /// the memory expiry: everything goes, including the Undo record.
   func invalidate(preservingAIResult: Bool = false) {
-    if preservingAIResult { revokeAIReplace() } else { clearAIResult() }
+    let shown = presentedAI?.result.action ?? presentedFailure?.failure.action
+    let isOff = shown == .check && !Preferences.commandEnabled(.check)
+    if preservingAIResult, !isOff { revokeAIReplace() } else { clearAIResult() }
     resetInput()
   }
 
@@ -1193,8 +1306,11 @@ import TypingAssistantCore
   func contextChanged() { contextChanged(keepsProblem: false) }
 
   /// Some apps report a focus change while focus stays, or after the click that stopped a write.
+  /// The Text origin decides about Undo: a new one, such as a password field in the same app, ends it.
   func focusChanged() {
     if !isWriting { contextChanged(keepsProblem: true) }
+    commands.rereadField()
+    textDidChange(checkingUndo: true)
   }
 
   private func contextChanged(keepsProblem: Bool) {
@@ -1291,6 +1407,13 @@ import TypingAssistantCore
       retype?.invalidate()
       syncActiveWork()
     }
+  }
+
+  func setBusyNotice(_ press: ContinuousClock.Instant?) {
+    if let press, commands.corrections.explain(press) { return }
+    let show = press != nil
+    if show, noticeTask == nil || noticeKind != .problem { showNotice(S.busyShortcut.s, .busy) }
+    if !show, noticeKind == .busy, noticeTask != nil { dismissNotice() }
   }
 
   func showNotice(

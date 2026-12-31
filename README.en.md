@@ -33,11 +33,38 @@ If you have already typed on, press ⌃⌥⌘6 instead. Both work for 60 seconds
 Be careful pressing it when the text was already right: Pim converts the last word to the other keyboard. Pressing it again brings the word back.
 While Pim is running, ⇧⌫ no longer deletes a character.
 
-If you would rather not press anything, turn on **Auto-fix wrong keyboard layout** in Settings.
-Pim then fixes a word after you press Space, when it is confident the keyboard was wrong.
-This is off until you turn it on.
+New installations start with **Suggest** for keyboard layout mistakes.
+In **Settings → General**, choose **Auto** to correct confident layout mistakes as you type and switch keyboards without waiting for Space.
+Choose **Suggest** to return to previews as you type.
+Click **Right** to apply the corrections visible in the preview or **Wrong** to skip the latest one.
+Press ⇧⌫ to apply all underlined changes together.
+After a correction, press ⇧⌫ before typing more, within 60 seconds, to undo the group.
+Open **Settings → Labs → Correction history** to review the original and corrected words, edit a copy, or add an exception.
+Both use [Labs](PRIVACY.en.md#labs) in supported Mac fields.
+Turn on **Settings → Labs → Try web and Electron editors** to check supported editors as you type.
+This option is off by default.
+In read-only previews, ⇧⌫ keeps its usual action.
+Terminals and unsupported fields keep the usual shortcuts and Auto after Space.
+Without an offer, ⇧⌫ works as usual.
+Choose **Off** under **Wrong keyboard layout** to stop live checks and keep using the shortcut.
+
+In **Settings → General → Check spelling**, select Thai, English, both or neither.
+Both start off on a new Mac.
+An update keeps your previous Thai setting.
+Enable both and type `พรุ้งนี้จะไปกินข้าวไกล้บ้าน` in a supported field.
+The list above the caret suggests “พรุ่งนี้” and “ใกล้” separately.
+Click **Apply** to fix one word or **×** to skip it.
+Even in Auto, spelling corrections wait for a click.
+Try typing `I recieve a mesage ` and fix either word first.
+Pim checks common misspellings on your Mac and looks for a close match when an English word has one clear candidate.
+
+For keyboard layout suggestions, **Settings → Labs → Counts → Details** shows the apps with the most **Wrong** answers first.
+Pim saves rejected word pairs on your Mac only with your permission.
 
 ## What else it does
+
+Turn on **Translate & Rewrite**, **Capture Text** and **Voice** independently in their own Settings pages.
+Turning a feature off hides its options and releases its shortcuts to the active app.
 
 | To do this | Press |
 | --- | --- |
@@ -96,27 +123,45 @@ If you do not want that, turn off **Reduce Caps Lock delay** in Settings → Gen
 `ALLOW_ADHOC_SIGNING=1` builds without an Apple certificate, so macOS asks for the Accessibility permission again after every build.
 [CONTRIBUTING.md](CONTRIBUTING.md#build-the-app) explains how to avoid that. To take Pim off your Mac, see [turning it off and removing it](PRIVACY.en.md#turning-it-off-and-removing-it).
 
+## Pim Keyboard in Labs
+
+This optional Thai and English keyboard is off by default.
+Turn on **Settings → Labs → Pim Keyboard**.
+If macOS asks, click **Allow**, then choose **Pim Keyboard** in the Input menu.
+It uses the correction mode, exceptions and spelling languages set in Pim, even when the menu bar app is closed.
+Turn off the same switch to remove the keyboard, even while approval is pending.
+If Pim Keyboard is active, Pim first switches back to the previous keyboard or another enabled input source.
+
+Press `⌥⇧Space` to switch between English and Thai.
+Try typing `l;ylfu` in English mode, then press `⇧⌫` for the first suggestion or click **Apply** beside a word.
+Auto corrects the keyboard layout while you type. You choose which spelling suggestions to apply.
+Press `⇧⌫` again while composing to undo a layout correction and return to the previous language.
+If the editor still uses the old keyboard after switching, click outside the field and then back into it.
+Correcting earlier words after a space needs a field that supports reading and replacing a specific range.
+Select ABC or Thai in the Input menu to return to your usual keyboard.
+
 ## Permissions
 
 | macOS permission | When Pim asks | What it is for |
 | --- | --- | --- |
-| Accessibility<br>System & App Protection Override on macOS 27.3 and later | First launch, after you have tried it. Required in other apps | Receive the shortcuts, read the text field you are typing in, and put the corrected text back |
+| Accessibility<br>System & App Protection Override on macOS 27.3 and later | After the tutorial, for menu bar shortcuts in other apps | Receive the shortcuts, read the text field you are typing in, and put the corrected text back |
 | Screen Recording | When you want ⌃⌥⌘7 or ⌃⌥⌘5 | Read the text inside the frame you drag, or in the window in front when you press Return, and nothing outside it |
 | Microphone | The first time you dictate | Listen while you are dictating |
 | Speech Recognition | Dictation on macOS before 26 | Transcribe with Apple's on-device recogniser |
 
 The first permission lets Pim control the whole Mac, see every keystroke and access data in every app.
-Pim needs it to detect shortcuts and correct text where you type.
-If you only want to fix keyboard mistakes, the first one is enough.
-If macOS also asks for Input Monitoring, allow it: Pim needs it to receive key presses.
+The menu bar app needs it to detect shortcuts and correct text on your usual keyboard.
+Pim Keyboard can correct the word you are typing without Accessibility permission.
+If macOS also asks for Input Monitoring, the menu bar app uses it to receive key presses.
 
 ## What Pim does with what you type
 
 Pim sees the keys you press in every app where it is on. It has to wait for its shortcuts, and because some apps do not let it read their text fields, it has to remember the last word itself.
 
-- **It remembers only what you typed since the last space.** Thai has no spaces between words, so that can be a whole sentence. It stays in memory and is dropped when you start a new word, click, switch app, or type nothing for 60 seconds.
-- **It reads the text field when you ask it to:** only the current line before the insertion point, up to 512 characters, or only what you selected. With Auto-fix on, it reads each time you pause, to see whether a word is finished.
-- **It does not save your text to a file**, except words you add yourself to the exception list or the glossary.
+- **With shortcuts alone, it remembers what you typed since the last space.** Thai has no spaces between words, so that can be a whole sentence. It stays in memory and is dropped when you start a new word, click, switch app, or type nothing for 60 seconds.
+- **Shortcuts** read your selection or up to 512 characters before the insertion point on the current line.
+- **It does not save your text to a file**, except words you add yourself to the exception list or the glossary, and words you allow Labs to keep.
+- **Auto, Suggest and Check spelling** read text around the caret as you type. See [Labs](PRIVACY.en.md#labs).
 - **It does not send your text or your usage anywhere.** Pim itself goes online only when you click to download an optional model. macOS may fetch Apple's language files, and Apple may record which app asked for which languages, but not the text.
 - **It keeps usage counts and a diagnostic log on your Mac:** which command, in which app, when, and whether it worked. There is no text in them. The log is kept for 30 days, and you can turn it off in Settings. The counts stay until you clear them.
 - **Password fields:** Pim stops when macOS says a field is for a password. If an app does not tell macOS, Pim cannot tell either.
@@ -137,7 +182,6 @@ You can turn Pim off for one app, or pause it everywhere, from the menu bar.
 - Auto-fix can guess short words wrong, such as `ทำ` and `me`.
 - Settings and menus follow your Mac's language, Thai or English, and you can switch in Settings. The floating windows are in English only. The detailed [user guide](docs/guide.md) and most design notes are in Thai only.
 
-**Next:** a new version of Auto-fix that can show a suggestion first is being designed. It is not in this version.
 
 ## Taking part
 
@@ -152,6 +196,7 @@ You may use, change, share and sell it. If you pass it on, include the licence a
 
 The licence does not cover everything in this repository:
 
-- **Three data files.** `en_words.txt` is under CC BY-SA 4.0. The record of the texts behind `layout-thai.lm` and `layout-english.lm` no longer exists. Subtitle text was used at some point during development, and we do not know if any of it is in these two files, so we cannot promise that you may reuse or share them. To publish your own version of Pim, replace them with files made from texts you have the rights to. [Where the data comes from](Sources/TypingAssistantCore/Resources/DATA-NOTICE.md) says what we know and how to replace them.
+- **The data of the engine that finds text typed in the wrong keyboard language.** `engine.bin` is under CC BY-SA 4.0 and was made from open texts. The [credits](rust/layout-engine/DATA-NOTICE.txt) name every source.
+- **Three more data files.** `en_words.txt` is under CC BY-SA 4.0. The record of the texts behind `layout-thai.lm` and `layout-english.lm` no longer exists. Subtitle text was used at some point during development, and we do not know if any of it is in these two files, so we cannot promise that you may reuse or share them. To publish your own version of Pim, replace them with files made from texts you have the rights to. [Where the data comes from](Sources/TypingAssistantCore/Resources/DATA-NOTICE.md) says what we know and how to replace them.
 - **Work by others,** which keeps its own licence. It is listed in the [third-party notices](Resources/THIRD_PARTY_NOTICES.md).
 - **The name Pim and its logo.** You may say that your work is based on Pim, but give your own version its own name and icon. [Publish your own version](CONTRIBUTING.md#publish-your-own-version) lists what to change.

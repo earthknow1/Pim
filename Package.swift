@@ -8,6 +8,7 @@ let package = Package(
   platforms: [.macOS(.v14)],
   products: [
     .executable(name: "TypingAssistant", targets: ["TypingAssistant"]),
+    .executable(name: "PimKeyboard", targets: ["PimKeyboard"]),
     .executable(name: "PimOCR", targets: ["PimOCR"]),
   ],
   targets: [
@@ -20,7 +21,8 @@ let package = Package(
         .copy("Resources/layout-english.lm"), .copy("Resources/layout-thai.lm"),
         .copy("Resources/en_words.txt"), .copy("Resources/RightType-LICENSE.txt"),
         .copy("Resources/DATA-NOTICE.md"),
-        .copy("Resources/Langslip"),
+        .copy("Resources/Langslip"), .copy("Resources/LayoutEngine"),
+        .copy("Resources/thai-spelling.tsv"), .copy("Resources/english-spelling.tsv"),
       ],
       linkerSettings: [
         .unsafeFlags(["-L", rustLibraryDirectory]),
@@ -28,10 +30,15 @@ let package = Package(
       ]),
     .target(name: "PimVision"),
     .executableTarget(name: "PimOCR", dependencies: ["PimVision"]),
+    .target(name: "PimInputKit", publicHeadersPath: "include"),
+    .executableTarget(name: "PimKeyboard", dependencies: ["TypingAssistantCore", "PimInputKit"]),
     .executableTarget(name: "TypingAssistant", dependencies: ["TypingAssistantCore", "PimVision"]),
     .testTarget(
-      name: "TypingAssistantCoreTests", dependencies: ["TypingAssistantCore", "TypingAssistant"],
-      resources: [.copy("Fixtures/layout-detection.tsv")]),
+      name: "TypingAssistantCoreTests",
+      dependencies: ["TypingAssistantCore", "TypingAssistant", "PimKeyboard"],
+      resources: [
+        .copy("Fixtures/layout-detection.tsv"), .copy("Fixtures/layout-engine.tsv"),
+      ]),
   ]
 )
 

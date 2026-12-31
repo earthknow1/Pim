@@ -31,6 +31,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/check-repo.py --commits "$BASE" "$HEAD_SHA"
+      # Whoever sends a change from a fork decides about their own address.
+      - name: Check that the commits show no private address and no data that is not cleared
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/check-repo.py --public "$BASE" "$HEAD_SHA"
       - name: Test diagnostics policy
         run: python3 scripts/test-check-diagnostics.py
       - name: Check each feature commit and the PR title

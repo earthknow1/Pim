@@ -1,10 +1,95 @@
-#include "TypingAssistantRust.h"
+#include "TypingAssistantLayoutEngine.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static TAView view(const char *s) {
     return (TAView){ (const uint8_t *)s, strlen(s) };
+}
+
+static int says(TAView actual, const char *wanted) {
+    return actual.length == strlen(wanted) && memcmp(actual.data, wanted, actual.length) == 0;
+}
+
+static void check_layout_engine(const char *path) {
+    // Without data there is no engine, and every call takes that.
+    TALayoutQuestion question = {.text = view("l;ylfu"), .mode = 1, .source_layout = 1};
+    assert(ta_layout_engine_new((TAView){NULL, 0}) == NULL);
+    assert(ta_layout_engine_new((TAView){NULL, 5}) == NULL);
+    assert(ta_layout_engine_new(view("PIML and nothing else that belongs here")) == NULL);
+    assert(ta_layout_engine_analyze(NULL, question) == NULL);
+    assert(ta_layout_engine_version(NULL).length == 0);
+    ta_layout_engine_reset(NULL);
+    ta_layout_engine_free(NULL);
+    ta_layout_answer_free(NULL);
+
+    FILE *file = fopen(path, "rb");
+    assert(file && fseek(file, 0, SEEK_END) == 0);
+    size_t size = (size_t)ftell(file);
+    rewind(file);
+    uint8_t *data = malloc(size);
+    assert(data && fread(data, 1, size, file) == size);
+    fclose(file);
+    data[size / 2] ^= 1;
+    assert(ta_layout_engine_new((TAView){data, size}) == NULL);
+    data[size / 2] ^= 1;
+    TALayoutEngine *engine = ta_layout_engine_new((TAView){data, size});
+    assert(engine);
+    memset(data, 0, size); // The engine keeps nothing of it.
+    free(data);
+    assert(ta_layout_engine_version(engine).length > 0);
+
+    TALayoutAnswer *answer = ta_layout_engine_analyze(engine, question);
+    assert(answer && answer->count == 1 && answer->next_layout == 2 && !(answer->flags & 1));
+    assert(answer->corrections[0].location == 0 && answer->corrections[0].length == 6);
+    assert(answer->corrections[0].from_layout == 1 && answer->corrections[0].certain == 1);
+    assert(says(answer->corrections[0].replacement, "สวัสดี"));
+    assert(answer->corrections[0].reason.length > 0);
+    ta_layout_answer_free(answer);
+
+    // Positions are UTF-16 units: the emoji counts two, its UTF-8 four.
+    ta_layout_engine_reset(engine);
+    uint8_t layouts[9] = {0, 0, 0, 1, 1, 1, 1, 1, 1};
+    question = (TALayoutQuestion){.text = view("🙂 l;ylfu"), .layouts = {layouts, 9},
+        .app = view("app"), .field = view("field"), .caret = 9, .has_caret = 1, .has_layouts = 1,
+        .mode = 2, .source_layout = 1};
+    answer = ta_layout_engine_analyze(engine, question);
+    assert(answer && answer->count == 1 && answer->next_layout == 0 && (answer->flags & 1));
+    assert(answer->corrections[0].location == 3 && answer->corrections[0].length == 6);
+    assert(answer->active_location == 0 && answer->active_length == 9);
+    ta_layout_answer_free(answer);
+
+    const uint8_t invalid[] = {'l', 0xff};
+    TALayoutQuestion wrong = question;
+    wrong.text = (TAView){invalid, 2};
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    wrong.text = (TAView){NULL, 9};
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    wrong = question, wrong.layouts.length = 8;
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    wrong = question, wrong.has_layouts = 0;
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    wrong = question, wrong.app = (TAView){invalid, 2};
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    wrong = question, wrong.field.length = 5000;
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    wrong = question, wrong.caret = 10;
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    wrong = question, wrong.mode = 0;
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    wrong = question, wrong.source_layout = 3;
+    assert(ta_layout_engine_analyze(engine, wrong) == NULL);
+    layouts[4] = 7;
+    assert(ta_layout_engine_analyze(engine, question) == NULL);
+    layouts[4] = 1;
+
+    // An empty text with null pointers is a question like any other.
+    wrong = (TALayoutQuestion){.has_layouts = 1, .mode = 1, .source_layout = 2};
+    answer = ta_layout_engine_analyze(engine, wrong);
+    assert(answer && answer->count == 0);
+    ta_layout_answer_free(answer);
+    ta_layout_engine_free(engine);
 }
 
 static void check_conversion(const char *input, const TAKeyMapping *map, size_t count,
@@ -40,7 +125,9 @@ static void check_mapping_updates(void) {
     check_conversion("a", NULL, 0, NULL);
 }
 
-int main(void) {
+int main(int count, char **arguments) {
+    assert(count == 2);
+    check_layout_engine(arguments[1]);
     check_mapping_updates();
     const TAKeyMapping map[] = {
         {'l', {0x0e2a}, 1}, {';', {0x0e27}, 1}, {'y', {0x0e31}, 1},

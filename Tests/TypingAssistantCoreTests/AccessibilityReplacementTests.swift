@@ -610,6 +610,22 @@ import Testing
     #expect(refreshed.origin != original.origin)
   }
 
+  /// A finished dictation finds its text again by the origin of its field. A command looks at other
+  /// fields meanwhile, so voice has a field of its own.
+  @Test func aLookOfTheCommandsElsewhereKeepsTheFieldOfADictation() throws {
+    let commands = AccessibilityText()
+    let dictation = AccessibilityText(forDictation: true)
+    func look(_ field: AccessibilityText, _ id: pid_t) throws -> UUID {
+      try #require(FocusedElement.withInputBudget { field.context(after: focus(id)) }).origin
+    }
+    let command = try look(commands, 811_021)
+    let spoken = try look(dictation, 811_021)
+    _ = try look(commands, 811_022)
+    #expect(commands.context(after: .unsupported) == nil)
+    #expect(try look(commands, 811_021) != command)
+    #expect(try look(dictation, 811_021) == spoken)
+  }
+
   @Test func validSelectionReplyUsesTheConfirmedOriginAfterAWebNodeChange() throws {
     let field = AccessibilityText()
     let old = AXUIElementCreateApplication(999_961)

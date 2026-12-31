@@ -139,7 +139,7 @@ private func serveInTwoHalves(_ body: Data) async throws
 }
 
 @Test @MainActor func switchingToCustomDuringRepairKeepsTheSavedLanguageOverride() async throws {
-  let suite = "PimTests.repair.\(UUID())"
+  let suite = TestSettings.suite("PimTests.repair")
   let defaults = try #require(UserDefaults(suiteName: suite))
   let root = try makeTemporaryDirectory()
   defer {
@@ -170,7 +170,7 @@ private func serveInTwoHalves(_ body: Data) async throws
 @MainActor func missingTaskModelKeepsLanguageInheritanceAndDeliberateOverride(
   mode: ModelMode, hasOverride: Bool
 ) throws {
-  let suite = "PimTests.missing-task.\(UUID())"
+  let suite = TestSettings.suite("PimTests.missing-task")
   let defaults = try #require(UserDefaults(suiteName: suite))
   let root = URL.temporaryDirectory.appending(path: suite)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -418,7 +418,7 @@ private func serveInTwoHalves(_ body: Data) async throws
 }
 
 @Test @MainActor func retiredModelsAreUnavailableAndCannotBeDownloadedAgain() async throws {
-  let name = "model-retirement.\(UUID())"
+  let name = TestSettings.suite("model-retirement")
   let defaults = try #require(UserDefaults(suiteName: name))
   defer { defaults.removePersistentDomain(forName: name) }
   let store = LocalModelStore(

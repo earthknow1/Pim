@@ -110,6 +110,47 @@ import Testing
   }
 }
 
+/// A web page names its selection with markers only, and an editor names it with a range.
+@Test(arguments: [16_384, 16_385], [false, true]) @MainActor
+func aSelectionOverTheLimitIsStillASelection(length: Int, hasRange: Bool) {
+  let page = AXUIElementCreateApplication(999_985)
+  let text = String(repeating: "a", count: length)
+  let bounds = CGRect(x: 100, y: 80, width: 40, height: 20)
+  var isDrag = false
+  let query = AccessibilityText.SelectionQuery(
+    application: page, focused: page, window: nil,
+    field: {
+      .init(
+        element: $0, app: .current, role: hasRange ? "AXTextArea" : "AXWebArea", secure: false,
+        enabled: true, selection: hasRange ? NSRange(location: 0, length: length) : nil)
+    },
+    parent: { _ in nil }, active: { true }, rangeBounds: { _, _ in bounds },
+    readRange: { _, _ in text },
+    attribute: { _, name in
+      guard !hasRange else { return nil }
+      if isDrag, name == kAXSelectedTextAttribute { return String(text.prefix(100)) as CFString }
+      return name == "AXSelectedTextMarkerRange" ? markerRange(1, 2) : nil
+    },
+    parameterized: { _, name, _ in
+      guard name == "AXBoundsForTextMarkerRange" else { return text as CFString }
+      var bounds = bounds
+      return AXValueCreate(.cgRect, &bounds)
+    })
+  // The button beside a selection also has to find the selection that it was dragged for.
+  let drag = AccessibilityText().aiSelection(in: query, includeText: false).dragSelection
+  #expect(drag != nil)
+  for original in [nil, drag] {
+    // Another reading that is shorter may be a part of the first one.
+    isDrag = original != nil
+    let selection = AccessibilityText().aiSelection(
+      in: query, includeText: true, matching: original)
+    #expect(selection.hasSelection)
+    #expect(selection.isTooLong == (length > 16_384))
+    #expect(selection.text == (length > 16_384 ? nil : text))
+    #expect(selection.dragSelection == original)
+  }
+}
+
 @Test @MainActor func chromiumSelectionRetriesOnlyEmptyBoundsWithReversedMarkers() {
   let first = AXTextMarkerCreate(nil, [1], 1)
   let last = AXTextMarkerCreate(nil, [2], 1)

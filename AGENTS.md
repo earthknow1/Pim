@@ -11,6 +11,19 @@ Keep credentials, personal recordings, transcripts and private benchmarks local.
 Only install, launch or exercise Pim on the developer desktop when explicitly requested.
 Report skipped checks separately from passes.
 
+## Regression checks
+
+| Rule | Enforcement |
+| --- | --- |
+| After a missing selection range, return the caret only to the verified field with the same source and length. | `TemporarySelection.restore`, `onlyAnOwnedSelectionIsRestoredAfterAMissedReply` and `missingRangeOnTheFirstAXReadAllowsOnlyCaretCleanup` |
+| [Group field tests by editing capability](docs/verification/typing-reliability.md) and keep results from real apps separate. | `python3 scripts/test-fields.py` checks every requested test against Swift results. Standard CI checks the same families in the full report. |
+| Use a shared menu for one-of-many Settings fields and a switch for independent options. | `SettingsView.choice` and `.settingsPicker()`, checked by `sh scripts/check-ui.sh` and `settingsNativeWindowPreservesLayoutAndInteraction`. |
+| Publish neither a private address nor data that nobody has cleared for a public repository. | `CLEARED` and `PUBLIC_ADDRESS` in `scripts/check-repo.py`, run before each push once `sh scripts/hooks/install.sh` has put the hooks into the clone, and by CI on each pull request. |
+| Keep the settings of a test out of `~/Library/Preferences`. | `TestSettings.suite`, required by `sh scripts/check-ui.sh`. `scripts/run-swift-tests.sh` fails when a run leaves a file there. |
+| Decide in one place which keyboard goes on after a fix. Thai text in front keeps Thai. | `KeyboardLayout.afterFix(behind:)`. `sh scripts/check-ui.sh` refuses `.opposite` in the files that write. |
+| Look at the answer of each wait in a test, or it passes without its event. | `PretendDesk.wait` returns a result that must be used, and CI refuses compiler warnings. |
+| Give a second trial build of one commit its number with `PIM_TRIAL`, never with an empty commit. | `scripts/build-number.sh`. `python3 scripts/check-repo.py --commits` refuses a commit that changes no file. |
+
 ## Project memory
 
 Read the [project index](brain/index.md) before nontrivial work.

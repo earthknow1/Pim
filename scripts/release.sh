@@ -251,6 +251,7 @@ install() {
   check_instances
   if [ -d "$previous" ] && [ "$allow_downgrade" != 1 ]; then
     installed_build=$(plist "$previous" CFBundleVersion)
+    installed_build=${installed_build%%.*} # A trial is 371.2.
     installed_commit=$(plist "$previous" TACommitHash)
     case $installed_build in
       '' | *[!0-9]*) die "installed build '$installed_build' is not a number; pass --allow-downgrade to replace it" ;;

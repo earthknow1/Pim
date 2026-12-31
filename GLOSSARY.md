@@ -58,6 +58,7 @@ _Avoid_: ตัวเลือกเขียนผล 4 ทาง, รายก
 
 **Selection Clipboard Fallback**:
 วิธีสำรองที่ใช้ Clipboard ชั่วคราวเพื่ออ่านและแทนเฉพาะ Selection เมื่อช่องไม่เปิดให้เข้าถึงช่วงข้อความโดยตรง แล้วคืน Clipboard เดิมตาม [ADR 0012](docs/adr/0012-unified-cascade-with-selection-clipboard-fallback.md).
+คำสั่ง AI ใช้เพื่ออ่านอย่างเดียวตาม [ADR 0015](docs/adr/0015-quick-actions-explicit-input.md).
 _Avoid_: การคัดลอกทั้งบรรทัดเมื่อไม่มี Selection, Clipboard fallback บนช่องรหัสผ่าน
 
 **Accessibility permission**:

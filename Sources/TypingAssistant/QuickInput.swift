@@ -202,6 +202,28 @@ enum QuickInput {
     self.generate = generate
   }
 
+  /// The tiles in the order of the screen.
+  var choices: [ShortcutAction] {
+    [.rewrite, .translation] + (Preferences.commandEnabled(.check) ? [.check] : [])
+  }
+
+  /// The arrow keys stop at both ends.
+  func moveChoice(forward: Bool) {
+    dropDisabledChoice()
+    let place = choices.firstIndex(of: action) ?? 0
+    action = choices[min(max(place + (forward ? 1 : -1), 0), choices.count - 1)]
+  }
+
+  /// Settings can take a command away from a draft that waits for it. An answer stays to be read.
+  func dropDisabledChoice() {
+    guard !choices.contains(action), phase != .ready else { return }
+    if phase == .generating { cancelPendingWork() }
+    if phase != .reading { phase = .editing }
+    error = nil
+    action = .translation
+    changed()
+  }
+
   var canRun: Bool {
     phase != .reading && phase != .generating
       && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -219,7 +241,7 @@ enum QuickInput {
     isScreenshot = false
     clearAnswer()
     error = nil
-    action = preferred == .rewrite ? .rewrite : .translation
+    action = preferred.aiCommand == nil ? .translation : preferred
     sourceBundle = bundle
     options = Preferences.aiOptions(in: sourceBundle)
     needsTranslationTarget = false
@@ -246,6 +268,7 @@ enum QuickInput {
   func edit(_ value: String, byUser: Bool = true) {
     isUserInput = byUser
     hasTypedText = byUser
+    if !choices.contains(action) { action = .translation }
     cancelPendingWork()
     retry = nil
     translationBeforeRewrite = nil
@@ -368,7 +391,7 @@ enum QuickInput {
   }
 
   func run(_ choice: ShortcutAction) {
-    guard canRun else { return }
+    guard canRun, choices.contains(choice) else { return }
     start(choice, request: options)
   }
 
@@ -404,6 +427,7 @@ enum QuickInput {
           await generate(command, text, request)
         }
       }
+      let mistakes = progress.takeMistakes()
       guard let self, !Task.isCancelled else { return }
       task = nil
       if translation == nil { progress.discard() }
@@ -421,7 +445,7 @@ enum QuickInput {
         display = ResultComparison(
           action: action, original: translation?.text ?? text,
           answer: response.text, mode: Preferences.comparison(action),
-          target: progress.translationTarget)
+          target: progress.translationTarget, mistakes: mistakes)
         if command == .translation {
           retry = TranslationRetry(models: models, source: text, options: request) {
             [weak self, weak progress] next in

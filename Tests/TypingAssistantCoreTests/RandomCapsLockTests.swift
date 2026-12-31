@@ -50,7 +50,8 @@ private enum CapsStep: CustomStringConvertible, Sendable {
     input = InputMonitor(
       secureInputEnabled: { false }, isOwnAppFrontmost: { false }, voiceShortcuts: { nil },
       readCapsLock: { locked }, keyboardID: { "com.apple.keylayout.ABC" }, mayRunTap: { true },
-      restoreCapsLock: { [requests] enabled in requests.withLock { $0.append(enabled) } })
+      restoreCapsLock: { [requests] enabled in requests.withLock { $0.append(enabled) } },
+      keyTable: testKeyTable)
     input.onAction = { [unowned self] in done.append($0) }
   }
 

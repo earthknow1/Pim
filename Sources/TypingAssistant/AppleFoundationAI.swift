@@ -32,6 +32,26 @@ import TypingAssistantCore
       description: "Improved, clearer, and more polite revision in the same language as the input.")
     var rewrittenText: String
   }
+
+  @available(macOS 26, *)
+  @Generable
+  private struct Corrected {
+    @Guide(
+      description:
+        "The input text with only its mistakes corrected. Identical to the input when nothing is wrong."
+    )
+    var correctedText: String
+  }
+
+  @available(macOS 26, *)
+  @Generable
+  private struct Comparison {
+    @Guide(
+      description:
+        "Which of the two sentences is correct standard English: A, B, both, or neither.",
+      .anyOf(["A", "B", "both", "neither"]))
+    var correct: String
+  }
 #endif
 
 @MainActor enum AppleFoundationAI {
@@ -138,6 +158,43 @@ import TypingAssistantCore
     throw TranslationFailure.aiUnavailable
   }
 
+  /// One answer about one line of English. `EnglishCheck` decides which of its changes count.
+  static func correct(_ text: String, instructions: String) async throws -> String {
+    #if canImport(FoundationModels)
+      if #available(macOS 26, *) {
+        return try await generate(
+          instructions: instructions, prompt: "Proofread this text:\n<input>\(text)</input>",
+          source: text, generating: Corrected.self, extract: \.correctedText,
+          model: SystemLanguageModel(guardrails: .permissiveContentTransformations))
+      }
+    #endif
+    throw TranslationFailure.aiUnavailable
+  }
+
+  /// Which of two versions of a sentence is right English. The names are the words of the model.
+  enum Choice: String {
+    case first = "A"
+    case second = "B"
+    case both, neither
+  }
+
+  static func compare(
+    _ first: String, _ second: String, instructions: String
+  ) async throws -> Choice {
+    #if canImport(FoundationModels)
+      if #available(macOS 26, *) {
+        let prompt = "A: \(first)\nB: \(second)"
+        let answer = try await generate(
+          instructions: instructions, prompt: prompt, source: prompt, generating: Comparison.self,
+          extract: \.correct,
+          model: SystemLanguageModel(guardrails: .permissiveContentTransformations))
+        guard let choice = Choice(rawValue: answer) else { throw CommandStatus.modelFailed }
+        return choice
+      }
+    #endif
+    throw TranslationFailure.aiUnavailable
+  }
+
   /// An answer that lost most of the text passes here, also without the numbers of that text, so
   /// that the caller can try again by paragraph.
   static func checkRewrite(
@@ -151,12 +208,10 @@ import TypingAssistantCore
     @available(macOS 26, *)
     private static func generate<Output: Generable>(
       instructions: String, prompt: String, source: String, generating type: Output.Type,
-      extract: (Output) -> String
+      extract: (Output) -> String, model: SystemLanguageModel = .default
     ) async throws -> String {
-      guard SystemLanguageModel.default.availability == .available else {
-        throw TranslationFailure.aiUnavailable
-      }
-      let session = LanguageModelSession(instructions: instructions)
+      guard model.availability == .available else { throw TranslationFailure.aiUnavailable }
+      let session = LanguageModelSession(model: model, instructions: instructions)
       let limit = max(256, min(2048, source.utf16.count * 3))
       #if canImport(FoundationModels, _version: 2.0)
         let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: limit)
@@ -221,6 +276,12 @@ import TypingAssistantCore
   }
   var fmRewrite: @MainActor (String, RewriteTone, TranslationLanguage?) async throws -> String =
     AppleFoundationAI.rewrite
+  var fmCorrect: @MainActor (String, String) async throws -> String = {
+    try await AppleFoundationAI.correct($0, instructions: $1)
+  }
+  var fmCompare: @MainActor (String, String, String) async throws -> AppleFoundationAI.Choice = {
+    try await AppleFoundationAI.compare($0, $1, instructions: $2)
+  }
   var fallbackTranslate: @MainActor (String, TranslationPair) async throws -> String = {
     [translator = AppleTranslator()] text, pair in
     try await translator.translate(text, pair: pair)
@@ -275,6 +336,12 @@ import TypingAssistantCore
   ) async throws
     -> CommandController.AIResponse
   {
+    if command == .check {
+      guard fmAvailable() else { throw TranslationFailure.aiUnavailable }
+      let check = try await EnglishCheck.run(text, correct: fmCorrect, compare: fmCompare)
+      AIRequestProgress.current?.mistakes = check.mistakes
+      return (check.text, "Apple Foundation Models")
+    }
     let text =
       command == .translation && !options.isScreenshot ? Self.restoringBulletLines(text) : text
     let trace = CommandTrace.current
@@ -423,7 +490,7 @@ import TypingAssistantCore
     trace?.event.model = foundation
     trace?.event.stage = .generation
     switch command {
-    case .layout: throw TranslationFailure.invalidResult
+    case .layout, .check: throw TranslationFailure.invalidResult
     case .translation:
       guard let pair else { throw TranslationFailure.undeterminedLanguage }
       let target = options.isScreenshot ? pair.target : nil

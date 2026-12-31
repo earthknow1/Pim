@@ -20,16 +20,50 @@ final class UIChecks: SyntaxVisitor {
     findings.append("\(start.file):\(start.line):\(start.column): error: \(reason)")
   }
 
-  override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
-    let name =
-      call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text
+  private func callee(_ call: FunctionCallExprSyntax) -> String {
+    call.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text
       ?? call.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text
       ?? ""
+  }
+
+  private func usesFormStyleOrSitsInMenu(_ picker: FunctionCallExprSyntax) -> Bool {
+    var node = Syntax(picker)
+    while let member = node.parent?.as(MemberAccessExprSyntax.self),
+      let modifier = member.parent?.as(FunctionCallExprSyntax.self)
+    {
+      if callee(modifier) == "settingsPicker" { return true }
+      node = Syntax(modifier)
+    }
+    while let parent = node.parent {
+      if let owner = parent.as(FunctionCallExprSyntax.self), callee(owner) == "Menu" { return true }
+      node = parent
+    }
+    return false
+  }
+
+  override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    let name = callee(call)
     if name == "Localized" {
       checkPair(call)
       return .skipChildren
     }
     guard settings else { return .visitChildren }
+
+    if name == "Picker", !usesFormStyleOrSitsInMenu(call) {
+      report(
+        call, "Use SettingsView.choice for a fixed list or attach .settingsPicker() to this Picker."
+      )
+    }
+    if name == "pickerStyle" || name == "toggleStyle",
+      let style = call.arguments.first?.expression
+    {
+      let value = style.as(MemberAccessExprSyntax.self)?.declName.baseName.text
+      if name == "pickerStyle" && value != "menu" || name == "toggleStyle" && value == "button" {
+        report(
+          style,
+          "Use SettingsView.choice for one selection or a .switch for an independent setting.")
+      }
+    }
 
     if name == "font", let font = call.arguments.first?.expression,
       !font.trimmedDescription.hasPrefix("SettingsStyle.")
@@ -161,7 +195,7 @@ let onlyHere: [OnlyHere] = [
     ],
     files: [
       "AccessibilityText.swift", "AppDelegate.swift", "CompatibilityController.swift",
-      "FocusedElement.swift", "KeyboardFocus.swift",
+      "FocusedElement.swift", "KeyboardFocus.swift", "SuggestionReader.swift",
     ],
     instead: "Ask through FocusedElement. It limits how long a slow app can hold up the keyboard."),
   OnlyHere(
@@ -187,7 +221,7 @@ let onlyHere: [OnlyHere] = [
       "Data(contentsOf:", "NSData(contentsOf:", "String(contentsOf:", "NSImage(contentsOf:",
       "XMLParser(contentsOf:", "NSImage(byReferencing:", "URL.lines", ".resourceBytes",
     ],
-    files: ["RustBridge.swift", "SmartFix.swift"],
+    files: ["LayoutEngine.swift", "RustBridge.swift", "SmartFix.swift"],
     instead: "Take the bytes as a parameter. With a web address this call goes online."),
   OnlyHere(
     names: [
@@ -198,6 +232,13 @@ let onlyHere: [OnlyHere] = [
       "OCRRecovery.swift", "TranslationModelSession.swift",
     ],
     instead: "Use a runner that exists. It ends its helper and limits how much it may answer."),
+  OnlyHere(
+    names: [".opposite"],
+    files: [
+      "KeyHistory.swift", "Layout.swift", "PimInputController.swift", "TranslationRules.swift",
+      "TypingSession.swift",
+    ],
+    instead: "Ask layout.afterFix(behind:). It keeps the Thai keyboard behind Thai text."),
   OnlyHere(
     names: ["process.run"], files: ["BundledHelper.swift", "CapsLockDelay.swift"],
     instead: "Start it with BundledHelper.run. It checks the signature of Pim's own helpers."),
@@ -222,9 +263,9 @@ let onlyHere: [OnlyHere] = [
   OnlyHere(
     names: ["UserDefaults", "CFPreferencesSetAppValue", "AppStorage", "SceneStorage"],
     files: [
-      "AIFloatingWindows.swift", "LocalModels.swift", "PermissionSetup.swift",
-      "PersonalGlossary.swift", "Preferences.swift", "SettingsModel.swift", "Tutorial.swift",
-      "UsageCount.swift", "VoicePreferences.swift", "VoiceStatusPanel.swift",
+      "AIFloatingWindows.swift", "LabsRecord.swift", "LocalModels.swift", "MistakeCount.swift",
+      "PermissionSetup.swift", "PersonalGlossary.swift", "Preferences.swift", "SettingsModel.swift",
+      "Tutorial.swift", "UsageCount.swift", "VoicePreferences.swift", "VoiceStatusPanel.swift",
     ],
     instead: "Add the setting to Preferences. It must never hold text that the user typed."),
   OnlyHere(
@@ -263,7 +304,8 @@ let onlyHere: [OnlyHere] = [
   OnlyHere(
     names: ["@unchecked"],
     files: [
-      "InputMonitor.swift", "ModelDownload.swift", "RustBridge.swift", "VoiceCapture.swift",
+      "InputMonitor.swift", "LayoutEngine.swift", "ModelDownload.swift", "RustBridge.swift",
+      "VoiceCapture.swift",
     ],
     instead: "Use an actor, @MainActor or a lock that owns the value, so the compiler can check it."
   ),
@@ -304,14 +346,15 @@ let textOnlyHere: [(pattern: String, files: Set<String>, instead: String)] = [
 /// Floating surfaces are English only, as Earth decided. Settings, menu and notices are bilingual.
 let floating: Set = [
   "AIFloatingWindows.swift", "LiquidGlassStyle.swift", "QuickActionsWindow.swift",
-  "QuickInput.swift",
+  "QuickInput.swift", "SpellingPanel.swift", "SuggestionLine.swift",
 ]
 /// Files that hold English on purpose: floating surfaces, instructions for a model, diagnostics,
 /// model names, search words and the rule for a signature. A whole English sentence anywhere else
 /// misses its Thai half.
 let english: Set = floating.union([
   "AIOptions.swift", "AppleFoundationAI.swift", "BundledHelper.swift", "Diagnostics.swift",
-  "ModelSummary.swift", "OCRPreparation.swift", "Preferences.swift", "RegionOverlay.swift",
+  "EnglishCheck.swift", "ModelSummary.swift", "OCRPreparation.swift", "Preferences.swift",
+  "RegionOverlay.swift",
   "ResultComparison.swift", "SettingsModel.swift", "Strings.swift", "TranslationWorkflow.swift",
   "Tutorial.swift", "VoiceSettings.swift",
 ])
@@ -578,6 +621,50 @@ final class SharedSettings: SyntaxVisitor {
   }
 }
 
+/// A suite with a plain name is a file in ~/Library/Preferences of whoever runs the tests. macOS
+/// leaves an empty one there even after removePersistentDomain, and 60,421 had gathered in five weeks.
+final class SuiteNames: SyntaxVisitor {
+  private let location: SourceLocationConverter
+  private(set) var findings: [String] = []
+
+  init(_ tree: SourceFileSyntax, file: String) {
+    self.location = SourceLocationConverter(fileName: file, tree: tree)
+    super.init(viewMode: .sourceAccurate)
+  }
+
+  override func visit(_ call: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+    guard call.calledExpression.trimmedDescription.hasSuffix("UserDefaults"),
+      let argument = call.arguments.first(where: { $0.label?.text == "suiteName" })?.expression,
+      let name = plainName(argument)
+    else { return .visitChildren }
+    let start = name.startLocation(converter: location)
+    findings.append(
+      "\(start.file):\(start.line):\(start.column): error: This suite leaves a file in "
+        + "~/Library/Preferences of whoever runs the tests. Name it with TestSettings.suite(\"…\"), "
+        + "which keeps it in a folder that goes away with the test run.")
+    return .visitChildren
+  }
+
+  /// The text itself, or the text that the nearest declaration of this name gives it.
+  private func plainName(_ value: ExprSyntax) -> ExprSyntax? {
+    if value.is(StringLiteralExprSyntax.self) { return value }
+    guard let name = value.as(DeclReferenceExprSyntax.self)?.baseName.text else { return nil }
+    var node = value.parent
+    while let scope = node {
+      let declared =
+        scope.as(CodeBlockItemListSyntax.self)?.compactMap { $0.item.as(VariableDeclSyntax.self) }
+        ?? scope.as(MemberBlockItemListSyntax.self)?.compactMap {
+          $0.decl.as(VariableDeclSyntax.self)
+        } ?? []
+      for binding in declared.flatMap(\.bindings) where binding.pattern.trimmedDescription == name {
+        return binding.initializer?.value.as(StringLiteralExprSyntax.self).map(ExprSyntax.init)
+      }
+      node = scope.parent
+    }
+    return nil
+  }
+}
+
 func check(_ source: String, file: String, settings: Bool) -> [String] {
   let tree = Parser.parse(source: source)
   let checker = UIChecks(tree, file: file, settings: settings)
@@ -599,12 +686,22 @@ func sharedSettings(_ source: String, file: String) -> [String] {
   return checker.findings
 }
 
+func suiteNames(_ source: String, file: String) -> [String] {
+  let tree = Parser.parse(source: source)
+  let checker = SuiteNames(tree, file: file)
+  checker.walk(tree)
+  return checker.findings
+}
+
 // Keep the rule checks executable. A parser/toolchain change must not silently turn them off.
 for example in [
   #"Text("Hardcoded")"#,
   #"Text(S.ready.s).font(.system(size: 13))"#,
   #"VStack(spacing: 8) { }"#,
   #"Button(S.done.s) {}.padding(.leading, 18)"#,
+  #"Picker(title, selection: mode) { choices }"#,
+  #"Picker(title, selection: mode) { choices }.settingsPicker().pickerStyle(.segmented)"#,
+  #"Toggle(title, isOn: enabled).toggleStyle(.button)"#,
   #"Localized("ข้อความ %@", "Text")"#,
   #"Localized("แอป \(name)", "App \(differentName)")"#,
   #"Localized("", "Ready")"#,
@@ -614,6 +711,14 @@ for example in [
 let allowed =
   #"Text(Localized("แอป \(name)", "App \(name)").s).font(SettingsStyle.label).frame(maxWidth: .infinity)"#
 precondition(check(allowed, file: "accepted", settings: true).isEmpty)
+for example in [
+  #"Picker(title, selection: mode) { choices }.settingsPicker(width: SettingsStyle.Sheet.modeWidth)"#,
+  #"Menu { Picker(title, selection: mode) { choices }.pickerStyle(.menu) } label: { icon }"#,
+  #"Toggle(title, isOn: enabled).toggleStyle(.switch)"#,
+] {
+  precondition(check(example, file: "accepted", settings: true).isEmpty, "Rule rejected \(example)")
+}
+precondition(check("view.pickerStyle(.segmented)", file: "outside", settings: false).isEmpty)
 for example in [
   "if AXIsProcessTrusted() { }",
   "AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString)",
@@ -699,6 +804,22 @@ for example in [
   precondition(sharedSettings(example, file: "accepted").isEmpty, "Wrongly refused \(example)")
 }
 
+for example in [
+  #"func a() { let name = "Tests.\(UUID())"; let own = UserDefaults(suiteName: name)! }"#,
+  #"func a() { let own = UserDefaults(suiteName: "Tests.\(UUID())")! }"#,
+  #"final class A { private let suite = "A.\(UUID())"; init() { own = UserDefaults(suiteName: suite)! } }"#,
+  #"func a() { let name = TestSettings.suite("a"); do { let name = "b"; use(UserDefaults(suiteName: name)) } }"#,
+] {
+  precondition(!suiteNames(example, file: "rejected").isEmpty, "Rule missed \(example)")
+}
+for example in [
+  #"func a() { let name = TestSettings.suite("a"); let own = UserDefaults(suiteName: name)! }"#,
+  #"func a() { let name = "file.txt"; read(name) }; func b(name: String) { use(UserDefaults(suiteName: name)) }"#,
+  #"func a() { let name = "b"; do { let name = TestSettings.suite("a"); use(UserDefaults(suiteName: name)) } }"#,
+] {
+  precondition(suiteNames(example, file: "accepted").isEmpty, "Wrongly refused \(example)")
+}
+
 let root = URL(fileURLWithPath: "Sources", isDirectory: true)
 guard let paths = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else {
   fatalError("Run from the repository root.")
@@ -720,8 +841,9 @@ guard files > 0 else { fatalError("No Swift app sources found.") }
 let tests = FileManager.default.enumerator(atPath: "Tests")
 while let file = tests?.nextObject() as? String {
   guard file.hasSuffix(".swift") else { continue }
-  errors += sharedSettings(
-    try String(contentsOfFile: "Tests/" + file, encoding: .utf8), file: "Tests/" + file)
+  let source = try String(contentsOfFile: "Tests/" + file, encoding: .utf8)
+  errors += sharedSettings(source, file: "Tests/" + file)
+  errors += suiteNames(source, file: "Tests/" + file)
   files += 1
 }
 for (rule, needed) in zip(onlyHere, needed) {

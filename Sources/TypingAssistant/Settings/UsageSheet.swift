@@ -43,6 +43,7 @@ struct UsageSheet: View {
     UsageCount.Category.allCases.filter { category in
       switch category {
       case .quickActions, .other: totals.commands[category] != nil
+      case .check: totals.commands[category] != nil || Preferences.commandEnabled(.check)
       default: true
       }
     }

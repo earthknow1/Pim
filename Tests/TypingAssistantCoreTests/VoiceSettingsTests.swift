@@ -4,7 +4,7 @@ import Testing
 @testable import TypingAssistant
 
 @Test @MainActor func voiceEngineLabelIsOptInAcrossLaunches() throws {
-  let domain = "VoiceModelLabel.\(UUID())"
+  let domain = TestSettings.suite("VoiceModelLabel")
   let defaults = try #require(UserDefaults(suiteName: domain))
   defer { defaults.removePersistentDomain(forName: domain) }
   let apple = VoiceStatus(engine: .apple, phase: .listening)
@@ -32,7 +32,7 @@ import Testing
 }
 
 @Test @MainActor func voiceSettingsPersistAndStayIndependentOfAI() throws {
-  let domain = "VoiceSettings.\(UUID().uuidString)"
+  let domain = TestSettings.suite("VoiceSettings")
   let defaults = try #require(UserDefaults(suiteName: domain))
   defer { defaults.removePersistentDomain(forName: domain) }
 
@@ -87,7 +87,7 @@ import Testing
 }
 
 @Test @MainActor func dictationAndWritingHaveIndependentSearchableSettings() throws {
-  let restore = preserveDefaults(["appLanguage", "aiEnabled", "voice"])
+  let restore = preserveDefaults(["appLanguage"] + featureKeys)
   defer { restore() }
   Preferences.setVoice(VoicePreferences())
   Preferences.setAIEnabled(false)
@@ -96,8 +96,20 @@ import Testing
     let settings = SettingsModel()
     #expect(
       SettingsPane.allCases.map(\.rawValue) == [
-        "general", "voice", "ai", "localModels", "shortcuts", "permissions",
+        "general", "voice", "ai", "captureText", "localModels", "shortcuts", "permissions", "labs",
       ])
+    #expect(!settings.panes.contains(.localModels))
+    for name in ["Lomasub", "Push to talk", "Microphone permission"] {
+      settings.query = name
+      #expect(settings.matchingPanes.isEmpty, "\(language) \(name)")
+    }
+    settings.query = "Dictation"
+    settings.submitSearch()
+    #expect(settings.pane == .voice && settings.reveal == .voiceEnabled)
+    #expect(settings.groups(for: .voice).flatMap(\.items).map(\.id) == [.voiceEnabled])
+    settings.setVoiceEnabled(true)
+    defer { settings.setVoiceEnabled(false) }
+    #expect(settings.panes.contains(.localModels))
     #expect(!settings.groups(for: .general).flatMap(\.items).contains { $0.id == .ai })
     #expect(settings.groups(for: .ai).flatMap(\.items).contains { $0.id == .ai })
     settings.query = "Lomasub"
@@ -130,6 +142,7 @@ import Testing
   fixture.settings.model.appleDictationUsesDoubleFn = true
   fixture.settle()
   #expect(try fixture.tree().find("voice.doubleFnWarning") == nil)
+  #expect(try fixture.tree().find("voice.engine") == nil)
   try fixture.press("voice.enabled")
   #expect(Preferences.voice().enabled && !Preferences.aiEnabled())
   let page = try fixture.tree()

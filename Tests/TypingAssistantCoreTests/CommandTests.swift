@@ -579,6 +579,68 @@ func aVerifiedRestoreOnlyRepeatsWithoutAnInterveningMove(redo: Bool, move: Strin
   #expect(field.keyboardID == KeyboardLayout.english.rawValue)
 }
 
+@Test(arguments: [
+  ("พรุ่งนี้มี ", "meeting ", KeyboardLayout.thai, KeyboardLayout.thai),
+  ("พรุ่งนี้มี", "meeting", .thai, .thai),
+  ("นัด 09:30, #2 ", "meeting", .thai, .thai),
+  ("พรุ่งนี้มี ", "meeting", .english, .english),
+  ("พรุ่งนี้มี\n", "meeting", .thai, .english),
+  ("09:30, ๑๒๓ ", "meeting", .thai, .english),
+  ("please say ", "meeting", .thai, .english),
+  ("นัด 09:30 แล้วเปิด ", "the build still fails", .thai, .thai),
+  ("", "hello world ", .thai, .english),
+  ("tomorrow ", "สวัสดี", .english, .thai),
+  ("พรุ่งนี้ ", "สวัสดี", .english, .thai),
+]) @MainActor func theKeyboardStaysThaiForEnglishInsideThai(
+  lead: String, word: String, active: KeyboardLayout, expected: KeyboardLayout
+) async throws {
+  let isThai = word.unicodeScalars.contains { InsertionPointText.script(of: $0) == .thai }
+  let typed = lead + (try #require(Keyboard.convert(word, from: isThai ? .thai : .english)))
+  let (field, commands) = commandFixture(typed)
+  field.keyboardID = active.rawValue
+  for text in [lead + word, typed, lead + word] {
+    #expect(
+      await commands.perform(.layout, settings: .init()) == (text == typed ? .undone : .replaced))
+    #expect(field.view.string == text)
+    #expect(field.keyboardID == (text == typed ? active : expected).rawValue)
+  }
+  #expect(await commands.undo() == .undone)
+  #expect(field.view.string == typed && field.keyboardID == active.rawValue)
+}
+
+/// `me` is the Thai word `ทำ`, so the correction reaches only the word behind it.
+@Test @MainActor func anEnglishSentenceFromTheThaiKeyboardGoesOnInEnglish() async throws {
+  let typed = try #require(Keyboard.convert("please send the file to me today", from: .english))
+  let (field, commands) = commandFixture(typed)
+  field.keyboardID = KeyboardLayout.thai.rawValue
+  #expect(await commands.perform(.layout, settings: .init()) == .replaced)
+  #expect(field.view.string.hasSuffix(" ทำ today"))
+  #expect(field.keyboardID == KeyboardLayout.english.rawValue)
+}
+
+@Test(arguments: [
+  ("พรุ่งนี้มี ", true), ("มี", true), ("อยากให้ช่วยดูหน้านี้ให้หน่อยว่ามัน", true),
+  ("ใช้ ", true), ("ขอ ", true), ("พรุ่งนี้มี ทำำะรืเ กับทีม ", true),
+  ("ยสำฟหำ หำืก ะ้ำ ดรสำ ะน ทำ ", false), ("้ำสสน ", false), ("09:30, ๑๒๓ ", false), ("", false),
+  ("please ", false),
+]) @MainActor func onlyThaiThatReadsAsThaiGoesOnInThai(text: String, expected: Bool) {
+  #expect(KeyboardLayout.thai.afterFix(behind: text) == (expected ? nil : .english))
+  #expect(KeyboardLayout.english.afterFix(behind: text) == .thai)
+}
+
+/// The path in a prompt can be Thai. Words with marks are refused in a terminal, `word` has none.
+@Test(arguments: [("เปิด ไนพก", true), ("ไนพก", false), ("", false)]) @MainActor
+func aThaiPromptOfATerminalSaysNothingAboutTheKeyboard(typed: String, staysThai: Bool) async {
+  let (field, commands) = commandFixture("~/งาน % " + (typed.isEmpty ? "ไนพก" : typed))
+  field.isTerminal = true
+  field.keyboardID = KeyboardLayout.thai.rawValue
+  let status = await commands.performLayout(
+    settings: .init(), preflight: commands.layoutPreflight, expected: nil, sourceReadable: true,
+    typed: typed, onRefusal: { _ in })
+  #expect(status == .replaced && field.view.string.hasSuffix("word"))
+  #expect(field.keyboardID == (staysThai ? KeyboardLayout.thai : .english).rawValue)
+}
+
 @Test @MainActor func insertionPointRunStopsAtScriptChangeSpacesAndLineStart() async {
   let mixed = TestField("ก่อน helloสวัสดี l;ylfu\nกขค l;ylfu")
   let commands = CommandController(field: mixed)
@@ -2525,7 +2587,7 @@ func layoutWriteOutcomeDecidesWhetherEarlierUndoSurvives(written: Bool) async {
   #expect(await commands.perform(.layout, settings: .init()) == .replaced)
   #expect(field.view.string == "ประชุมวันนี้ the build still fails ")
   #expect(field.view.selectedRange().location == (field.view.string as NSString).length)
-  #expect(field.keyboardID == KeyboardLayout.english.rawValue)
+  #expect(field.keyboardID == KeyboardLayout.thai.rawValue)
   #expect(commands.replacedBeyondLastWordSpan)
   for _ in 0..<2 {
     #expect(await commands.perform(.layout, settings: .init()) == .undone)
@@ -2534,7 +2596,7 @@ func layoutWriteOutcomeDecidesWhetherEarlierUndoSurvives(written: Bool) async {
     #expect(!commands.hasUndo)
     #expect(await commands.perform(.layout, settings: .init()) == .replaced)
     #expect(field.view.string == "ประชุมวันนี้ the build still fails ")
-    #expect(field.keyboardID == KeyboardLayout.english.rawValue)
+    #expect(field.keyboardID == KeyboardLayout.thai.rawValue)
   }
   let sentence = TestField(original)
   sentence.keyboardID = KeyboardLayout.thai.rawValue

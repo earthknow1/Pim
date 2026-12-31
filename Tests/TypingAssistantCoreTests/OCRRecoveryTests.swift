@@ -15,10 +15,11 @@ private func blankRaster() throws -> CGImage {
   return try #require(context.makeImage())
 }
 
-@Test @MainActor func ocrPreparationRequiresBothAIAndCurrentScreenAccess() {
-  let restore = preserveDefaults(["aiEnabled"])
+@Test @MainActor func ocrPreparationRequiresAFeatureThatReadsTheScreenAndCurrentAccess() {
+  let restore = preserveDefaults(featureKeys)
   defer { restore() }
   Preferences.setAIEnabled(false)
+  Preferences.setCaptureTextEnabled(false)
   let settings = SettingsModel()
   var granted = true
   var ready = 0
@@ -38,6 +39,15 @@ private func blankRaster() throws -> CGImage {
   settings.setAI(false)
   settings.setAI(true)
   #expect(ready == 2)
+
+  settings.setAI(false)
+  settings.recheckScreenAccess()
+  #expect(ready == 2)
+  settings.setCaptureText(true)
+  #expect(ready == 3)
+  settings.setCaptureText(false)
+  settings.recheckScreenAccess()
+  #expect(ready == 3)
 }
 
 @Test @MainActor func ocrPreparationRunsOnceOffMainEvenAfterFailure() async throws {

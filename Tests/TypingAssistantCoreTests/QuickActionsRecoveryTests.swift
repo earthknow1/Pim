@@ -88,7 +88,7 @@ import Testing
         quickRecorder.requests.append((command, source, options))
         return quickRecorder.reply(command, source, options)
       })
-    let suiteName = "PimTests.quickRecovery.\(UUID())"
+    let suiteName = TestSettings.suite("PimTests.quickRecovery")
     let defaults = try #require(UserDefaults(suiteName: suiteName))
     let quick = QuickActionsWindow(
       model: quickModel, panel: quickPanel, pasteboard: { board })

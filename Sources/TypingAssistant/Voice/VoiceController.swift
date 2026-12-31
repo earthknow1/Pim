@@ -11,7 +11,7 @@ struct VoiceStatus: Equatable, Sendable {
 @MainActor final class VoiceController {
   private let speech: VoiceSpeechSession
   private let latestEdit: @MainActor () -> CMTime?
-  private let session: VoiceSession
+  let session: VoiceSession
   private let statusChanged: (VoiceStatus?) -> Void
   private let failure: (VoiceSpeechError) -> Void
   private let sounds: DictationSounds
@@ -22,8 +22,6 @@ struct VoiceStatus: Equatable, Sendable {
   private(set) var startFailure: VoiceSpeechError?
   var isActive: Bool { request != nil }
   var preview: TextSnapshot? { session.preview }
-  var canUndo: Bool { session.canUndo }
-  func undo() async -> Bool { await session.undo() }
   func invalidateUndo() { session.invalidateUndo() }
 
   func handle(_ action: VoiceInputAction, preferences: @autoclosure () -> VoicePreferences) {

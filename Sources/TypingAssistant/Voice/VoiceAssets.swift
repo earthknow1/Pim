@@ -232,6 +232,8 @@ enum VoiceAssetStatus: Sendable, Equatable {
     job.cancel()
   }
 
+  func pause() { job?.cancel() }
+
   func beginUse() -> Bool {
     guard status == .ready, job == nil, !isRemoving else { return false }
     users += 1

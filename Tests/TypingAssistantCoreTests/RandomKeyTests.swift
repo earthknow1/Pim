@@ -492,7 +492,7 @@ private enum KeyStep: CustomStringConvertible, Sendable {
           ? VoiceShortcuts(hold: .fn, twice: .fn, single: dictation, followsHold: false) : nil
       },
       readCapsLock: { false }, keyboardID: { "com.apple.keylayout.ABC" },
-      mayRunTap: { true }, restoreCapsLock: { _ in })
+      mayRunTap: { true }, restoreCapsLock: { _ in }, keyTable: testKeyTable)
     facts = PanelFacts(input)
     connect()
   }
@@ -983,7 +983,7 @@ private enum KeyStep: CustomStringConvertible, Sendable {
 /// Mostly what people do, often too early, sometimes too late or twice.
 private func keyOrder(_ dice: inout SeededDice) -> [KeyStep] {
   var steps: [KeyStep] = []
-  let actions = ShortcutAction.allCases
+  let actions = ShortcutAction.allCases.filter { $0.defaultShortcut != .unassigned }
   let quickKeys = [
     Key.enter, Key.enter, Key.keypadEnter, Key.left, Key.right, Key.tab, Key.escape, Key.escape,
   ]
@@ -1076,9 +1076,10 @@ private func plainOrder(_ dice: inout SeededDice) -> [KeyStep] {
 }
 
 @MainActor private func preserveKeySettings() -> @MainActor () -> Void {
-  let keys = ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" } + ["aiEnabled", "voice"]
+  let keys = ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" } + featureKeys
   let restore = preserveDefaults(keys)
   for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+  turnOn(.ai, .captureText)
   return restore
 }
 

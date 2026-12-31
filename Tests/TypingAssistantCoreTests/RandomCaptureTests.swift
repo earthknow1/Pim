@@ -497,10 +497,11 @@ private func captureOrder(_ dice: inout SeededDice) -> [CaptureStep] {
 }
 
 @Test @MainActor func aCaptureEndsCleanlyInEveryOrder() async {
-  let keys = ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" } + ["aiEnabled", "voice"]
+  let keys = ShortcutAction.allCases.map { "shortcut.\($0.rawValue)" } + featureKeys
   let restore = preserveDefaults(keys)
   defer { restore() }
   for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+  turnOn(.ai, .captureText)
   await RandomOrders.check("screen capture", sequences: 1, make: captureOrder) { steps in
     try await CaptureOrders().run(steps)
   }
