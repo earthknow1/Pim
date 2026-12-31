@@ -305,6 +305,25 @@ func aCopyLimitedToThisMacStaysLimitedAfterTheFix(hostOnly: Bool) async {
   #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
 }
 
+/// Pim looks every few milliseconds, so the switch and the copy can both be new when it looks.
+@Test @MainActor func aCopyThatIsSeenTogetherWithTheAppSwitchSurvives() async {
+  let harness = CompatibilityHarness()
+  harness.focusAvailable = false
+  #expect(harness.pasteboard.writeString("previous clipboard"))
+  harness.onCopyAttempt = { [unowned harness] in
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(40))
+      harness.frontmost = 42_425
+      harness.pasteboard.clearContents()
+      harness.pasteboard.setString("copied in the next app", forType: .string)
+    }
+  }
+  #expect(
+    await harness.controller().performSelectionFallback(.layout, settings: .init()) == .stale)
+  #expect(harness.pasteboard.copiedString() == "copied in the next app")
+  #expect(harness.pasteboard.restores == 0 && harness.pastedText.isEmpty)
+}
+
 /// The next app clears the board first and publishes later, as the target of a fix can.
 @Test @MainActor func aSlowCopyInAnotherAppSurvivesAFixThatFoundNothing() async {
   let harness = CompatibilityHarness()

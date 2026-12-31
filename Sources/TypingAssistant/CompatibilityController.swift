@@ -440,16 +440,24 @@ extension NSPasteboard: CompatibilityPasteboard {
       return current == count || (current == count &+ 1 && !pasteboard.hasPublishedTypes)
     }
     guard waiting() else { return true }
+    // The target can clear the board at once and publish later.
+    let clearedAtOnce = pasteboard.changeCount != count
     // Some editors commit a queued Copy after 250 ms, even when focus already reads back.
     let deadline = ContinuousClock.now.advanced(by: .milliseconds(600))
     // One non-cancelling polling task lets us restore the clipboard even after cancellation.
     return await Task { @MainActor [self] in
       var inFront = true
+      var claimed = clearedAtOnce
       var milliseconds = 2
-      while waiting(), ContinuousClock.now < deadline {
+      while true {
         // A panel does not make the Copy of the app behind it someone else's. Once the target has
-        // cleared the board, the types that follow are its own, wherever the user went.
-        if pasteboard.changeCount == count, environment.frontAppPID() != pid { inFront = false }
+        // cleared the board, the types that follow are its own, wherever the user went. A copy that
+        // is first seen after the user left may be theirs.
+        if !claimed {
+          if environment.frontAppPID() != pid { inFront = false }
+          claimed = pasteboard.changeCount != count
+        }
+        guard waiting(), ContinuousClock.now < deadline else { return inFront }
         try? await Task.sleep(until: min(deadline, .now.advanced(by: .milliseconds(milliseconds))))
         milliseconds =
           switch milliseconds {
@@ -458,7 +466,6 @@ extension NSPasteboard: CompatibilityPasteboard {
           default: 10
           }
       }
-      return inFront
     }.value
   }
 
